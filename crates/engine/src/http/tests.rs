@@ -1,16 +1,16 @@
 use super::Unreached;
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use crate::VariantArray as _;
 use crate::message::Message;
-use crate::test_support::{Page, ServedPages};
+use crate::testing::{Page, ServedPages};
 use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
 use super::client::{Saving, wait_asked_for};
@@ -425,7 +425,10 @@ fn asks_for_rdap_json_only_for_rdap() {
             },
             &mut Disk::default(),
         );
-        assert!(matches!(fetched, Ok(Fetched::Changed { .. })));
+        assert!(
+            matches!(fetched, Ok(Fetched::Changed { .. })),
+            "{accept:?}: {fetched:?}"
+        );
     }
     let asked = "https://rdap.arin.net/registry/ip/8.8.8.8".to_owned();
     assert_eq!(
@@ -708,19 +711,28 @@ fn tells_a_broken_download_from_a_failed_save() {
         Err(FetchError::Interrupted(_))
     ));
     let answering_pages = answered(200, b"list");
-    for mut disk in [
-        Disk {
-            is_full: true,
-            ..Disk::default()
-        },
-        Disk {
-            is_out_of_room: true,
-            ..Disk::default()
-        },
-        Disk {
-            is_unflushable: true,
-            ..Disk::default()
-        },
+    for (name, mut disk) in [
+        (
+            "a full disk",
+            Disk {
+                is_full: true,
+                ..Disk::default()
+            },
+        ),
+        (
+            "a disk out of room",
+            Disk {
+                is_out_of_room: true,
+                ..Disk::default()
+            },
+        ),
+        (
+            "a disk that cannot flush",
+            Disk {
+                is_unflushable: true,
+                ..Disk::default()
+            },
+        ),
     ] {
         let fetched = fetch(
             &answering_pages,
@@ -729,7 +741,10 @@ fn tells_a_broken_download_from_a_failed_save() {
             Ceiling(u64::MAX),
             &mut disk,
         );
-        assert!(matches!(fetched, Err(FetchError::Unsaved(_))));
+        assert!(
+            matches!(fetched, Err(FetchError::Unsaved(_))),
+            "{name}: {fetched:?}"
+        );
     }
 }
 
@@ -881,7 +896,8 @@ fn refuses_a_redirect_windows_did_not_follow() {
     for status in [301, 302, 303, 307, 308] {
         assert_eq!(
             fetch_once(&answered(status, b"")),
-            Err(FetchError::RefusedRedirect)
+            Err(FetchError::RefusedRedirect),
+            "status {status}"
         );
     }
 }

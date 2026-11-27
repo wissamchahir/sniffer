@@ -1,7 +1,7 @@
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use super::CaptureSystem;
+use super::{CaptureSystem, LoadedCapture};
 use crate::adapter::{self, Adapter, CaptureAdapter, ListFailure};
 use crate::capture::{self, Observation, Unopened};
 use crate::message::Message;
@@ -12,28 +12,17 @@ use crate::processes::{self, Reading};
 use crate::service::{Cause, Sink};
 use crate::special::Registry;
 
-#[derive(Debug, Default)]
-pub struct WindowsCapture {
-    loaded: OnceLock<NpcapLibrary>,
-}
+#[derive(Clone, Copy, Debug)]
+pub struct WindowsCapture;
 
 impl CaptureSystem for WindowsCapture {
     fn read_processes(&self) -> Result<Reading, Message> {
         processes::read()
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, Defect> {
+    fn detect_npcap(&self) -> Result<(Npcap, Box<dyn LoadedCapture>), Defect> {
         let loaded = npcap::detect()?;
-        let npcap = loaded.npcap();
-        self.loaded.set(loaded).unwrap_or_default();
-        Ok(npcap)
-    }
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        let Some(loaded) = self.loaded.get() else {
-            return Err(ListFailure::NotLoaded);
-        };
-        adapter::list(loaded)
+        Ok((loaded.npcap(), Box::new(loaded)))
     }
 
     fn internet_address(&self) -> Option<IpAddr> {
@@ -51,19 +40,22 @@ impl CaptureSystem for WindowsCapture {
         )
         .map(|watch| -> Box<dyn Send> { Box::new(watch) })
     }
+}
+
+impl LoadedCapture for NpcapLibrary {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
+        adapter::list(self)
+    }
 
     fn open(
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<Observation>,
+        events: Sink<Vec<Observation>>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened> {
-        let Some(loaded) = self.loaded.get() else {
-            return Err(Unopened::NotLoaded);
-        };
         capture::start(
-            loaded,
+            self,
             adapter.name.clone(),
             adapter.network,
             mirroring,
@@ -75,20 +67,11 @@ impl CaptureSystem for WindowsCapture {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use crate::adapter::{self, Adapter, choose};
-    use crate::capture::Unopened;
-    use crate::capturing::{CaptureState, CaptureSystem as _};
-    use crate::mirroring::Mirroring;
-    use crate::sniffer::{Need, Parts, Readiness, Sniffer};
-    use crate::special::Registry;
-    use crate::test_support::{Scratch, has_started, until};
-
-    use super::WindowsCapture;
-    use crate::block::Subnet;
+    use crate::capturing::CaptureState;
     use crate::npcap;
-    use crate::service::Sink;
+    use crate::sniffer::{Need, Parts, Readiness, Sniffer};
+    use crate::testing::{Scratch, has_started, until};
 
     fn listed(scratch: &Scratch) -> Sniffer {
         let parts = Parts {
@@ -106,35 +89,6 @@ mod tests {
     fn npcap_adapters() -> Vec<Adapter> {
         let loaded = npcap::detect().expect("Npcap loads");
         adapter::list(&loaded).expect("Npcap lists the adapters")
-    }
-
-    #[test]
-    fn lists_no_adapter_before_npcap_is_loaded() {
-        let capture = WindowsCapture::default();
-        capture
-            .list_adapters()
-            .expect_err("Npcap is not loaded yet");
-    }
-
-    #[test]
-    fn opens_no_capture_before_npcap_is_loaded() {
-        let capture = WindowsCapture::default();
-        let adapter = adapter::CaptureAdapter {
-            name: "\\Device\\NPF_Loopback".to_owned(),
-            description: "Adapter for loopback traffic capture".to_owned(),
-            network: Subnet::try_from("127.0.0.0/8").expect("a block"),
-            origin: adapter::Origin::ThisComputer,
-        };
-        let events = Sink::new(|_| true);
-        assert_eq!(
-            capture.open(
-                &adapter,
-                Mirroring::Off,
-                events,
-                Arc::new(Registry::built_in())
-            ),
-            Err(Unopened::NotLoaded)
-        );
     }
 
     #[test]

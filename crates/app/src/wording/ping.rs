@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::{Request, Tally};
 
-use super::general::{JSON_LINES_OPTION, MICROSECONDS_PER_MILLISECOND, counted};
+use super::general::{JSON_LINES_OPTION, MICROSECONDS_PER_MILLISECOND, counted, shown};
 use crate::command::{COUNT_FLAG, CommandOption, CommandText, PEER_FLAG, TIMEOUT_FLAG};
 use crate::table;
 
@@ -48,15 +48,17 @@ pub(crate) const PING_ARGUMENTS: &str =
 const HUNDRED: u64 = 100;
 
 pub(crate) fn not_a_count(given: &str) -> String {
-    format!("{COUNT_FLAG} takes a whole number of 1 or more, not {given}.")
+    format!(
+        "{COUNT_FLAG} takes a whole number of 1 or more, not {}.",
+        shown(given)
+    )
 }
 
 pub(crate) fn not_a_timeout(given: &str) -> String {
-    format!("{TIMEOUT_FLAG} takes a whole number of milliseconds, 1 or more, not {given}.")
-}
-
-pub(crate) fn not_an_echo_address(given: &str) -> String {
-    format!("{given} is not an IPv4 or IPv6 address.")
+    format!(
+        "{TIMEOUT_FLAG} takes a whole number of milliseconds, 1 or more, not {}.",
+        shown(given)
+    )
 }
 
 pub(crate) fn not_one_host(address: IpAddr) -> String {
@@ -90,7 +92,7 @@ pub(crate) fn peer_verdict(peer: IpAddr, is_answered: bool) -> String {
         format!("{peer} answered, so it is still there.")
     } else {
         format!(
-            "{peer} did not answer. That doesn't mean it left, since a peer's router or console often ignores echoes, and only an answer proves it is up."
+            "{peer} did not answer. That doesn't mean it left because a peer's router or console often ignores echoes, and only an answer proves it is up."
         )
     }
 }
@@ -167,14 +169,12 @@ pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {
             percent(tally.lost(), tally.sent)
         ));
     }
-    if let (Some(smallest), Some(average), Some(largest)) =
-        (tally.smallest, tally.average(), tally.largest)
-    {
+    if let (Some(delays), Some(average)) = (tally.delays, tally.average()) {
         lines.push(format!(
             "Time: smallest {}, average {}, largest {}.",
-            elapsed(smallest),
+            elapsed(delays.smallest),
             elapsed(rounded(average)),
-            elapsed(largest)
+            elapsed(delays.largest)
         ));
     }
     if tally.is_interrupted {

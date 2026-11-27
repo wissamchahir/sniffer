@@ -1,17 +1,19 @@
 mod players;
 
-use std::iter;
 use std::time::SystemTime;
 
 use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::Quality;
 use sniffer_engine::local_time::PeerTime;
+use sniffer_engine::location::Place;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, State};
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
+use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::source::Source;
 
 use crate::display;
@@ -23,7 +25,7 @@ pub(crate) use self::players::{ColumnSet, Shown, WatchTable};
 const ADDRESS_WIDTH: usize = 15;
 
 #[derive(Clone, Copy)]
-pub(crate) enum SightingsLayout<'view> {
+pub(crate) enum Layout<'view> {
     Watch {
         line: Option<&'view Quality>,
         watching: Option<&'view str>,
@@ -32,7 +34,7 @@ pub(crate) enum SightingsLayout<'view> {
     Types,
 }
 
-impl<'view> SightingsLayout<'view> {
+impl<'view> Layout<'view> {
     fn is_watch(self) -> bool {
         matches!(self, Self::Watch { .. })
     }
@@ -44,6 +46,13 @@ impl<'view> SightingsLayout<'view> {
         }
     }
 
+    fn places(self) -> Places {
+        match self {
+            Self::Watch { table, .. } => table.places,
+            Self::Types => Places::default(),
+        }
+    }
+
     fn watching(self) -> Option<&'view str> {
         match self {
             Self::Watch { watching, .. } => watching,
@@ -52,9 +61,72 @@ impl<'view> SightingsLayout<'view> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+    pub(crate) columns: PlaceColumns,
+    pub(crate) is_loading: bool,
+}
+
+impl Places {
+    pub(crate) fn of(sniffer: &Sniffer) -> Self {
+        Self {
+            columns: sniffer.columns(),
+            is_loading: sniffer.is_loading_cities(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn every() -> Self {
+        use sniffer_engine::VariantArray as _;
+        Self {
+            columns: PlaceColumn::VARIANTS
+                .iter()
+                .fold(PlaceColumns::default(), |columns, &column| {
+                    columns.with(column, true)
+                }),
+            is_loading: false,
+        }
+    }
+
+    fn is_place_shown(self) -> bool {
+        self.columns.is_shown(PlaceColumn::City) || self.columns.is_shown(PlaceColumn::Region)
+    }
+
+    pub(crate) fn place(self, place: Option<&Place>) -> Option<String> {
+        if !self.is_place_shown() {
+            return None;
+        }
+        if self.is_loading {
+            return Some(wording::LOADING.to_owned());
+        }
+        let kept = place.map(|present_place| Place {
+            city: present_place
+                .city
+                .clone()
+                .filter(|_| self.columns.is_shown(PlaceColumn::City)),
+            region: present_place
+                .region
+                .clone()
+                .filter(|_| self.columns.is_shown(PlaceColumn::Region)),
+        });
+        Some(wording::place_text(kept.as_ref()))
+    }
+
+    pub(crate) fn zone<T>(self, shown: impl FnOnce() -> T, loading: T) -> Option<T> {
+        if !self.columns.is_shown(PlaceColumn::Zone) {
+            None
+        } else if self.is_loading {
+            Some(loading)
+        } else {
+            Some(shown())
+        }
+    }
+}
+
 struct Context {
     now: SystemTime,
     is_measured: bool,
+    places: Places,
 }
 
 struct Column {
@@ -67,14 +139,14 @@ pub(crate) fn render(
     capture: &Snapshot,
     sightings: &Sightings,
     now: SystemTime,
-    layout: SightingsLayout<'_>,
+    layout: Layout<'_>,
 ) -> String {
     let mut lines = header_lines(capture, sightings, layout);
     if !capture.is_npcap_ready() {
         return table::text(&lines);
     }
     if layout.is_watch() {
-        lines.extend(sightings.lobby.map(wording::lobby));
+        lines.extend(sightings.lobby().map(wording::lobby));
     }
     lines.extend(layout.line().map(wording::line));
     lines.extend(
@@ -89,23 +161,19 @@ pub(crate) fn render(
         .filter(|sighting| sighting.is_shown())
         .collect();
     match layout {
-        SightingsLayout::Watch { table, .. } if table.columns == ColumnSet::Players => {
-            lines.extend(players::table(&shown, now, sightings.is_measured, table));
+        Layout::Watch { table, .. } if table.columns == ColumnSet::Players => {
+            lines.extend(players::table(&shown, now, sightings.is_measured(), table));
             lines.extend(hidden_lines(sightings, ADDRESS_WIDTH));
             lines.extend(problems(sightings));
         }
-        SightingsLayout::Watch { .. } => {
-            if !shown.is_empty() {
-                lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
-            }
+        Layout::Watch { .. } => {
+            lines.extend(peer_table(&shown, now, layout, sightings.is_measured()));
             lines.extend(hidden_lines(sightings, ADDRESS_WIDTH));
             lines.extend(problems(sightings));
             lines.extend(lookups(sightings));
         }
-        SightingsLayout::Types => {
-            if !shown.is_empty() {
-                lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
-            }
+        Layout::Types => {
+            lines.extend(peer_table(&shown, now, layout, sightings.is_measured()));
             let width = widest_address(sightings.rows.iter());
             lines.extend(
                 shown
@@ -118,11 +186,7 @@ pub(crate) fn render(
     table::text(&lines)
 }
 
-fn header_lines(
-    capture: &Snapshot,
-    sightings: &Sightings,
-    layout: SightingsLayout<'_>,
-) -> Vec<String> {
+fn header_lines(capture: &Snapshot, sightings: &Sightings, layout: Layout<'_>) -> Vec<String> {
     let mut lines = display::capture_lines(capture, sightings.rows.len());
     lines.extend(
         layout
@@ -137,24 +201,27 @@ fn header_lines(
 fn peer_table(
     shown: &[&Sighting],
     now: SystemTime,
-    layout: SightingsLayout<'_>,
+    layout: Layout<'_>,
     is_measured: bool,
 ) -> Vec<String> {
+    if shown.is_empty() {
+        return Vec::new();
+    }
     let columns = columns_for(layout, shown);
-    let context = Context { now, is_measured };
-    table::lines(
-        iter::once(
-            columns
-                .iter()
-                .map(|column| column.heading.to_owned())
-                .collect(),
-        )
-        .chain(shown.iter().map(|sighting| {
+    let context = Context {
+        now,
+        is_measured,
+        places: layout.places(),
+    };
+    let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
+    table::headed(
+        &headings,
+        shown.iter().map(|sighting| {
             columns
                 .iter()
                 .map(|column| (column.cell)(sighting, &context))
                 .collect()
-        })),
+        }),
     )
 }
 
@@ -175,7 +242,11 @@ fn process(sighting: &Sighting) -> Option<&str> {
     sighting.process.as_ref().map(ProcessName::as_str)
 }
 
-pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) -> Vec<String> {
+pub(crate) fn peer_details(
+    sighting: &Sighting,
+    peer_time: Option<&PeerTime>,
+    places: Places,
+) -> Vec<String> {
     let [country_label, place, network, kind, organization, hostname] = wording::PEER_DETAIL_LABELS;
     [
         detail(
@@ -186,21 +257,42 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
                 .map(|located_country| wording::shown(&located_country.code)),
             sighting.country_source,
         ),
-        detail(
-            place,
-            sighting.place.as_ref().map(wording::place),
-            sighting.place_source,
-        ),
-        peer_time.and_then(|present_peer_time| {
-            detail(
-                wording::ZONE_LABEL,
-                Some(wording::zone(present_peer_time.zone.value)),
-                Some(present_peer_time.zone.source),
+        if places.is_loading {
+            places
+                .place(None)
+                .map(|loading| format!("{place}: {loading}"))
+        } else {
+            sighting.place.as_ref().and_then(|present_place| {
+                detail(
+                    place,
+                    places.place(Some(present_place)),
+                    sighting.place_source,
+                )
+            })
+        },
+        places
+            .zone(
+                || {
+                    let present_peer_time = peer_time?;
+                    detail(
+                        wording::ZONE_LABEL,
+                        Some(wording::zone(present_peer_time.zone.value)),
+                        Some(present_peer_time.zone.source),
+                    )
+                },
+                Some(format!("{}: {}", wording::ZONE_LABEL, wording::LOADING)),
             )
-        }),
-        peer_time
-            .and_then(|present_peer_time| present_peer_time.time)
-            .map(wording::local_time_detail),
+            .flatten(),
+        places
+            .zone(
+                || {
+                    peer_time
+                        .and_then(|present_peer_time| present_peer_time.time)
+                        .map(wording::local_time_detail)
+                },
+                None,
+            )
+            .flatten(),
         detail(
             network,
             sighting.network.as_ref().map(wording::network_name),
@@ -278,11 +370,13 @@ fn sourced(label: &str, shown: &str, source: &str) -> String {
     format!("{label}: {shown}, {source}")
 }
 
-fn columns_for(layout: SightingsLayout<'_>, shown: &[&Sighting]) -> Vec<Column> {
+fn columns_for(layout: Layout<'_>, shown: &[&Sighting]) -> Vec<Column> {
     let is_watch = layout.is_watch();
+    let is_place_shown = layout.places().is_place_shown();
     let mut columns: Vec<Column> = all_columns()
         .into_iter()
         .filter(|column| is_watch || !column.is_watch_only)
+        .filter(|column| is_place_shown || column.heading != wording::CITY_HEADING)
         .collect();
     if is_watch && shown.iter().any(|sighting| process(sighting).is_some()) {
         columns.push(Column {
@@ -294,31 +388,10 @@ fn columns_for(layout: SightingsLayout<'_>, shown: &[&Sighting]) -> Vec<Column> 
     columns
 }
 
-fn all_columns() -> [Column; 19] {
-    let [
-        country,
-        city,
-        address,
-        network,
-        sent,
-        sent_rate,
-        received,
-        received_rate,
-        rate_factor,
-        last_packet,
-        hops,
-        kind,
-        owner,
-        organization,
-        label,
-        seen_before,
-        note,
-        session,
-        stayed_heading,
-    ] = wording::SIGHTINGS_HEADINGS;
-    [
+fn all_columns() -> Vec<Column> {
+    vec![
         Column {
-            heading: country,
+            heading: wording::COUNTRY_HEADING,
             is_watch_only: false,
             cell: |sighting, _| {
                 sighting
@@ -328,17 +401,22 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: city,
+            heading: wording::CITY_HEADING,
             is_watch_only: true,
-            cell: |sighting, _| wording::place_text(sighting.place.as_ref()),
+            cell: |sighting, context| {
+                context
+                    .places
+                    .place(sighting.place.as_ref())
+                    .unwrap_or_default()
+            },
         },
         Column {
-            heading: address,
+            heading: wording::ADDRESS_HEADING,
             is_watch_only: false,
             cell: |sighting, _| sighting.address.to_string(),
         },
         Column {
-            heading: network,
+            heading: wording::NETWORK_HEADING,
             is_watch_only: false,
             cell: |sighting, _| {
                 sighting
@@ -348,12 +426,12 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: sent,
+            heading: wording::SENT_HEADING,
             is_watch_only: false,
             cell: |sighting, _| traffic(sighting.traffic.map(|traffic| traffic.sent)),
         },
         Column {
-            heading: sent_rate,
+            heading: wording::SENT_RATE_HEADING,
             is_watch_only: true,
             cell: |sighting, context| {
                 rate(
@@ -363,12 +441,12 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: received,
+            heading: wording::RECEIVED_HEADING,
             is_watch_only: false,
             cell: |sighting, _| traffic(sighting.traffic.map(|traffic| traffic.received)),
         },
         Column {
-            heading: received_rate,
+            heading: wording::RECEIVED_RATE_HEADING,
             is_watch_only: true,
             cell: |sighting, context| {
                 rate(
@@ -378,12 +456,12 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: rate_factor,
+            heading: wording::RATE_FACTOR_LABEL,
             is_watch_only: true,
             cell: |sighting, _| factor(sighting),
         },
         Column {
-            heading: last_packet,
+            heading: wording::LAST_PACKET_HEADING,
             is_watch_only: false,
             cell: |sighting, context| {
                 since(
@@ -393,24 +471,24 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: hops,
+            heading: wording::HOPS_LABEL,
             is_watch_only: true,
             cell: |sighting, _| hops_column(sighting),
         },
         Column {
-            heading: kind,
+            heading: wording::TYPE_HEADING,
             is_watch_only: true,
             cell: |sighting, _| {
                 wording::classification(&sighting.classification, sighting.is_tunnel)
             },
         },
         Column {
-            heading: owner,
+            heading: wording::OWNER_LABEL,
             is_watch_only: true,
             cell: |sighting, _| wording::owner(sighting.owner).to_owned(),
         },
         Column {
-            heading: organization,
+            heading: wording::ORGANIZATION_HEADING,
             is_watch_only: true,
             cell: |sighting, _| {
                 sighting
@@ -420,27 +498,27 @@ fn all_columns() -> [Column; 19] {
             },
         },
         Column {
-            heading: label,
+            heading: wording::LABEL_HEADING,
             is_watch_only: true,
             cell: |sighting, _| shown_or_empty(sighting.label.as_deref()),
         },
         Column {
-            heading: seen_before,
+            heading: wording::SEEN_BEFORE_HEADING,
             is_watch_only: true,
             cell: |sighting, _| wording::seen_before(sighting.seen_before),
         },
         Column {
-            heading: note,
+            heading: wording::NOTE_HEADING,
             is_watch_only: true,
             cell: |sighting, _| shown_or_empty(sighting.note.as_deref()),
         },
         Column {
-            heading: session,
+            heading: wording::SESSION_HEADING,
             is_watch_only: false,
             cell: |sighting, context| session_column(sighting, context.is_measured),
         },
         Column {
-            heading: stayed_heading,
+            heading: wording::STAYED_HEADING,
             is_watch_only: true,
             cell: |sighting, context| stayed(sighting, context.is_measured),
         },
@@ -512,7 +590,7 @@ fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
 fn classification_row(sighting: &Sighting, width: usize) -> String {
     format!(
         "{:<width$}  {}",
-        sighting.address.to_string(),
+        sighting.address,
         wording::classification(&sighting.classification, sighting.is_tunnel)
     )
 }

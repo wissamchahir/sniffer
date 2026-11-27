@@ -88,6 +88,12 @@ pub struct ImportReport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportMode {
+    KeepExisting,
+    Replace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Labels,
     Notes,
@@ -139,14 +145,15 @@ pub enum ImportFailure {
     },
 }
 
-pub(super) enum ReadProblem {
+#[derive(Debug)]
+pub enum ReadProblem {
     TooBig,
     Unreadable(FileFailure),
 }
 
 impl NotebookFile {
     pub fn read_limited(reader: impl Read) -> Result<Self, ImportFailure> {
-        let bytes = bounded(reader).map_err(|problem| match problem {
+        let bytes = read_bounded(reader).map_err(|problem| match problem {
             ReadProblem::TooBig => ImportFailure::TooBig {
                 longest: LONGEST_FILE,
             },
@@ -323,7 +330,7 @@ fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
     }
 }
 
-pub(super) fn bounded(reader: impl Read) -> Result<Vec<u8>, ReadProblem> {
+pub fn read_bounded(reader: impl Read) -> Result<Vec<u8>, ReadProblem> {
     let limit = u64::try_from(LONGEST_FILE)
         .unwrap_or(u64::MAX)
         .saturating_add(1);

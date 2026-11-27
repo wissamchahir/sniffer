@@ -1,21 +1,20 @@
 use std::net::Ipv4Addr;
 use std::time::Instant;
 
-use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
+use sniffer_engine::adapter::{Adapter, Link, ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{Fault, NpcapError, Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::Defect;
 use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::{
+use sniffer_engine::testing::{
     INTERNET_PEER, Scratch, ScriptedNeighbours, ScriptedSurvey, outdated_npcap,
 };
 use sniffer_engine::uplink::{Capability, Signal, Tethering, Uplink};
 
 use crate::command::tests::reference;
-use crate::recording;
-use crate::test_support::{
+use crate::testing::{
     self, Opening, Outcome, TestCapture, WI_FI_ID, fresh, hotspot, kept, now, run_creating, wi_fi,
 };
 
@@ -24,17 +23,17 @@ const HEADING: &str = "Checked Npcap, the adapters and console sharing.\n";
 const CAPTURED: &str =
     "Checked Npcap, the adapters and console sharing, and a capture of 1 second.\n";
 const ADD_FOR: &str = "Add --for N to capture N seconds and check the console and the peers too.\n";
-const TURN_ON: &str = "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: \
+const TURN_ON: &str = "for a console on Wi-Fi, turn on Mobile hotspot in Windows: \
         Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); \
         for a console on a cable, turn on Internet Connection Sharing in Windows: \
         Network Connections, the adapter with internet, Properties, Sharing. \
         Sniffer never changes either.";
 const NO_ADAPTER_REPORTED: &str =
-    "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter";
+    "Windows reports no Mobile hotspot or Internet Connection Sharing adapter";
 const DOWNLOAD: &str = "https://npcap.com/#download";
 const HOTSPOT_SETTING: &str =
     "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
-const HOTSPOT_NAME: &str = "Microsoft Wi-Fi Direct Virtual Adapter #2 (Mobile Hotspot)";
+const HOTSPOT_NAME: &str = "Microsoft Wi-Fi Direct Virtual Adapter #2 (Mobile hotspot)";
 const CONSOLE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
@@ -55,12 +54,11 @@ fn check_with(
     run_creating(
         &full_arguments,
         move || {
-            test_support::engine(computer())
+            testing::engine(computer())
                 .naming(neighbours.clone())
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -73,13 +71,12 @@ fn check_reading(
     run_creating(
         &full_arguments,
         move || {
-            test_support::engine(computer())
+            testing::engine(computer())
                 .naming(connected())
                 .surveying(ScriptedSurvey::showing(uplink.clone()))
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -89,7 +86,7 @@ fn check(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static
 
 fn check_kept(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
     let full_arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
-    run_creating(&full_arguments, parts, "", recording::create)
+    run_creating(&full_arguments, parts, "")
 }
 
 fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {
@@ -198,13 +195,14 @@ fn says_what_to_do_about_each_npcap_problem() {
         let outcome = check(&[], move || {
             TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(npcap)
         });
-        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.code, 1, "{title}");
         assert_eq!(
             outcome.output,
             format!(
                 "{HEADING}1 problem found.\n{ADD_FOR}{}",
                 problem(1, &title, why, &remedy)
-            )
+            ),
+            "{title}"
         );
     }
 }
@@ -249,12 +247,6 @@ fn says_what_to_do_when_the_adapters_cannot_be_listed() {
     };
     for (failure, why, remedy) in [
         (
-            ListFailure::NotLoaded,
-            "Sniffer couldn't list the network adapters: Sniffer hasn't loaded Npcap yet"
-                .to_owned(),
-            reinstall.clone(),
-        ),
-        (
             ListFailure::Npcap(NpcapError::Said(Message::new(
                 "PacketGetAdapterNames failed",
             ))),
@@ -273,13 +265,14 @@ fn says_what_to_do_when_the_adapters_cannot_be_listed() {
         ),
     ] {
         let outcome = check(&[], move || unlistable(failure.clone()));
-        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.code, 1, "{why}");
         assert_eq!(
             outcome.output,
             format!(
                 "{HEADING}1 problem found.\n{ADD_FOR}{}",
                 problem(1, "The network adapters can't be listed", &why, &remedy)
-            )
+            ),
+            "{why}"
         );
     }
 }
@@ -309,6 +302,7 @@ fn says_when_the_adapter_you_chose_is_not_there() {
 #[test]
 fn says_when_the_adapter_you_chose_has_no_ipv4_address() {
     let bluetooth = Adapter {
+        link: Link::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),
@@ -348,7 +342,7 @@ fn says_when_the_adapter_you_chose_is_not_the_one_the_console_joins() {
                 1,
                 "The adapter you chose isn't the console's",
                 "You chose Intel(R) Wi-Fi 6 AX201 160MHz, but Microsoft Wi-Fi Direct Virtual \
-                     Adapter #2 is the adapter the console joins, with Mobile Hotspot.",
+                     Adapter #2 is the adapter the console joins, with Mobile hotspot.",
                 "run sniffer choose --adapter automatic to capture on the console's adapter, \
                      or sniffer choose --adapter {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44} to name it."
             )
@@ -371,7 +365,7 @@ fn says_when_windows_lists_no_device_on_the_console_adapter() {
                 "Windows lists no device on the console's adapter",
                 &format!(
                     "Windows names no device on {HOTSPOT_NAME}, in its neighbour table \
-                         or among the Mobile Hotspot's clients."
+                         or among the Mobile hotspot's clients."
                 ),
                 &format!(
                     "connect the console to the hotspot's Wi-Fi network, \
@@ -490,7 +484,7 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
                 "Sniffer sees traffic it can't turn into a peer",
                 "1 Teredo packet and 2 IPv6 packets crossed the adapter, \
                      and Sniffer can't name a peer for them yet.",
-                "check the console's NAT type in its network settings: Mobile Hotspot and \
+                "check the console's NAT type in its network settings: Mobile hotspot and \
                      Internet Connection Sharing put the console behind this PC's network address \
                      translation, which can make the NAT type stricter, and a stricter type sends \
                      the game through a relay or Teredo more often."
@@ -530,19 +524,13 @@ fn check_kept_types(root: &Scratch, events: Vec<Observation>) -> Outcome {
         &["types", "--for", "1", "--hide-address", "74.125.250.129"],
         kept(root.clone(), vec![wi_fi(), hotspot()], events),
         "",
-        recording::create,
     )
 }
 
 #[test]
 fn says_when_every_peer_shown_is_a_server_by_type() {
     let root = fresh();
-    let listed = run_creating(
-        &["lists"],
-        kept(root.clone(), Vec::new(), Vec::new()),
-        "",
-        recording::create,
-    );
+    let listed = run_creating(&["lists"], kept(root.clone(), Vec::new(), Vec::new()), "");
     assert_eq!(listed.code, 0, "{}", listed.errors);
     let cloudflare = sent(Ipv4Addr::new(173, 245, 48, 1), CONSOLE);
     let outcome = check_kept(
@@ -573,7 +561,6 @@ fn says_when_a_chosen_device_leaves_out_every_other_devices_packets() {
         &["choose", "--device", "28:6F:B9:01:02:03"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
     let outcome = check_kept(
@@ -600,28 +587,26 @@ fn says_when_a_chosen_device_leaves_out_every_other_devices_packets() {
     );
 }
 
-#[test]
-fn ends_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
+fn choosing_a_device_that_sent_nothing() -> (Scratch, Vec<Observation>) {
     let root = fresh();
     let chosen = run_creating(
         &["choose", "--device", "28:6F:B9:01:02:03"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
-    let listed = run_creating(
-        &["lists"],
-        kept(root.clone(), Vec::new(), Vec::new()),
-        "",
-        recording::create,
-    );
+    let listed = run_creating(&["lists"], kept(root.clone(), Vec::new(), Vec::new()), "");
     assert_eq!(listed.code, 0, "{}", listed.errors);
-    let every_packet = vec![sent(INTERNET_PEER, OTHER_DEVICE); 20_000];
+    (root, vec![sent(INTERNET_PEER, OTHER_DEVICE); 20_000])
+}
+
+#[test]
+fn ends_the_check_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
+    let (root, every_packet) = choosing_a_device_that_sent_nothing();
     let check_started = Instant::now();
     let outcome = check_kept(
         &["--for", "20"],
-        kept(root.clone(), vec![wi_fi(), hotspot()], every_packet.clone()),
+        kept(root, vec![wi_fi(), hotspot()], every_packet),
     );
     let checked = check_started.elapsed();
     assert_eq!(outcome.code, 1);
@@ -633,12 +618,16 @@ fn ends_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
         outcome.output
     );
     assert!(checked < STATISTICS_INTERVAL * 2, "{checked:?}");
+}
+
+#[test]
+fn ends_the_watch_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
+    let (root, every_packet) = choosing_a_device_that_sent_nothing();
     let watch_started = Instant::now();
     let watched = run_creating(
         &["watch", "--for", "20"],
         kept(root, vec![wi_fi(), hotspot()], every_packet),
         "",
-        recording::create,
     );
     let watching = watch_started.elapsed();
     assert_eq!(watched.code, 0, "{}", watched.errors);
@@ -683,11 +672,11 @@ fn prints_each_problem_as_json_with_its_kind() {
     assert_eq!(outcome.code, 1);
     assert_eq!(
         outcome.output,
-        "{\"capture_seconds\":null,\"peers_shown\":null,\"wifi_signal\":null,\"problems\":[{\"kind\":\"sharing_off\",\"title\":\"Console sharing is off\",\"why\":\"Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.\",\"what_to_do\":\"for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.\"}]}\n"
+        "{\"capture_seconds\":null,\"peers_shown\":null,\"wifi_signal\":null,\"problems\":[{\"kind\":\"sharing_off\",\"title\":\"Console sharing is off\",\"why\":\"Windows reports no Mobile hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.\",\"what_to_do\":\"for a console on Wi-Fi, turn on Mobile hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.\"}]}\n"
     );
     assert_eq!(
         outcome.errors,
-        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
+        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer's check found 1 problem. Fix what it lists, and then run sniffer check again.\"}}\n"
     );
     reference::assert_documented("check", &outcome.output);
 }
@@ -703,9 +692,9 @@ fn says_why_mobile_hotspot_can_not_start_in_text_and_json() {
     };
     let why = format!(
         "{NO_ADAPTER_REPORTED}, so Sniffer would capture this PC's own traffic, never a \
-         console's. Mobile Hotspot can't start: a group policy on this PC turns it off."
+         console's. Mobile hotspot can't start: a group policy on this PC turns it off."
     );
-    let remedy = "ask whoever manages this PC to allow Mobile Hotspot; for a console on a cable, \
+    let remedy = "ask whoever manages this PC to allow Mobile hotspot; for a console on a cable, \
                   turn on Internet Connection Sharing in Windows: Network Connections, the \
                   adapter with internet, Properties, Sharing. Sniffer never changes either.";
     let text = check_reading(&[], uplink.clone(), || {

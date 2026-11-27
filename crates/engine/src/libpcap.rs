@@ -1,12 +1,12 @@
 #[cfg(any(windows, test))]
 mod bindings;
 
-#[cfg(windows)]
-pub(crate) use bindings::Active;
 #[cfg(test)]
 pub(crate) use bindings::Offline;
 #[cfg(any(windows, test))]
 pub(crate) use bindings::{Activated, Capture, Device, PacketHeader};
+#[cfg(windows)]
+pub(crate) use bindings::{Active, Functions};
 #[cfg(any(windows, test))]
 pub use bindings::{Error, Stat};
 

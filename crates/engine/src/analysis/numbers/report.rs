@@ -6,7 +6,7 @@ use crate::session::numbers::{BYTES_SUFFIX, PACKETS_SUFFIX, SECONDS_SUFFIX};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MeasuredValue {
-    Microseconds(u64),
+    Microseconds(Microseconds),
     Packets(u64),
     Bytes(u64),
 }
@@ -15,11 +15,7 @@ impl fmt::Display for MeasuredValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Microseconds(microseconds) => {
-                write!(
-                    formatter,
-                    "{}{SECONDS_SUFFIX}",
-                    Microseconds::of(*microseconds)
-                )
+                write!(formatter, "{microseconds}{SECONDS_SUFFIX}")
             }
             Self::Packets(count) => write!(formatter, "{count}{PACKETS_SUFFIX}"),
             Self::Bytes(count) => write!(formatter, "{count}{BYTES_SUFFIX}"),
@@ -64,7 +60,7 @@ pub enum Unmeasured {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
     Measured {
-        value: MeasuredValue,
+        quantity: MeasuredValue,
         count: usize,
         evidence: Evidence,
     },

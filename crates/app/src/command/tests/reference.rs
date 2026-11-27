@@ -1,58 +1,36 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
-use std::{fs, iter};
 
 use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::RuleKind;
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT};
-use sniffer_engine::test_support::{json_paths, source_files};
+use sniffer_engine::testing::{json_paths, source_files};
 
-use super::super::{CommandFailure, CommandOption, Subcommand, commands};
+use super::super::{CommandFailure, CommandOption, Shortfall, Subcommand, commands};
 use crate::alerts;
 use crate::command::tests::run_without_engine;
 use crate::json::JSON_FLAG;
-use crate::wording::{self, OPTION_HEADINGS, option_cells};
+use crate::wording;
 
 const COMMAND_HEADING: &str = "### `sniffer ";
-const USAGE_PREFIX: &str = "Usage: `";
-const OPTIONS_HEADING: &str = "#### Options";
-const EXAMPLES_HEADING: &str = "#### Examples";
-const COMMANDS_HEADING: &str = "## Commands";
 const FENCE: &str = "```";
 const JSON_FENCE: &str = "```json";
 const JSON_LINES_FENCE: &str = "```jsonl";
-const ERRORS_HEADING: &str = "## Errors in JSON";
+const ERRORS_HEADING: &str = "## Errors";
 const SAVED_COLUMNS: &str = "address,country,";
-const ESCAPED_BAR: &str = "\\|";
-const BAR_STAND_IN: &str = "\u{1}";
-
-#[derive(Default)]
-struct Section {
-    usage: Option<String>,
-    rows: Vec<Vec<String>>,
-    examples: Vec<String>,
-    json: Vec<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Prose,
-    Options,
-    Examples,
-}
 
 fn reference() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/command-line.md");
-    fs::read_to_string(path).expect("the command line reference reads")
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/development/json-output.md");
+    fs::read_to_string(path).expect("the JSON output page reads")
 }
 
 fn cells(line: &str) -> Vec<String> {
     line.trim()
         .trim_matches('|')
-        .replace(ESCAPED_BAR, BAR_STAND_IN)
         .split('|')
-        .map(|cell| cell.trim().trim_matches('`').replace(BAR_STAND_IN, "|"))
+        .map(|cell| cell.trim().trim_matches('`').to_owned())
         .collect()
 }
 
@@ -60,19 +38,14 @@ fn is_table_body(line: &str) -> bool {
     line.starts_with('|') && !line.starts_with("| -")
 }
 
-fn sections(reference: &str) -> (BTreeMap<String, Section>, Vec<String>) {
-    let mut found: BTreeMap<String, Section> = BTreeMap::new();
-    let mut listed = Vec::new();
+fn samples(reference: &str) -> BTreeMap<String, Vec<String>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut current: Option<String> = None;
-    let mut is_listing = false;
-    let mut part = Part::Prose;
-    let mut is_fenced = false;
     let mut json: Option<(bool, Vec<String>)> = None;
     for line in reference.lines() {
         if line.starts_with(FENCE) {
-            is_fenced = !is_fenced;
             if let (Some((_, values)), Some(name)) = (json.take(), &current) {
-                found.entry(name.clone()).or_default().json.extend(values);
+                found.entry(name.clone()).or_default().extend(values);
             }
             if line == JSON_FENCE {
                 json = Some((false, vec![String::new()]));
@@ -88,141 +61,14 @@ fn sections(reference: &str) -> (BTreeMap<String, Section>, Vec<String>) {
             }
             continue;
         }
-        if is_fenced {
-            if let (Part::Examples, Some(name)) = (part, &current) {
-                found
-                    .entry(name.clone())
-                    .or_default()
-                    .examples
-                    .push(line.to_owned());
-            }
-            continue;
-        }
         if line.starts_with("## ") || line.starts_with("### ") {
-            is_listing = line == COMMANDS_HEADING;
-            part = Part::Prose;
             current = line
                 .strip_prefix(COMMAND_HEADING)
                 .and_then(|rest| rest.strip_suffix('`'))
                 .map(str::to_owned);
-            if let Some(name) = &current {
-                found.entry(name.clone()).or_default();
-            }
-        } else if line == OPTIONS_HEADING {
-            part = Part::Options;
-        } else if line == EXAMPLES_HEADING {
-            part = Part::Examples;
-        } else if is_listing && is_table_body(line) {
-            listed.extend(
-                cells(line)
-                    .into_iter()
-                    .next()
-                    .filter(|usage| usage.starts_with("sniffer ")),
-            );
-        } else if let Some(name) = &current {
-            let section = found.entry(name.clone()).or_default();
-            if let Some(usage) = line
-                .strip_prefix(USAGE_PREFIX)
-                .and_then(|rest| rest.strip_suffix('`'))
-            {
-                section.usage = Some(usage.to_owned());
-            } else if part == Part::Options && is_table_body(line) {
-                section.rows.push(cells(line));
-            }
-        }
-    }
-    (found, listed)
-}
-
-fn registry_rows(options: &[CommandOption]) -> Vec<Vec<String>> {
-    let headings = OPTION_HEADINGS.iter().map(|heading| (*heading).to_owned());
-    let rows: Vec<Vec<String>> = options.iter().map(option_cells).collect();
-    if rows.is_empty() {
-        return rows;
-    }
-    iter::once(headings.collect()).chain(rows).collect()
-}
-
-fn differences(reference: &str) -> Vec<String> {
-    let (documented, listed) = sections(reference);
-    let mut found = Vec::new();
-    for command in commands() {
-        let Some(section) = documented.get(command.name) else {
-            found.push(format!("{} has no section", command.name));
-            continue;
-        };
-        if section.usage.as_deref() != Some(command.text.usage) {
-            found.push(format!(
-                "{} usage is {:?}, not {:?}",
-                command.name, section.usage, command.text.usage
-            ));
-        }
-        if section.rows != registry_rows(command.text.options) {
-            found.push(format!(
-                "{} options are {:?}, not {:?}",
-                command.name,
-                section.rows,
-                registry_rows(command.text.options)
-            ));
-        }
-        if section.examples != command.text.examples {
-            found.push(format!(
-                "{} examples are {:?}, not {:?}",
-                command.name, section.examples, command.text.examples
-            ));
-        }
-        if !listed.iter().any(|usage| usage == command.text.usage) {
-            found.push(format!("{} is not in the Commands table", command.name));
-        }
-    }
-    for name in documented.keys() {
-        if !commands().any(|command| command.name == name) {
-            found.push(format!("{name} is documented but not a command"));
-        }
-    }
-    for usage in &listed {
-        if !commands().any(|command| command.text.usage == usage) {
-            found.push(format!(
-                "{usage} is in the Commands table but not a command"
-            ));
         }
     }
     found
-}
-
-#[test]
-fn the_reference_matches_every_command_usage_option_and_example() {
-    assert_eq!(differences(&reference()), Vec::<String>::new());
-}
-
-#[test]
-fn the_reference_check_fails_on_a_changed_option_name() {
-    let changed = reference().replacen("| `--adapter` ", "| `--adaptor` ", 1);
-    assert!(
-        differences(&changed)
-            .iter()
-            .any(|difference| difference.contains("--adaptor"))
-    );
-}
-
-#[test]
-fn the_reference_check_fails_on_a_changed_usage_line() {
-    let changed = reference().replacen("Usage: `sniffer watch ", "Usage: `sniffer watch --x ", 1);
-    assert!(
-        differences(&changed)
-            .iter()
-            .any(|difference| difference.starts_with("watch usage"))
-    );
-}
-
-#[test]
-fn the_reference_check_fails_on_a_missing_command() {
-    let changed = reference().replacen("### `sniffer rules`", "### Rules", 1);
-    assert!(
-        differences(&changed)
-            .iter()
-            .any(|difference| difference == "rules has no section")
-    );
 }
 
 fn command(name: &str) -> &'static Subcommand {
@@ -290,6 +136,11 @@ fn the_hide_options_are_the_engine_s_rule_options() {
     for &kind in RuleKind::VARIANTS {
         assert!(registered.contains(&kind.option()), "{}", kind.option());
     }
+    let hiding: Vec<&str> = registered
+        .into_iter()
+        .filter(|flag| flag.starts_with("--hide-"))
+        .collect();
+    assert_eq!(hiding.len(), RuleKind::VARIANTS.len(), "{hiding:?}");
 }
 
 #[test]
@@ -409,10 +260,10 @@ pub(crate) fn assert_documented_with_rows(name: &str, output: &str, rows: &[&str
     assert!(!lines.is_empty(), "{name} --json printed nothing");
     let printed = paths(&lines).unwrap_or_else(|| panic!("{name} --json printed {output}"));
     let reference = reference();
-    let (documented, _) = sections(&reference);
+    let documented = samples(&reference);
     let sample: Vec<&str> = documented
         .get(name)
-        .map_or_default(|section| section.json.iter().map(String::as_str).collect());
+        .map_or_default(|values| values.iter().map(String::as_str).collect());
     let mut named = paths(&sample).unwrap_or_else(|| panic!("{name}'s JSON sample doesn't parse"));
     let columns = reference
         .lines()
@@ -432,12 +283,12 @@ pub(crate) fn assert_documented_with_rows(name: &str, output: &str, rows: &[&str
 
 #[test]
 fn every_command_that_takes_json_has_a_sample_that_parses() {
-    let (documented, _) = sections(&reference());
+    let documented = samples(&reference());
     for command in commands() {
         let is_json = flags(command.text.options).contains(&JSON_FLAG);
         let sample: Vec<&str> = documented
             .get(command.name)
-            .map_or_default(|section| section.json.iter().map(String::as_str).collect());
+            .map_or_default(|values| values.iter().map(String::as_str).collect());
         assert_eq!(
             is_json,
             !sample.is_empty(),
@@ -485,7 +336,7 @@ fn the_error_table_names_every_failure_code_and_its_exit_code() {
         CommandFailure::Late(String::new()),
         CommandFailure::Ambiguous(String::new()),
         CommandFailure::Interrupted,
-        CommandFailure::Reported,
+        CommandFailure::Reported(Shortfall::Findings(0)),
     ];
     let documented: Vec<(String, String)> = error_codes(&reference())
         .into_iter()

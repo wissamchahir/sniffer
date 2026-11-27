@@ -4,14 +4,11 @@ use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 use super::Hasher;
-use super::catalogue::{CATALOGUE, CatalogueEntry};
+use super::catalogue::{self, CATALOGUE};
 use super::failure::Failure;
 use super::ledger::LedgerProblem;
 use super::refresh::{self, Order, Refresh, Refreshed};
-use super::state::{
-    ListCache, Lists, ListsProblem, Shelved, install_special, load_ledger, problem, retiring,
-    shelve, sweep,
-};
+use super::state::{ListCache, Lists, ListsProblem, Shelved, install_special, problem, retiring};
 use super::trials::Trials;
 use super::upkeep::{DownloadState, Memory, next_to_start, next_wake};
 use super::worker::{ListRun, Task};
@@ -91,6 +88,7 @@ pub struct ListsService {
     pub(super) check_every: Duration,
     pub(super) stack: Option<usize>,
     pub(super) trials: Trials,
+    pub(super) should_load_cities: bool,
 }
 
 #[derive(Debug)]
@@ -104,6 +102,7 @@ pub(crate) struct Settings {
     pub(crate) special: Arc<Registry>,
     pub(crate) check_every: Duration,
     pub(crate) stack: Option<usize>,
+    pub(crate) should_load_cities: bool,
 }
 
 impl Default for Settings {
@@ -112,6 +111,7 @@ impl Default for Settings {
             special: Arc::new(Registry::built_in()),
             check_every: CHECK_EVERY,
             stack: None,
+            should_load_cities: false,
         }
     }
 }
@@ -124,6 +124,7 @@ impl ListsService {
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
         special: Arc<Registry>,
+        should_load_cities: bool,
     ) -> Self {
         Self::with(
             lists,
@@ -132,6 +133,7 @@ impl ListsService {
             subscribe,
             Settings {
                 special,
+                should_load_cities,
                 ..Settings::default()
             },
         )
@@ -171,6 +173,7 @@ impl ListsService {
             check_every: settings.check_every,
             stack: settings.stack,
             trials: Trials::default(),
+            should_load_cities: settings.should_load_cities,
         }
     }
 
@@ -223,7 +226,7 @@ impl ListsService {
         let state = self.download_state();
         let due = self
             .lists
-            .read(|lists| next_to_start(lists.memories(), state, now.wall));
+            .read(|lists| next_to_start(lists.wanted_memories(), state, now.wall));
         match due {
             Some(entry) => self.start(entry, cache, now),
             None => self.rest(),
@@ -254,7 +257,7 @@ impl ListsService {
 
     fn task(
         &self,
-        entry: &'static CatalogueEntry,
+        entry: &'static catalogue::Entry,
         cache: Shelf,
         now: Moment,
     ) -> Result<Task, Failure> {
@@ -281,7 +284,7 @@ impl ListsService {
         });
     }
 
-    pub(super) fn start(&mut self, entry: &'static CatalogueEntry, cache: Shelf, now: Moment) {
+    pub(super) fn start(&mut self, entry: &'static catalogue::Entry, cache: Shelf, now: Moment) {
         let task = match self.task(entry, cache, now) {
             Ok(task) => task,
             Err(failure) => return self.accept(entry.key, Err(failure), now),
@@ -426,15 +429,19 @@ impl ListsService {
 
     pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
         let mut problems = Vec::new();
-        let mut memories = match load_ledger(place, &mut problems) {
-            Some(memories) => {
-                sweep(place, &memories);
+        let mut memories = match place.load_ledger() {
+            Ok(memories) => {
+                place.sweep(&memories);
                 memories
             }
-            None => Vec::new(),
+            Err(problem) => {
+                problems.push(problem);
+                Vec::new()
+            }
         };
-        let lists = shelve(place, &mut memories, &mut problems);
-        self.publish(lists, now, &problems);
+        let shelving = place.shelve(&mut memories);
+        problems.extend(shelving.problems);
+        self.publish(shelving.shelved, now, &problems);
     }
 
     fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {
@@ -484,6 +491,9 @@ impl Service for ListsService {
     const THREAD: &str = "lists";
 
     fn begin(&mut self, now: Moment) {
+        let should_load_cities = self.should_load_cities;
+        self.lists
+            .update(|lists| lists.should_load_cities = should_load_cities);
         self.next_check = now
             .instant
             .checked_add(self.check_every)
@@ -563,7 +573,7 @@ impl Service for ListsService {
         let state = self.download_state();
         let wake = self
             .lists
-            .read(|lists| next_wake(lists.memories(), state, now.wall));
+            .read(|lists| next_wake(lists.wanted_memories(), state, now.wall));
         Some(wake.map_or(self.next_check, |next_wake| {
             let wait = next_wake.duration_since(now.wall).unwrap_or_default();
             now.instant

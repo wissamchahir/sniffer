@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
+use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
 use sniffer_engine::block::Subnet;
 use sniffer_engine::capture::{NpcapError, Observation, Unopened};
-use sniffer_engine::capturing::CaptureSystem;
+use sniffer_engine::capturing::{CaptureSystem, LoadedCapture};
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
 use sniffer_engine::mirroring::Mirroring;
@@ -24,7 +24,7 @@ const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}
 const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
 pub(crate) const WINDOW: u64 = DATAGRAM_CEILING / 2;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Replay {
     datagrams: Arc<[Datagram]>,
     stopping: Arc<AtomicBool>,
@@ -58,15 +58,12 @@ impl CaptureSystem for Replay {
         Ok(Reading::default())
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, Defect> {
-        Ok(Npcap {
+    fn detect_npcap(&self) -> Result<(Npcap, Box<dyn LoadedCapture>), Defect> {
+        let npcap = Npcap {
             version: Version::MINIMUM,
             access: CaptureAccess::StandardUser,
-        })
-    }
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        adapters()
+        };
+        Ok((npcap, Box::new(self.clone())))
     }
 
     fn internet_address(&self) -> Option<IpAddr> {
@@ -76,14 +73,21 @@ impl CaptureSystem for Replay {
     fn watch_addresses(&self, _changes: Sink<()>, _failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         None
     }
+}
+
+impl LoadedCapture for Replay {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
+        adapters()
+    }
 
     fn open(
         &self,
         _adapter: &CaptureAdapter,
         _mirroring: Mirroring,
-        events: Sink<Observation>,
+        batches: Sink<Vec<Observation>>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
+        let events = batches.one_at_a_time();
         let datagrams = Arc::clone(&self.datagrams);
         let stopping = Arc::clone(&self.stopping);
         let settled = Arc::clone(&self.settled);
@@ -102,6 +106,7 @@ fn adapter(address: Ipv4Addr, prefix_length: u8) -> Result<Adapter, ListFailure>
         )))
     })?;
     Ok(Adapter {
+        link: Link::Unread,
         name: ADAPTER_NAME.to_owned(),
         description: ADAPTER_DESCRIPTION.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],

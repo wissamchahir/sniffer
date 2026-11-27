@@ -229,7 +229,7 @@ impl Kept {
         match self.shelf.names() {
             Ok(names) => names,
             Err(error) => {
-                self.problem = Some(LookupProblem::KeptListing(Message::new(error.to_string())));
+                self.problem = Some(LookupProblem::KeptListing(Message::of_io(&error)));
                 Vec::new()
             }
         }
@@ -240,7 +240,7 @@ impl Kept {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return None,
             Err(error) => {
-                self.problem = Some(LookupProblem::KeptReading(Message::new(error.to_string())));
+                self.problem = Some(LookupProblem::KeptReading(Message::of_io(&error)));
                 return None;
             }
         };
@@ -278,7 +278,7 @@ impl Kept {
 
     fn remove(&mut self, name: &FileName) {
         if let Some(error) = self.shelf.remove(name).err() {
-            self.problem = Some(LookupProblem::KeptRemoving(Message::new(error.to_string())));
+            self.problem = Some(LookupProblem::KeptRemoving(Message::of_io(&error)));
         }
     }
 
@@ -302,7 +302,7 @@ impl Kept {
         match self.shelf.put(name, text.as_bytes(), Durability::Unsynced) {
             Ok(()) => self.problem = None,
             Err(error) => {
-                self.problem = Some(LookupProblem::KeptSaving(Message::new(error.to_string())));
+                self.problem = Some(LookupProblem::KeptSaving(Message::of_io(&error)));
             }
         }
     }

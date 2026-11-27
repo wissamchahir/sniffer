@@ -3,7 +3,7 @@ use std::io::{self, Cursor, ErrorKind, Read as _, repeat};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::{AddressList, AddressListFailure, FileFailure, LONGEST_FILE, MOST_ADDRESSES};
-use crate::test_support;
+use crate::testing;
 
 const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
@@ -68,7 +68,7 @@ fn reads_a_list_that_starts_with_a_byte_order_mark() {
 #[test]
 fn measurements_names_the_longest_address_line() {
     assert_eq!(
-        test_support::measurement("An address line in a plain text list"),
+        testing::measurement("An address line in a plain text list"),
         Some(
             u64::try_from(super::LONGEST_ADDRESS_LINE)
                 .expect("the longest address line fits a u64")

@@ -15,20 +15,17 @@ use sniffer_bindings::{HSTRING, PCWSTR, s, w};
 
 use super::{Defect, Npcap, NpcapInstall};
 use crate::folders::known_folder;
+use crate::libpcap::{self, Functions};
 use crate::sizes::bytes_of;
 
 const NPCAP_SERVICE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap");
 const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct NpcapLibrary {
-    module: HMODULE,
     npcap: Npcap,
+    functions: Result<Functions, libpcap::Error>,
 }
-
-unsafe impl Send for NpcapLibrary {}
-
-unsafe impl Sync for NpcapLibrary {}
 
 impl NpcapLibrary {
     #[must_use]
@@ -36,8 +33,8 @@ impl NpcapLibrary {
         self.npcap
     }
 
-    pub(crate) fn module(&self) -> HMODULE {
-        self.module
+    pub(crate) fn functions(&self) -> Result<Functions, libpcap::Error> {
+        self.functions.clone()
     }
 }
 
@@ -97,7 +94,8 @@ pub fn detect() -> Result<NpcapLibrary, Defect> {
     let loaded_library = library.ok_or(Defect::Broken)?;
     let module = loaded_library.0;
     loaded_library.keep_loaded();
-    Ok(NpcapLibrary { module, npcap })
+    let functions = unsafe { Functions::load(module) };
+    Ok(NpcapLibrary { npcap, functions })
 }
 
 fn has_registry_key(key: PCWSTR) -> bool {

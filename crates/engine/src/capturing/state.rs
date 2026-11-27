@@ -8,14 +8,13 @@ use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
 use crate::capture::{Conclusion, Fault, Observation};
 use crate::datagram::{Datagram, Syn, Unread};
-use crate::devices::Devices;
+use crate::devices::{DeviceChoice, DeviceMatch, Devices};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Defect, Npcap};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
 use crate::service::Cause;
-use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
 use super::run::{
@@ -278,7 +277,9 @@ impl Capturing {
             return None;
         };
         let listing = self.discovery.listing()?;
-        (run.adapter.origin == Origin::ThisComputer)
+        run.adapter
+            .origin
+            .is_this_computer()
             .then(|| listing.console())
             .flatten()
     }
@@ -312,7 +313,7 @@ impl Capturing {
     pub(crate) fn is_on_this_computer(&self) -> bool {
         self.state
             .run()
-            .is_some_and(|run| run.adapter.origin == Origin::ThisComputer)
+            .is_some_and(|run| run.adapter.origin.is_this_computer())
     }
 
     pub(crate) fn read_processes(&mut self, failure: Option<Message>) {
@@ -501,6 +502,22 @@ impl Capturing {
         self.captured_from(number, event, None)
     }
 
+    pub(crate) fn is_changed_by(&self, number: RunNumber, event: &Observation) -> bool {
+        match event {
+            Observation::Idle => false,
+            Observation::Statistics(latest) => !matches!(
+                &self.state,
+                CaptureState::Capturing { run, statistics }
+                    if run.number == number && statistics.as_ref() == Some(latest)
+            ),
+            Observation::Datagram(_)
+            | Observation::Arp(_)
+            | Observation::Unread(_)
+            | Observation::Syn(_)
+            | Observation::Ended(_) => true,
+        }
+    }
+
     pub(crate) fn captured_from(
         &mut self,
         number: RunNumber,
@@ -562,7 +579,7 @@ impl Capturing {
             }
         }
         let is_other_process = self.process_choice.as_ref().is_some_and(|chosen| {
-            origin == Origin::ThisComputer
+            origin.is_this_computer()
                 && !owner.is_some_and(|process_owner| process_owner.is_named(chosen))
         });
         if is_other_process {

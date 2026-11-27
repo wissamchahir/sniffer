@@ -1,29 +1,27 @@
 use crate::alerts::{AlertKind, AlertSettings};
-use crate::database::DatabaseFailure;
 use crate::mirroring::Mirroring;
+use crate::storage::database::DatabaseFailure;
 use std::collections::BTreeSet;
-use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule, hide, load,
-    remove_rule,
+    Edit, EditError, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule,
+    hide, load, remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::Subnet;
-use crate::database::{Database, Value};
+use crate::devices::DeviceChoice;
 use crate::hiding::{Outcome, RuleId, RuleKind, Step, Target};
 use crate::line::DEFAULT_TARGET;
 use crate::lists::ip_types::IpType;
 use crate::location::AsNumber;
 use crate::message::Message;
+use crate::storage::database::{Database, DatabaseError, Value};
 use crate::storage::files::{File, read_integer};
-use crate::test_support::FRIEND;
-use crate::test_support::Scratch;
-use crate::watching::DeviceChoice;
+use crate::testing::FRIEND;
+use crate::testing::Scratch;
 
 const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
-const BAD_ROWS: &[u8] = include_bytes!("../../../tests/fixtures/notebook-bad-rows.sqlite");
 
 fn edit(database: &Database, change: &Edit) -> Result<(), EditError> {
     apply(database, change).map(|_| ())
@@ -77,18 +75,18 @@ fn keeps_every_kind_of_change_across_a_reopen() {
     let changes = [
         Edit::Label {
             peer: FRIEND.into(),
-            text: NonEmptyText::parse("Friend from GTA"),
+            text: NonEmptyText::parse("Friend from the lobby"),
         },
         Edit::Note {
             peer: FRIEND.into(),
             text: NonEmptyText::parse("Plays most evenings"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
         Edit::AddToList {
-            list: "Watch".to_owned(),
+            list: ListName::parse("Watch").expect("a list name"),
             peer: STRANGER,
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
@@ -122,7 +120,7 @@ fn keeps_every_kind_of_change_across_a_reopen() {
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {
-            label: Some("Friend from GTA".to_owned()),
+            label: Some("Friend from the lobby".to_owned()),
             note: Some("Plays most evenings".to_owned()),
             lists: BTreeSet::from(["Friends".to_owned()]),
         }
@@ -168,7 +166,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             text: NonEmptyText::parse("Kind"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
         Edit::Label {
@@ -196,7 +194,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         edit(
             &database,
             &Edit::RemoveFromList {
-                list: "Friends".to_owned(),
+                list: ListName::parse("Friends").expect("a list name"),
                 peer: FRIEND.into()
             }
         ),
@@ -235,7 +233,7 @@ fn keeps_the_chosen_adapter_and_the_line_target_across_changes() {
         loaded.settings.choice(),
         &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
     );
-    assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
+    assert_eq!(Choice::Automatic.to_string(), "automatic");
     assert_eq!(
         edit(
             &database,
@@ -307,34 +305,14 @@ fn changes_and_deletes_only_rules_that_exist() {
 }
 
 #[test]
-fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
+fn refuses_to_remove_a_peer_that_is_not_on_the_list() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");
     assert_eq!(
         edit(
             &database,
-            &Edit::AddToList {
-                list: " ".to_owned(),
-                peer: FRIEND.into()
-            }
-        ),
-        Err(EditError::EmptyListName)
-    );
-    assert_eq!(
-        edit(
-            &database,
             &Edit::RemoveFromList {
-                list: " ".to_owned(),
-                peer: FRIEND.into()
-            }
-        ),
-        Err(EditError::EmptyListName)
-    );
-    assert_eq!(
-        edit(
-            &database,
-            &Edit::RemoveFromList {
-                list: "Never".to_owned(),
+                list: ListName::parse("Never").expect("a list name"),
                 peer: FRIEND.into()
             }
         ),
@@ -511,7 +489,8 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
                 &upgraded,
                 &format!("SELECT count(*) FROM pragma_table_info('peers') WHERE name = '{column}'")
             ),
-            Ok(0)
+            Ok(0),
+            "{column}"
         );
     }
     let loaded = load(&upgraded).expect("it reads back");
@@ -528,8 +507,20 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
 #[test]
 fn skips_and_counts_a_bad_row_in_every_table() {
     let scratch = Scratch::new();
-    fs::write(scratch.path().join("Sniffer.sqlite"), BAD_ROWS).expect("the fixture is written");
     let database = File::Notebook.open(scratch.path()).expect("it opens");
+    database
+        .execute(
+            "INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend'); \
+             INSERT INTO peers(address, label) VALUES ('not an address', 'Bad'); \
+             INSERT INTO lists(name) VALUES ('Friends'); \
+             INSERT INTO lists(name) VALUES (CAST(x'FF' AS TEXT)); \
+             INSERT INTO members(list, address) VALUES ('Friends', '203.0.113.7'); \
+             INSERT INTO members(list, address) VALUES ('Friends', '-1'); \
+             INSERT INTO rules(id, kind, value, note, is_on) VALUES (1, 'address', '203.0.113.7', NULL, 1); \
+             INSERT INTO rules(id, kind, value, note, is_on) VALUES (2, 'colour', 'red', NULL, 1); \
+             INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'FF' AS TEXT));",
+        )
+        .expect("one bad row in each of the five tables");
     let loaded = load(&database).expect("it reads the good rows");
     assert_eq!(loaded.skipped, 5);
     assert_eq!(
@@ -632,8 +623,8 @@ fn skips_a_saved_rule_sniffer_cannot_read() {
             .run(&[Value::Text(kind), Value::Text(value)])
             .expect("SQLite stores the row");
         let loaded = load(&database).expect("it skips the row");
-        assert_eq!(loaded.skipped, 1);
-        assert_eq!(loaded.rules.rules(), []);
+        assert_eq!(loaded.skipped, 1, "{kind} {value}");
+        assert_eq!(loaded.rules.rules(), [], "{kind} {value}");
     }
 }
 
@@ -676,7 +667,7 @@ fn a_missing_table_still_fails_the_load() {
             .execute(&format!("DROP TABLE {table};"))
             .expect("a broken file");
         assert_eq!(
-            load(&database).err().map(|error| error.failure().clone()),
+            load(&database).err().map(DatabaseError::into_failure),
             Some(DatabaseFailure::Said(Message::new(format!(
                 "no such table: {table}"
             ))))
@@ -705,7 +696,8 @@ fn an_edit_reports_a_missing_table() {
             apply(&database, &edit).err(),
             Some(EditError::Failed(DatabaseFailure::Said(Message::new(
                 "no such table: peers"
-            ))))
+            )))),
+            "{edit:?}"
         );
     }
     database

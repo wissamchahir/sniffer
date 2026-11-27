@@ -3,9 +3,10 @@ use std::io::{self, ErrorKind};
 
 use super::{File, FileFailure, Unopened, migrate, read_integer};
 
-use crate::database::Database;
+use crate::message::Message;
+use crate::storage::database::Database;
 use crate::storage::{Problem, ProblemFailure, history, notebook};
-use crate::test_support::Scratch;
+use crate::testing::Scratch;
 
 fn text(database: &Database, sql: &str) -> Option<String> {
     let mut found = None;
@@ -79,9 +80,14 @@ fn marks_each_file_as_its_own_and_refuses_another_program() {
         let before = fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
         assert_eq!(
             File::Notebook.open(&folder).err(),
-            Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
+            Some(Unopened::Foreign("Sniffer.sqlite".to_owned())),
+            "{name}"
         );
-        assert_eq!(fs::read(folder.join("Sniffer.sqlite")).ok(), Some(before));
+        assert_eq!(
+            fs::read(folder.join("Sniffer.sqlite")).ok(),
+            Some(before),
+            "{name}"
+        );
     }
 }
 
@@ -276,7 +282,7 @@ fn says_why_it_cannot_move_a_notebook_into_a_folder_it_cannot_write_to() {
     fs::set_permissions(&new, Permissions::from_mode(0o755)).expect("writes again");
     assert!(matches!(
         moved,
-        Err(Unopened::File(reason)) if !reason.reason().text().is_empty()
+        Err(Unopened::File(reason)) if *reason.reason() != Message::new("")
     ));
 }
 
@@ -422,7 +428,7 @@ fn says_why_a_folder_cannot_be_made() {
     fs::write(&blocker, "a file where the folder goes").expect("a file");
     assert!(matches!(
         File::Notebook.open(&blocker).err(),
-        Some(Unopened::File(reason)) if !reason.reason().text().is_empty()
+        Some(Unopened::File(reason)) if *reason.reason() != Message::new("")
     ));
     let corrupt = scratch.path().join("corrupt");
     fs::create_dir_all(&corrupt).expect("a folder");
@@ -617,5 +623,5 @@ fn keeps_a_leftover_log_beside_an_earlier_corrupt_log() {
 fn keeps_the_kind_of_a_file_error() {
     let failure = FileFailure::from(io::Error::from(ErrorKind::PermissionDenied));
     assert_eq!(failure.kind(), ErrorKind::PermissionDenied);
-    assert_eq!(failure.reason().text(), "permission denied");
+    assert_eq!(failure.reason(), &Message::new("permission denied"));
 }

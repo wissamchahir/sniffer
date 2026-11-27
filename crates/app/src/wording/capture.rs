@@ -7,18 +7,18 @@ use sniffer_engine::adapter::{
 use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::{Fault, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
-use sniffer_engine::devices::{NeighbourProblem, SeenBy};
+use sniffer_engine::devices::{DeviceChoice, NeighbourProblem, SeenBy};
 use sniffer_engine::line::{self, Quality};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
-use sniffer_engine::watching::DeviceChoice;
 
 use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
-    cause, counted, counted_grouped, ipv6_packets, shown, teredo_packets,
+    cause, counted, counted_grouped, ipv6_packets, packets_text, peers_text, said, shown,
+    teredo_packets,
 };
 use super::sightings::COLUMN_SETS;
 use crate::command::{COLUMNS_FLAG, CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
@@ -31,7 +31,7 @@ pub(crate) const ADAPTERS_COMMAND: CommandText = CommandText {
 };
 pub(crate) const STATUS_COMMAND: CommandText = CommandText {
     usage: "sniffer status [--adapter ID] [--json]",
-    summary: "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits",
+    summary: "Prints Npcap's state, and the adapter Sniffer would capture on and why",
     options: &[ADAPTER_OPTION, JSON_OPTION],
     examples: &[
         "sniffer status",
@@ -41,7 +41,7 @@ pub(crate) const STATUS_COMMAND: CommandText = CommandText {
 };
 pub(crate) const WATCH_COMMAND: CommandText = CommandText {
     usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]",
-    summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
+    summary: "Captures on an adapter and prints the peer table each time it changes",
     options: &[
         ADAPTER_OPTION,
         RUN_FOR_OPTION,
@@ -55,7 +55,7 @@ pub(crate) const WATCH_COMMAND: CommandText = CommandText {
             COLUMNS_FLAG,
             Some("players or all"),
             Some("players"),
-            "Shows the players' columns, or every column the table holds",
+            "Shows the players' columns, or every column, with City only while columns.city or columns.region is on",
         )
         .with_values(&COLUMN_SETS),
         CommandOption::new(
@@ -79,9 +79,8 @@ pub(crate) const NO_PROCESS_NAME: &str = "--process takes a process name, such a
 pub(crate) const NO_HARDWARE_ADDRESS: &str =
     "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.";
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
-const NPCAP_NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 pub(crate) const CHECKING_NPCAP: &str = "Sniffer is checking Npcap.";
-const TURN_ON_SHARING: &str = "Turn on Mobile Hotspot or Internet Connection Sharing in Windows";
+const TURN_ON_SHARING: &str = "Turn on Mobile hotspot or Internet Connection Sharing in Windows";
 pub(crate) const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
@@ -125,7 +124,7 @@ pub(crate) fn watching_process(process: &ProcessName, is_this_computer: bool) ->
 pub(crate) fn process_failure(failure: &Message) -> String {
     format!(
         "Sniffer couldn't read which process owns each port: {}",
-        shown(failure.text())
+        shown(&said(failure))
     )
 }
 
@@ -177,8 +176,9 @@ pub(crate) fn npcap_problem(problem: Defect) -> String {
 
 pub(crate) fn origin(origin: Origin) -> &'static str {
     match origin {
-        Origin::Console(Sharing::MobileHotspot) => "Mobile Hotspot",
+        Origin::Console(Sharing::MobileHotspot) => "Mobile hotspot",
         Origin::Console(Sharing::InternetConnectionSharing) => "Internet Connection Sharing",
+        Origin::Console(Sharing::Forwarding) => "IP forwarding",
         Origin::ThisComputer => "This PC",
         Origin::Chosen => "Your choice",
     }
@@ -186,7 +186,7 @@ pub(crate) fn origin(origin: Origin) -> &'static str {
 
 pub(crate) fn seen_by(seen_by: SeenBy) -> String {
     [
-        (seen_by.is_mobile_hotspot, "Mobile Hotspot"),
+        (seen_by.is_mobile_hotspot, "Mobile hotspot"),
         (seen_by.is_neighbour_table, "neighbour table"),
         (seen_by.is_captured, "captured packets"),
     ]
@@ -285,7 +285,7 @@ pub(crate) fn capture_state(state: &CaptureState, process: Option<&ProcessName>)
 pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
     let count = match peers {
         PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
-        count => counted(count, "peer", "peers"),
+        count => peers_text(count),
     };
     let before_console_sent = before_console_sent(
         snapshot.packets_before_console_sent,
@@ -299,7 +299,7 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
         };
         format!(
             "{} to {addresses} left out",
-            counted(snapshot.left_out, "packet", "packets")
+            packets_text(snapshot.left_out)
         )
     });
     let other_devices = (snapshot.other_devices > 0).then(|| {
@@ -344,7 +344,7 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
     let them = if addresses == 1 { "it" } else { "them" };
     Some(format!(
         "{} from {} before your console sent to {them}",
-        counted(packets, "packet", "packets"),
+        packets_text(packets),
         counted(addresses, "address", "addresses")
     ))
 }
@@ -384,19 +384,19 @@ pub(crate) fn neighbour_problem(problem: &NeighbourProblem) -> String {
         NeighbourProblem::Table(message) => {
             format!(
                 "Sniffer couldn't read Windows' neighbour table: {}",
-                message.text()
+                said(message)
             )
         }
         NeighbourProblem::Hotspot(message) => format!(
-            "Sniffer couldn't read the Mobile Hotspot clients: {}",
-            message.text()
+            "Sniffer couldn't read the Mobile hotspot clients: {}",
+            said(message)
         ),
     }
 }
 
 fn npcap_error(error: &NpcapError) -> String {
     match error {
-        NpcapError::Said(message) => format!("libpcap error: {}", message.text()),
+        NpcapError::Said(message) => format!("libpcap error: {}", said(message)),
         NpcapError::NoText => "libpcap returned a null string".to_owned(),
         NpcapError::NulInText => "invalid input string (internal null)".to_owned(),
         NpcapError::TimedOut => "timeout expired while reading from a live capture".to_owned(),
@@ -414,14 +414,13 @@ fn npcap_error(error: &NpcapError) -> String {
 pub(crate) fn capture_failure(failure: &Fault) -> String {
     match failure {
         Fault::Npcap(error) => npcap_error(error),
-        Fault::Panicked(message) => message.text().to_owned(),
+        Fault::Panicked(message) => said(message),
         Fault::PanickedUnsaid => "it didn't say why".to_owned(),
         Fault::UnreadableLink(link_type) => {
             format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
         }
-        Fault::Unopened(Unopened::NotLoaded) => NPCAP_NOT_LOADED.to_owned(),
         Fault::Unopened(Unopened::Thread(message)) => {
-            format!("Sniffer couldn't start the capture: {}", message.text())
+            format!("Sniffer couldn't start the capture: {}", said(message))
         }
         Fault::Vanished => "The capture stopped without saying why".to_owned(),
         Fault::EndedOnItsOwn => "The capture ended on its own".to_owned(),
@@ -430,7 +429,6 @@ pub(crate) fn capture_failure(failure: &Fault) -> String {
 
 pub(crate) fn listing_failure(failure: &ListFailure) -> String {
     match failure {
-        ListFailure::NotLoaded => NPCAP_NOT_LOADED.to_owned(),
         ListFailure::Npcap(error) => npcap_error(error),
         ListFailure::ConsoleNetmask {
             adapter,
@@ -551,7 +549,6 @@ mod tests {
         let sentences = [
             Fault::Npcap(NpcapError::Said(Message::new("read error"))),
             Fault::UnreadableLink(113),
-            Fault::Unopened(Unopened::NotLoaded),
             Fault::Unopened(Unopened::Thread(Message::new("no thread"))),
             Fault::Panicked(Message::new("the capture thread gave up")),
             Fault::PanickedUnsaid,
@@ -564,7 +561,6 @@ mod tests {
             [
                 "libpcap error: read error",
                 "Sniffer can't read this adapter's packets, whose link type is 113",
-                "Sniffer hasn't loaded Npcap yet",
                 "Sniffer couldn't start the capture: no thread",
                 "the capture thread gave up",
                 "it didn't say why",
@@ -576,10 +572,6 @@ mod tests {
 
     #[test]
     fn words_why_the_adapter_list_failed() {
-        assert_eq!(
-            listing_failure(&ListFailure::NotLoaded),
-            "Sniffer hasn't loaded Npcap yet"
-        );
         assert_eq!(
             listing_failure(&ListFailure::Npcap(NpcapError::Said(Message::new(
                 "PacketGetAdapterNames failed"
@@ -610,13 +602,15 @@ mod tests {
                 Origin::ThisComputer,
                 Origin::Console(Sharing::MobileHotspot),
                 Origin::Console(Sharing::InternetConnectionSharing),
+                Origin::Console(Sharing::Forwarding),
                 Origin::Chosen,
             ]
             .map(origin),
             [
                 "This PC",
-                "Mobile Hotspot",
+                "Mobile hotspot",
                 "Internet Connection Sharing",
+                "IP forwarding",
                 "Your choice",
             ]
         );
@@ -631,7 +625,7 @@ mod tests {
         };
         assert_eq!(
             seen_by(every),
-            "Mobile Hotspot, neighbour table, captured packets"
+            "Mobile hotspot, neighbour table, captured packets"
         );
         assert_eq!(
             seen_by(SeenBy {

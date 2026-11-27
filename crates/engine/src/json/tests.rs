@@ -2,7 +2,7 @@ use proptest::prelude::*;
 
 use super::{Json, parse, print};
 use crate::storage::LONGEST_FILE;
-use crate::test_support::{self, fixed};
+use crate::testing::{self, fixed};
 
 fn a_text() -> impl Strategy<Value = String> {
     prop::collection::vec(any::<char>(), 0..8)
@@ -117,8 +117,8 @@ fn copies_every_kind_of_value_into_the_tree_in_order() {
 
 #[test]
 fn reads_a_real_rdap_answer() {
-    let answer = parse(include_bytes!("../../samples/rdap-arin-8.8.8.8.json"))
-        .expect("ARIN's answer parses");
+    let answer =
+        parse(include_bytes!("../lookups/rdap-arin-8.8.8.8.json")).expect("ARIN's answer parses");
     assert_eq!(
         answer.member("startAddress").and_then(Json::text),
         Some("8.8.8.0")
@@ -168,7 +168,7 @@ fn refuses_nesting_deeper_than_windows_data_json_allowed() {
 #[test]
 fn measurements_names_the_nesting_ceiling() {
     assert_eq!(
-        test_support::measurement("A JSON document's deepest nesting"),
+        testing::measurement("A JSON document's deepest nesting"),
         Some(u64::try_from(super::DEEPEST_NESTING).expect("the ceiling fits a u64"))
     );
 }

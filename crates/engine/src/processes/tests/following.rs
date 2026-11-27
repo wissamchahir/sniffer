@@ -3,14 +3,14 @@ use std::sync::atomic::Ordering;
 
 use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::fixture::{HOME, IDLE, SHARED, computer_adapters, datagram, ready};
-use crate::capturing::{CaptureState, PauseAnswer, PauseReason};
+use crate::capturing::{CaptureState, PauseAnswer, PauseReason, RunNumber};
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::peers::Admission;
 use crate::service::Waited;
 use crate::sniffer::Sniffer;
-use crate::test_support::{ManualClock, TestCapture, TestEngine, has_started, until};
+use crate::testing::{ManualClock, TestCapture, TestEngine, has_started, until};
 
 use crate::processes::{Endpoint, Process, ProcessName, Reading};
 
@@ -130,6 +130,32 @@ fn names_the_process_that_owns_a_peers_port_and_reads_again_only_for_a_new_sent_
 }
 
 #[test]
+fn reads_once_for_each_sent_port_no_process_owns_while_they_take_turns() {
+    let capture = TestCapture::opened();
+    script(&capture, Ok(reading(true)));
+    let clock = ManualClock::default();
+    let sniffer = TestEngine::default()
+        .on(&clock)
+        .capturing(capture.clone())
+        .build()
+        .expect("the services start");
+    assert!(has_started(&sniffer));
+    assert!(until(&sniffer, || reads(&capture) == 1));
+    for (kept, port, reads_by_then) in [
+        (1, 40_001, 2),
+        (2, 40_002, 3),
+        (3, 40_001, 3),
+        (4, 40_002, 3),
+    ] {
+        assert!(capture.has_delivered_to_latest(sent(CLOUDFLARE, port, Direction::Sent)));
+        assert!(until(&sniffer, || sniffer.handled().kept == kept));
+        assert_eq!(reads(&capture), reads_by_then, "{port}");
+    }
+    assert_eq!(process_of(&sniffer, CLOUDFLARE), None);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
 fn says_why_it_could_not_read_the_processes_and_keeps_capturing() {
     let capture = TestCapture::opened();
     script(&capture, Err(Message::new("Access is denied.")));
@@ -175,7 +201,7 @@ fn captures_only_the_chosen_process_and_follows_it_stopping_and_starting() {
     assert!(until(&sniffer, || capture.open_count() == 2));
     assert!(matches!(
         &sniffer.capture().state,
-        CaptureState::Capturing { run, .. } if run.number.to_string() == "2"
+        CaptureState::Capturing { run, .. } if run.number == RunNumber::of(2)
     ));
     assert!(capture.has_delivered_to_latest(sent(GOOGLE, GAME_PORT, Direction::Sent)));
     assert!(capture.has_delivered_to_latest(sent(CLOUDFLARE, CHAT_PORT, Direction::Sent)));

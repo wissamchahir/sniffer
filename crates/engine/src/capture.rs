@@ -98,7 +98,6 @@ impl From<libpcap::Error> for NpcapError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unopened {
-    NotLoaded,
     Thread(Message),
 }
 
@@ -163,9 +162,11 @@ impl From<libpcap::Error> for Next<'_> {
 trait Frames {
     fn link_type(&self) -> libpcap::Linktype;
 
-    fn next_frame(&mut self) -> Next<'_>;
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>));
 
     fn statistics(&mut self) -> Result<Option<Statistics>, Fault>;
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault>;
 }
 
 #[cfg(any(windows, test))]
@@ -174,13 +175,17 @@ impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
         self.get_datalink()
     }
 
-    fn next_frame(&mut self) -> Next<'_> {
-        match self.next_packet() {
-            Ok(packet) => time_of(packet.header).map_or(Next::Idle, |time| Next::Frame {
-                time,
-                bytes: packet.data,
-            }),
-            Err(error) => Next::from(error),
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>)) {
+        let read = self.dispatch(&mut |packet| {
+            each(
+                time_of(packet.header).map_or(Next::Idle, |time| Next::Frame {
+                    time,
+                    bytes: packet.data,
+                }),
+            );
+        });
+        if let Err(error) = read {
+            each(Next::from(error));
         }
     }
 
@@ -189,16 +194,27 @@ impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
             .map(|statistics| Some(Statistics::from(statistics)))
             .map_err(|error| Fault::Npcap(NpcapError::from(error)))
     }
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault> {
+        T::copy_in_batches(self).map_err(|error| Fault::Npcap(NpcapError::from(error)))
+    }
 }
 
 #[cfg(any(windows, test))]
-struct Reporter<S: FnMut(Observation) -> bool> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copying {
+    Immediately,
+    InBatches,
+}
+
+#[cfg(any(windows, test))]
+struct Reporter<S: FnMut(Vec<Observation>) -> bool> {
     send: S,
     end: Option<Conclusion>,
 }
 
 #[cfg(any(windows, test))]
-impl<S: FnMut(Observation) -> bool> Reporter<S> {
+impl<S: FnMut(Vec<Observation>) -> bool> Reporter<S> {
     pub(crate) fn new(send: S) -> Self {
         Self { send, end: None }
     }
@@ -209,13 +225,13 @@ impl<S: FnMut(Observation) -> bool> Reporter<S> {
 }
 
 #[cfg(any(windows, test))]
-impl<S: FnMut(Observation) -> bool> Drop for Reporter<S> {
+impl<S: FnMut(Vec<Observation>) -> bool> Drop for Reporter<S> {
     fn drop(&mut self) {
         let end = self
             .end
             .take()
             .unwrap_or(Conclusion::Failed(Fault::Vanished));
-        (self.send)(Observation::Ended(end));
+        (self.send)(vec![Observation::Ended(end)]);
     }
 }
 
@@ -268,41 +284,49 @@ fn run(
     network: Subnet,
     special: &Registry,
     statistics_interval: Duration,
-    send: &mut impl FnMut(Observation) -> bool,
+    send: &mut impl FnMut(Vec<Observation>) -> bool,
 ) -> Conclusion {
     let link_type = frames.link_type();
     let Some(link) = LinkLayer::of(link_type) else {
         return Conclusion::Failed(Fault::UnreadableLink(link_type.0));
     };
     let mut last_statistics = Instant::now();
+    let mut copying = Copying::Immediately;
     loop {
-        match frames.next_frame() {
+        let mut observations = Vec::new();
+        let mut end = None;
+        let mut has_read_frame = false;
+        frames.read_buffer(&mut |next| match next {
             Next::Frame { time, bytes } => {
-                if let Some(reading) = FrameReading::of(bytes, link, network, time, special)
-                    && !send(Observation::from(reading))
-                {
-                    return Conclusion::Stopped;
-                }
+                has_read_frame = true;
+                observations.extend(
+                    FrameReading::of(bytes, link, network, time, special).map(Observation::from),
+                );
             }
-            Next::Idle => {
-                if !send(Observation::Idle) {
-                    return Conclusion::Stopped;
-                }
+            Next::Idle => observations.push(Observation::Idle),
+            Next::Finished => end = Some(Conclusion::Finished),
+            Next::Failed(reason) => end = Some(Conclusion::Failed(reason)),
+        });
+        if has_read_frame && copying == Copying::Immediately {
+            copying = Copying::InBatches;
+            if let Err(failure) = frames.copy_in_batches() {
+                end = end.or(Some(Conclusion::Failed(failure)));
             }
-            Next::Finished => return Conclusion::Finished,
-            Next::Failed(reason) => return Conclusion::Failed(reason),
         }
-        if last_statistics.elapsed() >= statistics_interval {
+        if end.is_none() && last_statistics.elapsed() >= statistics_interval {
             last_statistics = Instant::now();
-            let statistics = match frames.statistics() {
-                Ok(statistics) => statistics,
-                Err(failure) => return Conclusion::Failed(failure),
-            };
-            if let Some(present_statistics) = statistics
-                && !send(Observation::Statistics(present_statistics))
-            {
-                return Conclusion::Stopped;
+            match frames.statistics() {
+                Ok(statistics) => {
+                    observations.extend(statistics.map(Observation::Statistics));
+                }
+                Err(failure) => end = Some(Conclusion::Failed(failure)),
             }
+        }
+        if !observations.is_empty() && !send(observations) {
+            return Conclusion::Stopped;
+        }
+        if let Some(conclusion) = end {
+            return conclusion;
         }
     }
 }

@@ -36,6 +36,7 @@ impl Changes {
         }
     }
 
+    #[must_use = "logging returns the changes with the log attached"]
     pub(crate) fn logging(mut self, folders: &Result<Folders, FolderError>) -> Self {
         self.log = Log::beside(folders, self.clock());
         self
@@ -63,6 +64,11 @@ impl Changes {
 
     pub fn wait(&self, longest: Duration) {
         self.clock.receive(&self.wakes, longest).unwrap_or_default();
+    }
+
+    #[must_use]
+    pub fn has_changed_within(&self, longest: Duration) -> bool {
+        self.clock.receive(&self.wakes, longest).is_ok()
     }
 
     pub(crate) fn has_woken_within(&self, longest: Duration) -> bool {

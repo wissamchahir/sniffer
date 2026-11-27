@@ -68,7 +68,7 @@ fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
         }
         let length = usize::try_from(size)
             .ok()
-            .ok_or_else(|| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
+            .ok_or(Message::Kind(io::ErrorKind::OutOfMemory))?;
         buffer = vec![0; length];
     }
 }
@@ -93,7 +93,7 @@ where
 fn processes() -> Result<Vec<Process>, Message> {
     let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS.cast_unsigned(), 0) };
     if handle == INVALID_HANDLE_VALUE {
-        return Err(Message::new(io::Error::last_os_error().to_string()));
+        return Err(Message::of_io(&io::Error::last_os_error()));
     }
     let snapshot = Snapshot(handle);
     let mut entry = PROCESSENTRY32W {

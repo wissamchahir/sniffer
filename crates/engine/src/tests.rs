@@ -1,4 +1,4 @@
-use crate::test_support::{SourceFile, source_files};
+use crate::testing::{SourceFile, source_files};
 
 const TEST_MODULE: &str = "#[cfg(test)]\nmod tests;\n";
 
@@ -16,6 +16,21 @@ const SOURCES: [(&str, &str); 9] = [
         include_str!("storage/notebook_file.rs"),
     ),
 ];
+
+const FAILURE_ENDINGS: [&str; 10] = [
+    "Error",
+    "Failure",
+    "Problem",
+    "Refusal",
+    "Trouble",
+    "Fault",
+    "Unopened",
+    "Unreached",
+    "Cause",
+    "Stopped",
+];
+
+const TEXT_TYPES: [&str; 4] = ["String", "&str", "&'static str", "Box<str>"];
 
 fn production(name: &str) -> &'static str {
     let source = SOURCES
@@ -205,6 +220,187 @@ fn builds_no_error_or_message_from_words_of_its_own() {
 
 #[test]
 fn finds_a_worded_reason_but_not_a_format_or_a_test() {
-    let source = "fn made() {\n    Message::new(\"the disk said no\");\n    io::Error::other(format!(\"{count} left\"));\n    Message::new(format!(\"{ITEM}{line}\"));\n    Message::new(error.to_string());\n}\n#[cfg(test)]\nmod tests {\n    io::Error::other(\"a test reason\");\n}\n";
+    let source = "fn made() {\n    Message::new(\"the disk said no\");\n    io::Error::other(format!(\"{count} left\"));\n    Message::new(format!(\"{ITEM}{line}\"));\n    Message::of_io(&error);\n}\n#[cfg(test)]\nmod tests {\n    io::Error::other(\"a test reason\");\n}\n";
     assert_eq!(worded_reasons(source), ["the disk said no", "{count} left"]);
+}
+
+fn declared_name(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with("pub") {
+        return None;
+    }
+    let (_, rest) = trimmed
+        .split_once(" enum ")
+        .or_else(|| trimmed.split_once(" struct "))?;
+    rest.split(|character: char| !character.is_alphanumeric() && character != '_')
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+fn holds_text(line: &str) -> bool {
+    TEXT_TYPES.iter().any(|text_type| {
+        line.match_indices(text_type).any(|(start, _)| {
+            let before = line.get(..start).and_then(|head| head.chars().last());
+            let after = line
+                .get(start.saturating_add(text_type.len())..)
+                .and_then(|tail| tail.chars().next());
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    })
+}
+
+fn texts_in_failures(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open: Option<(&str, i32)> = None;
+    for line in before_its_tests(source).lines() {
+        let opened = open.or_else(|| {
+            declared_name(line)
+                .filter(|name| FAILURE_ENDINGS.iter().any(|ending| name.ends_with(ending)))
+                .map(|name| (name, 0_i32))
+        });
+        let Some((name, depth)) = opened else {
+            continue;
+        };
+        if holds_text(line) {
+            found.push(format!("{name}: {}", line.trim()));
+        }
+        let opens = i32::try_from(line.matches(['{', '(']).count()).unwrap_or(i32::MAX);
+        let closes = i32::try_from(line.matches(['}', ')']).count()).unwrap_or(i32::MAX);
+        let next = depth.saturating_add(opens).saturating_sub(closes);
+        open = (next > 0_i32).then_some((name, next));
+    }
+    found
+}
+
+#[test]
+fn holds_text_in_a_failure_only_where_it_names_a_value() {
+    let mut found: Vec<String> = production_files()
+        .iter()
+        .flat_map(|file| texts_in_failures(&file.text))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "Error: NoExport(&'static str),",
+            "Error: PcapError(String),",
+            "Failure: Address(String),",
+            "Failure: NoFileName(String),",
+            "Failure: NoTrial(String),",
+            "Failure: NotAFileName(String),",
+            "Failure: NotPublished(String),",
+            "Failure: UnknownList(String),",
+            "Failure: list: String,",
+            "FinishError: StillRunning(String),",
+            "ListFailure: adapter: String,",
+            "ParseError: BadTableRow { list: String, row: usize },",
+            "ParseError: BlockTooWide { block: String, widest: u8 },",
+            "ParseError: NoPageFile { starts: String, ends: String },",
+            "ParseError: NoTableCap(String),",
+            "ParseError: NotAnAddress(String),",
+            "ParseError: TwoPageFiles { first: String, second: String },",
+            "Problem: Corrupt { file: String, kept_as: String },",
+            "ProblemFailure: Foreign(String),",
+            "RecordingError: StillRunning(String),",
+            "RecordingError: path: String,",
+            "StartError: pub thread: String,",
+            "StopError: StillRunning(String),",
+            "Stopped: pub thread: String,",
+            "Unopened: Foreign(String),",
+        ]
+    );
+}
+
+#[test]
+fn finds_text_in_a_failure_but_not_in_another_type_or_a_test() {
+    let source = "pub enum LoadFailure {\n    Said(String),\n    Gone { path: &'static str, count: usize },\n    Coded(Message),\n}\npub(crate) struct StartError(pub Box<str>);\npub struct Label {\n    text: String,\n}\npub enum Kind {\n    Named(StringKind),\n}\n#[cfg(test)]\nmod tests {\n    pub enum TestFailure {\n        Said(String),\n    }\n}\n";
+    assert_eq!(
+        texts_in_failures(source),
+        [
+            "LoadFailure: Said(String),",
+            "LoadFailure: Gone { path: &'static str, count: usize },",
+            "StartError: pub(crate) struct StartError(pub Box<str>);",
+        ]
+    );
+}
+
+fn bare_text_results(source: &str) -> Vec<String> {
+    let production = before_its_tests(source);
+    production
+        .match_indices("Result<")
+        .filter_map(|(start, opening)| {
+            let inner_start = start.saturating_add(opening.len());
+            let inner = production.get(inner_start..)?;
+            let mut depth = 0_u32;
+            let mut last_comma = None;
+            for (offset, character) in inner.char_indices() {
+                match character {
+                    '<' | '(' => depth = depth.saturating_add(1),
+                    '>' | ')' if depth == 0 => {
+                        let error = inner.get(last_comma?..offset)?.trim();
+                        return TEXT_TYPES.contains(&error).then(|| error.to_owned());
+                    }
+                    '>' | ')' => depth = depth.saturating_sub(1),
+                    ',' if depth == 0 => last_comma = Some(offset.saturating_add(1)),
+                    _ => {}
+                }
+            }
+            None
+        })
+        .collect()
+}
+
+#[test]
+fn fails_with_a_type_and_never_with_bare_text() {
+    let found: Vec<String> = production_files()
+        .iter()
+        .flat_map(|file| {
+            bare_text_results(&file.text)
+                .into_iter()
+                .map(move |error| format!("{}: Result<_, {error}>", file.path))
+        })
+        .collect();
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn finds_a_bare_text_failure_but_not_text_inside_an_answer() {
+    let source = "fn open() -> Result<Handle, String> {}\nfn name() -> Result<BTreeMap<IpAddr, String>, ImportFailure> {}\nfn read() -> io::Result<String> {}\nfn said() -> Result<(), &'static str> {}\n#[cfg(test)]\nmod tests {\n    fn made() -> Result<(), String> {}\n}\n";
+    assert_eq!(bare_text_results(source), ["String", "&'static str"]);
+}
+
+fn io_sentences(source: &str) -> Vec<String> {
+    let production = before_its_tests(source);
+    let maker = "Message::new(";
+    production
+        .match_indices(maker)
+        .map(|(start, _)| argument_after(production, start, maker))
+        .filter(|argument| argument.contains("io::Error") || argument.contains("ErrorKind"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn keeps_the_code_of_every_io_error_instead_of_its_sentence() {
+    let found: Vec<String> = production_files()
+        .iter()
+        .flat_map(|file| {
+            io_sentences(&file.text)
+                .into_iter()
+                .map(move |argument| format!("{}: {argument}", file.path))
+        })
+        .collect();
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn finds_an_io_errors_sentence_but_not_its_code_or_a_test() {
+    let source = "fn made() {\n    Message::new(io::Error::last_os_error().to_string());\n    Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string());\n    Message::of_io(&io::Error::last_os_error());\n    Message::new(name);\n}\n#[cfg(test)]\nmod tests {\n    Message::new(io::Error::other(\"a test\").to_string());\n}\n";
+    assert_eq!(
+        io_sentences(source),
+        [
+            "io::Error::last_os_error(",
+            "io::Error::from(io::ErrorKind::OutOfMemory"
+        ]
+    );
 }

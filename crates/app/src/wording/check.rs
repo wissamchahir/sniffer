@@ -7,30 +7,30 @@ use sniffer_engine::check::{
     Check, DeviceFilter, Finding, HidingRule, NoConsole, Players, Servers, UnreadTraffic,
     WrongAdapter,
 };
-use sniffer_engine::devices::Neighbour;
+use sniffer_engine::devices::{DeviceChoice, Neighbour};
 use sniffer_engine::npcap::{Defect, Version};
 use sniffer_engine::uplink::{Capability, Signal, Tethering};
-use sniffer_engine::watching::DeviceChoice;
 
 use super::capture::{
     DOWNLOAD, NO_HARDWARE_ADDRESS, capture_failure, neighbour_problem, origin, summary, unlisted,
 };
 use super::general::{
-    ADAPTER_OPTION, JSON_OPTION, counted, duration, ipv6_packets, shown, teredo_packets,
+    ADAPTER_OPTION, JSON_OPTION, counted, duration, ipv6_packets, packets_text, peers_text, said,
+    shown, teredo_packets,
 };
 use super::lists::{ip_type, rule_target};
 use crate::command::{CommandOption, CommandText, FOR_FLAG};
 
 pub(crate) const CHECK_COMMAND: CommandText = CommandText {
     usage: "sniffer check [--adapter ID] [--for N] [--json]",
-    summary: "Checks Npcap, the adapters and console sharing, and with --for N a capture of N seconds, and says what to do about each problem",
+    summary: "Checks Npcap, the adapters and console sharing, and says what to do about each problem",
     options: &[
         ADAPTER_OPTION,
         CommandOption::new(
             FOR_FLAG,
             Some("N"),
             None,
-            "Also captures this many whole seconds, then checks the console and the peers",
+            "Captures for this many whole seconds, then checks the console and the peers",
         ),
         JSON_OPTION,
     ],
@@ -48,9 +48,10 @@ const NOT_CAPTURED: &str = "No capture ran, so the peers weren't checked.";
 const GAME_TAIL: &str = "an online game on the console, then run sniffer check --for N again.";
 const HOTSPOT_SETTING: &str =
     "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
+const SHARING_OFF: &str = "Console sharing is off";
 const SHARING_SETTING: &str = "Network Connections, the adapter with internet, Properties, Sharing";
 const NO_CONSOLE_ADAPTER: &str =
-    "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter";
+    "Windows reports no Mobile hotspot or Internet Connection Sharing adapter";
 
 const OWN_TRAFFIC: &str = "so Sniffer would capture this PC's own traffic, never a console's.";
 const LOCATION_SETTING: &str =
@@ -66,6 +67,11 @@ pub(crate) struct Problem {
 pub(crate) struct Captured<'snapshot> {
     pub(crate) longest: Duration,
     pub(crate) snapshot: &'snapshot Snapshot,
+}
+
+struct Blocked {
+    reason: String,
+    action: String,
 }
 
 pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
@@ -175,7 +181,7 @@ fn adapters_unlisted(failure: &ListFailure) -> Problem {
         ListFailure::ConsoleNetmask { .. } => {
             "check the adapter's IPv4 settings in Windows, then run Sniffer again.".to_owned()
         }
-        ListFailure::NotLoaded | ListFailure::Npcap(_) => {
+        ListFailure::Npcap(_) => {
             format!("run sniffer check again, and if it stays, reinstall Npcap from {DOWNLOAD}.")
         }
     };
@@ -192,11 +198,11 @@ fn sharing_off(has_internet: bool, hotspot: &Tethering) -> Problem {
          {SHARING_SETTING}. Sniffer never changes either."
     );
     let turn_on = format!(
-        "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: {HOTSPOT_SETTING}; {cable}"
+        "for a console on Wi-Fi, turn on Mobile hotspot in Windows: {HOTSPOT_SETTING}; {cable}"
     );
     if !has_internet {
         return Problem {
-            title: "Console sharing is off, and this PC has no internet connection".to_owned(),
+            title: format!("{SHARING_OFF}, and this PC has no internet connection"),
             why: format!(
                 "{NO_CONSOLE_ADAPTER}, and no adapter reaches the internet, \
                  so Sniffer has nothing to capture on."
@@ -207,15 +213,15 @@ fn sharing_off(has_internet: bool, hotspot: &Tethering) -> Problem {
     let why = format!("{NO_CONSOLE_ADAPTER}, {OWN_TRAFFIC}");
     match hotspot {
         Tethering::NoInternet => Problem {
-            title: "Console sharing is off".to_owned(),
+            title: SHARING_OFF.to_owned(),
             why,
             remedy: turn_on,
         },
         Tethering::Unreadable(problem) => Problem {
-            title: "Console sharing is off".to_owned(),
+            title: SHARING_OFF.to_owned(),
             why: format!(
-                "{why} Sniffer couldn't read whether Mobile Hotspot can start: {}",
-                problem.text()
+                "{why} Sniffer couldn't read whether Mobile hotspot can start: {}",
+                said(problem)
             ),
             remedy: turn_on,
         },
@@ -224,16 +230,16 @@ fn sharing_off(has_internet: bool, hotspot: &Tethering) -> Problem {
             is_timeout_on,
         } => match blocked(*capability) {
             None => Problem {
-                title: "Console sharing is off".to_owned(),
+                title: SHARING_OFF.to_owned(),
                 why: format!(
-                    "{why} Windows says Mobile Hotspot can start on this PC.{}",
+                    "{why} Windows says Mobile hotspot can start on this PC.{}",
                     timeout(*is_timeout_on)
                 ),
                 remedy: turn_on,
             },
-            Some((reason, action)) => Problem {
-                title: "Console sharing is off".to_owned(),
-                why: format!("{why} Mobile Hotspot can't start: {reason}"),
+            Some(Blocked { reason, action }) => Problem {
+                title: SHARING_OFF.to_owned(),
+                why: format!("{why} Mobile hotspot can't start: {reason}"),
                 remedy: format!("{action}; {cable}"),
             },
         },
@@ -242,17 +248,17 @@ fn sharing_off(has_internet: bool, hotspot: &Tethering) -> Problem {
 
 fn timeout(is_timeout_on: bool) -> &'static str {
     if is_timeout_on {
-        " Windows' no-connections timeout is on, so Windows turns Mobile Hotspot off by itself \
+        " Windows' no-connections timeout is on, so Windows turns Mobile hotspot off by itself \
          5 minutes after the last device leaves."
     } else {
         ""
     }
 }
 
-fn blocked(capability: Capability) -> Option<(String, String)> {
+fn blocked(capability: Capability) -> Option<Blocked> {
     let open_settings =
         format!("open Mobile hotspot in Windows to see if it says more: {HOTSPOT_SETTING}");
-    let found = match capability {
+    let (reason, action) = match capability {
         Capability::Enabled => return None,
         Capability::UnknownCause => (
             "Windows says tethering is off and gives no reason.".to_owned(),
@@ -260,7 +266,7 @@ fn blocked(capability: Capability) -> Option<(String, String)> {
         ),
         Capability::GroupPolicy => (
             "a group policy on this PC turns it off.".to_owned(),
-            "ask whoever manages this PC to allow Mobile Hotspot".to_owned(),
+            "ask whoever manages this PC to allow Mobile hotspot".to_owned(),
         ),
         Capability::Hardware => (
             "this PC's hardware limits it.".to_owned(),
@@ -282,7 +288,7 @@ fn blocked(capability: Capability) -> Option<(String, String)> {
             "Windows blocks Sniffer from using tethering, because Sniffer lacks the device \
              capability Windows asks for."
                 .to_owned(),
-            format!("turn Mobile Hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
+            format!("turn Mobile hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
         ),
         Capability::Unlisted(value) => (
             format!(
@@ -292,7 +298,7 @@ fn blocked(capability: Capability) -> Option<(String, String)> {
             open_settings,
         ),
     };
-    Some(found)
+    Some(Blocked { reason, action })
 }
 
 pub(crate) fn signal_percent(signal: &Signal) -> Option<u8> {
@@ -310,7 +316,7 @@ pub(crate) fn signal_problem(signal: &Signal) -> Option<String> {
         )),
         Signal::Unreadable(problem) => Some(format!(
             "Sniffer couldn't read the signal: {}",
-            problem.text()
+            said(problem)
         )),
     }
 }
@@ -362,12 +368,14 @@ fn wrong_adapter(wrong: &WrongAdapter) -> Problem {
 fn turn_back_on(origin: Origin) -> String {
     match origin {
         Origin::Console(Sharing::MobileHotspot) => {
-            format!("turn Mobile Hotspot back on in Windows: {HOTSPOT_SETTING}")
+            format!("turn Mobile hotspot back on in Windows: {HOTSPOT_SETTING}")
         }
         Origin::Console(Sharing::InternetConnectionSharing) => {
             format!("turn Internet Connection Sharing back on in Windows: {SHARING_SETTING}")
         }
-        Origin::ThisComputer | Origin::Chosen => "reconnect the adapter".to_owned(),
+        Origin::Console(Sharing::Forwarding) | Origin::ThisComputer | Origin::Chosen => {
+            "reconnect the adapter".to_owned()
+        }
     }
 }
 
@@ -434,7 +442,7 @@ fn missing_console(no_console: &NoConsole) -> Problem {
             title: "Windows lists no device on the console's adapter".to_owned(),
             why: format!(
                 "Windows names no device on {adapter}, in its neighbour table \
-                 or among the Mobile Hotspot's clients.{problems}"
+                 or among the Mobile hotspot's clients.{problems}"
             ),
             remedy: format!("{join}, then run sniffer check again."),
         };
@@ -466,7 +474,7 @@ fn join_phrases(origin: Origin) -> (String, &'static str) {
             ),
             "it",
         ),
-        Origin::Console(Sharing::InternetConnectionSharing) => (
+        Origin::Console(Sharing::InternetConnectionSharing | Sharing::Forwarding) => (
             "plug the console's cable into the adapter that shares".to_owned(),
             "the console",
         ),
@@ -499,7 +507,7 @@ fn before_clause(no_console: &NoConsole) -> String {
     }
     format!(
         " {} came from internet addresses no device had sent to yet.",
-        counted(no_console.packets_before_console_sent, "packet", "packets")
+        packets_text(no_console.packets_before_console_sent)
     )
 }
 
@@ -512,12 +520,12 @@ fn unread_traffic(unread: UnreadTraffic) -> Problem {
     .flatten()
     .collect();
     let remedy = if unread.teredo > 0 {
-        "check the console's NAT type in its network settings: Mobile Hotspot and Internet \
+        "check the console's NAT type in its network settings: Mobile hotspot and Internet \
          Connection Sharing put the console behind this PC's network address translation, \
          which can make the NAT type stricter, and a stricter type sends the game through \
          a relay or Teredo more often."
     } else {
-        "nothing, since Sniffer can't read these peers yet: the count shows the console \
+        "nothing because Sniffer can't read these peers yet: the count shows the console \
          is talking."
     };
     Problem {
@@ -536,7 +544,7 @@ fn device_filter(filter: DeviceFilter) -> Problem {
     } else {
         format!(
             " {} came from other devices, and Sniffer leaves them out.",
-            counted(filter.other_packets, "packet", "packets")
+            packets_text(filter.other_packets)
         )
     };
     let unreadable = if filter.can_tell_devices_apart {
@@ -563,7 +571,7 @@ fn every_peer_hidden(rules: &[HidingRule]) -> Problem {
                 "rule {} ({}) hides {}",
                 hiding.rule.id.0,
                 rule_target(&hiding.rule.target),
-                counted(hiding.peers, "peer", "peers")
+                peers_text(hiding.peers)
             )
         })
         .collect();
@@ -580,7 +588,7 @@ fn every_peer_hidden(rules: &[HidingRule]) -> Problem {
         title: "Your hide rules hide every peer".to_owned(),
         why: format!(
             "Sniffer kept {}, and your rules hide every one: {}.",
-            counted(total, "peer", "peers"),
+            peers_text(total),
             named.join("; ")
         ),
         remedy: format!(
@@ -606,7 +614,7 @@ fn only_servers(servers: &Servers) -> Problem {
         title: "Every peer is a server".to_owned(),
         why: format!(
             "{} shown, all servers or relays by type: {}.{hidden}",
-            counted(total, "peer", "peers"),
+            peers_text(total),
             types.join(", ")
         ),
         remedy: "if the game is peer to peer, a relay carries its players when a direct link \
@@ -632,7 +640,7 @@ mod tests {
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::message::Message;
     use sniffer_engine::source::{Origin as SourceOrigin, Source, Sourced};
-    use sniffer_engine::test_support::clock;
+    use sniffer_engine::testing::clock;
     use sniffer_engine::uplink::{Capability, Signal, Tethering};
 
     use super::{Captured, check, signal_percent, signal_problem};
@@ -676,7 +684,7 @@ mod tests {
     }
 
     fn off_why() -> String {
-        "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, \
+        "Windows reports no Mobile hotspot or Internet Connection Sharing adapter, \
          so Sniffer would capture this PC's own traffic, never a console's."
             .to_owned()
     }
@@ -696,7 +704,7 @@ mod tests {
             (
                 Capability::GroupPolicy,
                 "a group policy on this PC turns it off.".to_owned(),
-                "ask whoever manages this PC to allow Mobile Hotspot".to_owned(),
+                "ask whoever manages this PC to allow Mobile hotspot".to_owned(),
             ),
             (
                 Capability::Hardware,
@@ -728,7 +736,7 @@ mod tests {
                 "Windows blocks Sniffer from using tethering, because Sniffer lacks the device \
                  capability Windows asks for."
                     .to_owned(),
-                format!("turn Mobile Hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
+                format!("turn Mobile hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
             ),
             (
                 Capability::Unlisted(9),
@@ -744,7 +752,7 @@ mod tests {
                     is_timeout_on: true
                 }),
                 format!(
-                    "1. Console sharing is off\n   {} Mobile Hotspot can't start: {reason}\n   \
+                    "1. Console sharing is off\n   {} Mobile hotspot can't start: {reason}\n   \
                      What to do: {action}; {}\n",
                     off_why(),
                     cable()
@@ -760,7 +768,7 @@ mod tests {
             (false, ""),
             (
                 true,
-                " Windows' no-connections timeout is on, so Windows turns Mobile Hotspot off by \
+                " Windows' no-connections timeout is on, so Windows turns Mobile hotspot off by \
                  itself 5 minutes after the last device leaves.",
             ),
         ] {
@@ -770,9 +778,9 @@ mod tests {
                     is_timeout_on
                 }),
                 format!(
-                    "1. Console sharing is off\n   {} Windows says Mobile Hotspot can start on \
+                    "1. Console sharing is off\n   {} Windows says Mobile hotspot can start on \
                      this PC.{timeout}\n   What to do: for a console on Wi-Fi, turn on Mobile \
-                     Hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
+                     hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
                     off_why(),
                     cable()
                 )
@@ -785,9 +793,9 @@ mod tests {
         assert_eq!(
             sharing_off(Tethering::Unreadable(Message::new("no tethering"))),
             format!(
-                "1. Console sharing is off\n   {} Sniffer couldn't read whether Mobile Hotspot \
+                "1. Console sharing is off\n   {} Sniffer couldn't read whether Mobile hotspot \
                  can start: no tethering\n   What to do: for a console on Wi-Fi, turn on Mobile \
-                 Hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
+                 hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
                 off_why(),
                 cable()
             )
@@ -892,11 +900,15 @@ mod tests {
         for (origin, remedy) in [
             (
                 Origin::Console(Sharing::MobileHotspot),
-                format!("turn Mobile Hotspot back on in Windows: {HOTSPOT_SETTING}"),
+                format!("turn Mobile hotspot back on in Windows: {HOTSPOT_SETTING}"),
             ),
             (
                 Origin::Console(Sharing::InternetConnectionSharing),
                 format!("turn Internet Connection Sharing back on in Windows: {SHARING_SETTING}"),
+            ),
+            (
+                Origin::Console(Sharing::Forwarding),
+                "reconnect the adapter".to_owned(),
             ),
             (Origin::ThisComputer, "reconnect the adapter".to_owned()),
             (Origin::Chosen, "reconnect the adapter".to_owned()),
@@ -945,13 +957,23 @@ mod tests {
             (
                 no_console(sharing.clone(), false),
                 "Windows names no device on Realtek USB GbE (Internet Connection Sharing), \
-                 in its neighbour table or among the Mobile Hotspot's clients.",
+                 in its neighbour table or among the Mobile hotspot's clients.",
                 "plug the console's cable into the adapter that shares, \
                  then run sniffer check again.",
             ),
             (
                 no_console(sharing, true),
                 "No device on Realtek USB GbE (Internet Connection Sharing) sent a game packet \
+                 while Sniffer captured.",
+                "plug the console's cable into the adapter that shares, and start an online game \
+                 on the console, then run sniffer check --for N again.",
+            ),
+            (
+                no_console(
+                    adapter("Realtek USB GbE", Origin::Console(Sharing::Forwarding)),
+                    true,
+                ),
+                "No device on Realtek USB GbE (IP forwarding) sent a game packet \
                  while Sniffer captured.",
                 "plug the console's cable into the adapter that shares, and start an online game \
                  on the console, then run sniffer check --for N again.",
@@ -1014,7 +1036,7 @@ mod tests {
              Windows names 2 devices: 28:6F:B9:01:02:03 (Nokia Shanghai Bell Co., Ltd.), \
              02:00:00:00:00:01. 5 packets came from internet addresses no device had sent to yet. \
              Sniffer couldn't read Windows' neighbour table: the table is gone. \
-             Sniffer couldn't read the Mobile Hotspot clients: no tethering.\n   \
+             Sniffer couldn't read the Mobile hotspot clients: no tethering.\n   \
              What to do: start an online game on the console, then run sniffer check --for N again.\n"
         );
     }
@@ -1025,7 +1047,7 @@ mod tests {
             (
                 UnreadTraffic { teredo: 2, ipv6: 0 },
                 "2 Teredo packets crossed the adapter, and Sniffer can't name a peer for them yet.",
-                "check the console's NAT type in its network settings: Mobile Hotspot and Internet \
+                "check the console's NAT type in its network settings: Mobile hotspot and Internet \
                  Connection Sharing put the console behind this PC's network address translation, \
                  which can make the NAT type stricter, and a stricter type sends the game through \
                  a relay or Teredo more often.",
@@ -1033,7 +1055,7 @@ mod tests {
             (
                 UnreadTraffic { teredo: 0, ipv6: 5 },
                 "5 IPv6 packets crossed the adapter, and Sniffer can't name a peer for them yet.",
-                "nothing, since Sniffer can't read these peers yet: the count shows the console \
+                "nothing because Sniffer can't read these peers yet: the count shows the console \
                  is talking.",
             ),
         ] {

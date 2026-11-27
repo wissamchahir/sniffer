@@ -5,16 +5,16 @@ use std::time::{Duration, SystemTime};
 
 use super::{
     AsNumber, BuiltIn, Cities, Country, GeoIpError, Geofeed, Location, Locations, MaxMindDatabase,
-    MaxMindLayout, NetworkName, PACKED_COUNTRIES, PLAIN_NETWORKS, Place, Stated, Zone, inflate,
+    MaxMindLayout, NetworkName, PACKED_COUNTRIES, PLAIN_NETWORKS, Place, Zone, inflate,
 };
 use crate::block::Subnet;
 use crate::lookups::Family;
 use crate::special::SpecialBlocks;
-use crate::test_support::fixtures::{
+use crate::testing::fixtures::{
     CITIES, CITIES_CITY_ONLY, CITIES_V6, CITIES_ZONES, COUNTRIES, COUNTRIES_V6, NETWORKS,
     NETWORKS_V6, looping,
 };
-use crate::test_support::{INTERNET_PEER, PATIENCE};
+use crate::testing::{INTERNET_PEER, PATIENCE};
 
 fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
     let location = locations.locate(Ipv4Addr::from(address));
@@ -108,25 +108,31 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
 
 #[test]
 fn keeps_the_record_counts_of_the_six_fixture_databases() {
-    for (download, layout) in [
-        (NETWORKS, MaxMindLayout::Networks),
-        (NETWORKS_V6, MaxMindLayout::Networks),
-        (COUNTRIES, MaxMindLayout::Countries),
-        (COUNTRIES_V6, MaxMindLayout::Countries),
+    for (name, download, layout) in [
+        ("networks", NETWORKS, MaxMindLayout::Networks),
+        ("networks, version 6", NETWORKS_V6, MaxMindLayout::Networks),
+        ("countries", COUNTRIES, MaxMindLayout::Countries),
+        (
+            "countries, version 6",
+            COUNTRIES_V6,
+            MaxMindLayout::Countries,
+        ),
     ] {
         assert_eq!(
             MaxMindDatabase::open(download.to_vec(), layout)
                 .expect("a fixture database")
                 .records(),
-            1
+            1,
+            "{name}"
         );
     }
-    for download in [CITIES, CITIES_V6] {
+    for (name, download) in [("cities", CITIES), ("cities, version 6", CITIES_V6)] {
         assert_eq!(
             Cities::open(download.to_vec())
                 .expect("a fixture database")
                 .records(),
-            1
+            1,
+            "{name}"
         );
     }
 }
@@ -357,9 +363,10 @@ fn gives_no_zone_where_a_geofeed_row_states_the_place() {
     let mut locations = locations_with_zones();
     locations.add_geofeed(
         "cloudflare-egress",
-        Arc::new(Geofeed::new(vec![(
+        Arc::new(Geofeed::new(&[(
             Subnet::try_from("5.6.7.0/24").expect("a block"),
-            Stated::read("US", "Dallas").expect("a stated place"),
+            "US",
+            "Dallas",
         )])),
     );
     assert_eq!(zoned(&locations, [5, 6, 7, 8]), None);
@@ -409,14 +416,24 @@ fn refuses_a_download_when_its_own_kind_cannot_be_read() {
 
 #[test]
 fn refuses_a_download_that_is_not_the_same_kind_of_database() {
-    for (download, layout) in [
-        (NETWORKS, MaxMindLayout::Countries),
-        (COUNTRIES, MaxMindLayout::Networks),
+    for (name, download, layout) in [
+        (
+            "networks read as countries",
+            NETWORKS,
+            MaxMindLayout::Countries,
+        ),
+        (
+            "countries read as networks",
+            COUNTRIES,
+            MaxMindLayout::Networks,
+        ),
     ] {
-        assert!(matches!(
-            MaxMindDatabase::open(download.to_vec(), layout),
-            Err(GeoIpError::WrongDatabase { .. })
-        ));
+        let opened = MaxMindDatabase::open(download.to_vec(), layout);
+        assert!(
+            matches!(opened, Err(GeoIpError::WrongDatabase { .. })),
+            "{name}: {:?}",
+            opened.err()
+        );
     }
     assert!(matches!(
         MaxMindDatabase::open(b"not a database".to_vec(), MaxMindLayout::Countries),

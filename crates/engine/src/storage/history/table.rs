@@ -9,11 +9,11 @@ use super::join_columns::{
 use super::query::{JoinNumber, SniffNumber};
 use super::{JoinKind, OpenJoin, StoredRun};
 use crate::analysis::Spread;
-use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks};
 use crate::storage::columns::{milliseconds, saturating};
+use crate::storage::database::{Database, DatabaseError, Statement, Value};
 use crate::storage::files::read_integer;
 
 macro_rules! gap_columns {

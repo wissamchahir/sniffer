@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::line::Reply;
 use sniffer_engine::ping::{Ending, Hop};
 
-use super::general::{JSON_LINES_OPTION, addresses_text, counted};
+use super::general::{JSON_LINES_OPTION, addresses_text, counted, shown};
 use super::ping::unreachable_part;
 use crate::command::{CommandOption, CommandText, HOPS_FLAG, TIMEOUT_FLAG};
 
@@ -38,7 +38,10 @@ const TIME_WIDTH: usize = 6;
 const NUMBER_WIDTH: usize = 2;
 
 pub(crate) fn not_hops(given: &str) -> String {
-    format!("{HOPS_FLAG} takes a whole number from 1 to 255, not {given}.")
+    format!(
+        "{HOPS_FLAG} takes a whole number from 1 to 255, not {}.",
+        shown(given)
+    )
 }
 
 fn counted_hops(hops: u8) -> String {

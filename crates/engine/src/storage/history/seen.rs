@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::milliseconds;
+use crate::storage::database::{Database, DatabaseError, Value};
 
 use super::counted;
 
@@ -58,12 +58,13 @@ fn cutoff(now: i64, period: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::database::DatabaseFailure;
-    use crate::database::DatabaseRefusal;
+    use crate::storage::database::DatabaseError;
+    use crate::storage::database::DatabaseFailure;
+    use crate::storage::database::DatabaseRefusal;
     use std::time::SystemTime;
 
     use crate::storage::files::File;
-    use crate::test_support::{FRIEND, Scratch};
+    use crate::testing::{FRIEND, Scratch};
 
     #[test]
     fn refuses_to_count_after_sqlite_rolled_the_transaction_back() {
@@ -78,7 +79,7 @@ mod tests {
             super::counts(transaction_history, FRIEND.into(), SystemTime::UNIX_EPOCH)
         });
         assert_eq!(
-            outcome.err().map(|error| error.failure().clone()),
+            outcome.err().map(DatabaseError::into_failure),
             Some(DatabaseFailure::Refused(DatabaseRefusal::EndedTransaction))
         );
     }

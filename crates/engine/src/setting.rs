@@ -1,8 +1,8 @@
 use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::switch_of;
+use crate::devices::DeviceChoice;
 use crate::storage::{Edit, SettingValue, Stored, has_words};
-use crate::watching::DeviceChoice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Setting {
@@ -10,6 +10,57 @@ pub enum Setting {
     CaptureDevice,
     LineTarget,
     LookupsEnabled,
+    CityColumn,
+    RegionColumn,
+    ZoneColumn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub enum PlaceColumn {
+    City,
+    Region,
+    Zone,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaceColumns {
+    is_city_shown: bool,
+    is_region_shown: bool,
+    is_zone_shown: bool,
+}
+
+impl PlaceColumns {
+    #[must_use]
+    pub const fn with(self, column: PlaceColumn, is_shown: bool) -> Self {
+        match column {
+            PlaceColumn::City => Self {
+                is_city_shown: is_shown,
+                ..self
+            },
+            PlaceColumn::Region => Self {
+                is_region_shown: is_shown,
+                ..self
+            },
+            PlaceColumn::Zone => Self {
+                is_zone_shown: is_shown,
+                ..self
+            },
+        }
+    }
+
+    #[must_use]
+    pub const fn is_shown(self, column: PlaceColumn) -> bool {
+        match column {
+            PlaceColumn::City => self.is_city_shown,
+            PlaceColumn::Region => self.is_region_shown,
+            PlaceColumn::Zone => self.is_zone_shown,
+        }
+    }
+
+    #[must_use]
+    pub const fn needs_cities(self) -> bool {
+        self.is_city_shown || self.is_region_shown || self.is_zone_shown
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +79,9 @@ impl Setting {
             Self::CaptureDevice => "capture.device",
             Self::LineTarget => "line.target",
             Self::LookupsEnabled => "lookups.enabled",
+            Self::CityColumn => "columns.city",
+            Self::RegionColumn => "columns.region",
+            Self::ZoneColumn => "columns.zone",
         }
     }
 
@@ -37,7 +91,22 @@ impl Setting {
             Self::CaptureAdapter => Kind::Adapter,
             Self::CaptureDevice => Kind::Device,
             Self::LineTarget => Kind::Address,
-            Self::LookupsEnabled => Kind::Switch,
+            Self::LookupsEnabled | Self::CityColumn | Self::RegionColumn | Self::ZoneColumn => {
+                Kind::Switch
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn column(self) -> Option<PlaceColumn> {
+        match self {
+            Self::CityColumn => Some(PlaceColumn::City),
+            Self::RegionColumn => Some(PlaceColumn::Region),
+            Self::ZoneColumn => Some(PlaceColumn::Zone),
+            Self::CaptureAdapter
+            | Self::CaptureDevice
+            | Self::LineTarget
+            | Self::LookupsEnabled => None,
         }
     }
 
@@ -64,6 +133,10 @@ impl Setting {
             Self::CaptureDevice => DeviceChoice::parse(text).map(SettingValue::Device),
             Self::LineTarget => text.trim().parse().ok().map(SettingValue::LineTarget),
             Self::LookupsEnabled => switch_of(text).map(SettingValue::Lookups),
+            Self::CityColumn | Self::RegionColumn | Self::ZoneColumn => {
+                let column = self.column()?;
+                switch_of(text).map(|is_shown| SettingValue::Column { column, is_shown })
+            }
         }
         .map(Edit::from)
     }
@@ -73,11 +146,11 @@ impl Setting {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Kind, Setting};
+    use super::{Kind, PlaceColumn, PlaceColumns, Setting};
     use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Choice};
+    use crate::devices::DeviceChoice;
     use crate::storage::{Edit, SettingValue};
-    use crate::watching::DeviceChoice;
 
     #[test]
     fn names_each_setting_once_and_finds_it_by_its_exact_name() {
@@ -91,7 +164,10 @@ mod tests {
                 "capture.adapter",
                 "capture.device",
                 "line.target",
-                "lookups.enabled"
+                "lookups.enabled",
+                "columns.city",
+                "columns.region",
+                "columns.zone"
             ]
         );
         for &setting in Setting::VARIANTS {
@@ -114,6 +190,9 @@ mod tests {
                 (Kind::Device, "all".to_owned()),
                 (Kind::Address, "1.1.1.1".to_owned()),
                 (Kind::Switch, "on".to_owned()),
+                (Kind::Switch, "off".to_owned()),
+                (Kind::Switch, "off".to_owned()),
+                (Kind::Switch, "off".to_owned()),
             ]
         );
     }
@@ -126,6 +205,16 @@ mod tests {
         );
         assert_eq!(
             Setting::CaptureAdapter.edit("{ABC}"),
+            Some(Edit::from(SettingValue::Adapter(Choice::Chosen(
+                AdapterId::of("{ABC}")
+            ))))
+        );
+        assert_eq!(
+            Setting::CaptureAdapter.edit(" automatic\n"),
+            Some(Edit::from(SettingValue::Adapter(Choice::Automatic)))
+        );
+        assert_eq!(
+            Setting::CaptureAdapter.edit(" {abc} "),
             Some(Edit::from(SettingValue::Adapter(Choice::Chosen(
                 AdapterId::of("{ABC}")
             ))))
@@ -150,5 +239,31 @@ mod tests {
             Some(Edit::from(SettingValue::Lookups(false)))
         );
         assert_eq!(Setting::LookupsEnabled.edit("yes"), None);
+        assert_eq!(
+            Setting::RegionColumn.edit("On"),
+            Some(Edit::from(SettingValue::Column {
+                column: PlaceColumn::Region,
+                is_shown: true
+            }))
+        );
+        assert_eq!(Setting::ZoneColumn.edit("shown"), None);
+    }
+
+    #[test]
+    fn needs_the_city_file_while_any_place_column_is_shown() {
+        let hidden = PlaceColumns::default();
+        assert!(!hidden.needs_cities());
+        for &column in PlaceColumn::VARIANTS {
+            let shown = hidden.with(column, true);
+            assert!(shown.needs_cities());
+            assert!(shown.is_shown(column));
+            let others = PlaceColumn::VARIANTS
+                .iter()
+                .filter(|&&other| other != column)
+                .filter(|&&other| shown.is_shown(other))
+                .count();
+            assert_eq!(others, 0);
+            assert_eq!(shown.with(column, false), hidden);
+        }
     }
 }

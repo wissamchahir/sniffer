@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, ListFailure, Origin};
+use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, ListFailure};
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
 use sniffer_engine::line::Quality;
 use sniffer_engine::mirroring::Mirroring;
@@ -59,7 +59,7 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
             if snapshot.mirroring == Mirroring::On {
                 lines.push(wording::MIRRORING_ON.to_owned());
             }
-            if adapter.origin == Origin::ThisComputer && snapshot.offer.is_none() {
+            if adapter.origin.is_this_computer() && snapshot.offer.is_none() {
                 lines.push(wording::this_computer());
             }
         }
@@ -76,7 +76,7 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
     }
     if let Some(process) = &snapshot.process_choice {
         let is_this_computer =
-            adapter(snapshot).is_ok_and(|adapter| adapter.origin == Origin::ThisComputer);
+            adapter(snapshot).is_ok_and(|adapter| adapter.origin.is_this_computer());
         lines.push(wording::watching_process(process, is_this_computer));
     }
     if let Some(failure) = &snapshot.process_failure {
@@ -195,6 +195,13 @@ fn capture_adapter_json(adapter: &CaptureAdapter) -> Json {
     ])
 }
 
+fn picked<'pick>(
+    automatic: Option<&'pick CaptureAdapter>,
+    adapter: &Adapter,
+) -> Option<&'pick CaptureAdapter> {
+    automatic.filter(|pick| pick.name == adapter.name)
+}
+
 pub(crate) fn adapters_json(
     listed: &[Adapter],
     automatic: Option<&CaptureAdapter>,
@@ -215,7 +222,7 @@ pub(crate) fn adapters_json(
                     ),
                     (
                         "is_automatic",
-                        Json::Flag(automatic.is_some_and(|pick| pick.name == adapter.name)),
+                        Json::Flag(picked(automatic, adapter).is_some()),
                     ),
                 ])
             }),
@@ -231,8 +238,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
             adapter.id().to_string(),
             adapter.name(),
             adapter.addresses_text(),
-            automatic
-                .filter(|pick| pick.name == adapter.name)
+            picked(automatic, adapter)
                 .map_or_default(|pick| wording::origin(pick.origin).to_owned()),
         ]
     });

@@ -3,9 +3,9 @@ mod tests;
 
 use std::time::{Duration, SystemTime};
 
-use super::catalogue::{CatalogueEntry, Every, Provider};
+use super::catalogue::{self, Every, Provider};
 use super::failure::{Failure, FailureKind};
-use super::month::{DAY_NAME_DIGITS, Month, date_name};
+use super::month::{Day, Month};
 use crate::cache::FileName;
 use crate::http::{CHECK_EVERY, Validators};
 use crate::retry;
@@ -65,25 +65,30 @@ pub(crate) struct Memory {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Stamp {
-    Day(String),
+    Day(Day),
     Month(Month),
 }
 
 impl Stamp {
     pub(crate) fn day(now: SystemTime) -> Self {
-        Self::Day(date_name(now))
+        Self::Day(Day::of(now))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn day_named(text: &str) -> Self {
+        Self::Day(Day::parse(text).expect("a day name"))
     }
 
     pub(crate) fn parse(text: &str) -> Option<Self> {
         if let Some(month) = Month::parse(text) {
             return Some(Self::Month(month));
         }
-        is_day(text).then(|| Self::Day(text.to_owned()))
+        Day::parse(text).map(Self::Day)
     }
 
     pub(crate) fn name(&self) -> String {
         match self {
-            Self::Day(day) => day.clone(),
+            Self::Day(day) => day.name().to_owned(),
             Self::Month(month) => month.name(),
         }
     }
@@ -183,9 +188,9 @@ impl Memory {
         self.trouble = None;
     }
 
-    pub(crate) fn failed(&mut self, failure: &Failure, every: Every, now: SystemTime) {
-        let told = match failure {
-            Failure::Fetch(error) => error.told_wait(),
+    pub(crate) fn failed(&mut self, error: &Failure, every: Every, now: SystemTime) {
+        let told = match error {
+            Failure::Fetch(fetch_error) => fetch_error.told_wait(),
             Failure::Address(_)
             | Failure::Unparsed(_)
             | Failure::Empty
@@ -207,7 +212,7 @@ impl Memory {
             | Failure::Stopped => None,
         };
         let retry = retry(self.retry(), told, every, now);
-        self.trouble = Some(Trouble::new(failure.clone(), Some(retry)));
+        self.trouble = Some(Trouble::new(error.clone(), Some(retry)));
     }
 
     pub(crate) fn stopped(&mut self) {
@@ -237,10 +242,9 @@ impl Memory {
 impl Every {
     pub(crate) fn is_due(self, memory: &Memory, now: SystemTime) -> bool {
         let is_waiting = memory.retry().is_some_and(|retry| {
-            retry
-                .not_before
-                .duration_since(now)
-                .is_ok_and(|wait| !wait.is_zero() && wait <= self.period())
+            retry.not_before.duration_since(now).is_ok_and(|wait| {
+                !wait.is_zero() && wait <= self.period().max(retry::LONGEST_RETRY_DELAY)
+            })
         });
         let has_come = match self {
             Self::Lifetime(_) => memory.confirmed.is_none_or(|confirmed| {
@@ -289,7 +293,7 @@ pub(crate) enum DownloadState {
 }
 
 impl DownloadState {
-    pub(crate) fn can_start(self, entry: &CatalogueEntry) -> bool {
+    pub(crate) fn can_start(self, entry: &catalogue::Entry) -> bool {
         if !entry.is_served {
             return false;
         }
@@ -301,36 +305,32 @@ impl DownloadState {
     }
 }
 
-fn is_day(text: &str) -> bool {
-    text.len() == DAY_NAME_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {
+pub(crate) fn file_name(entry: &catalogue::Entry, stamp: Option<&Stamp>) -> Option<FileName> {
     let name = match (&entry.source, stamp) {
         (Provider::Checksummed { .. }, Some(Stamp::Day(day))) => {
-            format!("{}-{day}{DATABASE}", entry.key)
+            format!("{}-{}{DATABASE}", entry.key, day.name())
         }
         (Provider::Monthly { .. }, Some(Stamp::Month(month))) => {
             format!("{}-{}{DATABASE}", entry.key, month.name())
         }
         (Provider::Checksummed { .. } | Provider::Monthly { .. }, _) => return None,
-        _ => entry.key.to_owned(),
+        (Provider::Feed(_) | Provider::Page { .. }, _) => entry.key.to_owned(),
     };
     FileName::new(&name)
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
-    mut lists: impl Iterator<Item = (&'list CatalogueEntry, &'memory Memory)>,
+    mut lists: impl Iterator<Item = (&'list catalogue::Entry, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
-) -> Option<&'list CatalogueEntry> {
+) -> Option<&'list catalogue::Entry> {
     lists
         .find(|(entry, memory)| state.can_start(entry) && entry.every.is_due(memory, now))
         .map(|(entry, _)| entry)
 }
 
 pub(crate) fn next_wake<'list, 'memory>(
-    lists: impl Iterator<Item = (&'list CatalogueEntry, &'memory Memory)>,
+    lists: impl Iterator<Item = (&'list catalogue::Entry, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
 ) -> Option<SystemTime> {

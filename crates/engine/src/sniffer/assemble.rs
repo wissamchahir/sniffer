@@ -12,7 +12,7 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 #[cfg(windows)]
 use crate::line::WindowsPinger;
-use crate::line::{Monitor, Pinger, Quality, Reply};
+use crate::line::{self, Monitor, Pinger, Quality, Reply};
 #[cfg(windows)]
 use crate::lists::WindowsHasher;
 use crate::lists::{Hasher, Lists, ListsService, SHA_256_BYTES, Sources};
@@ -102,10 +102,10 @@ impl Parts {
     #[must_use]
     pub fn windows() -> Self {
         Self {
-            capture: Box::new(WindowsCapture::default()),
+            capture: Box::new(WindowsCapture),
             folders: Folders::locate(),
             network: Arc::new(WindowsConnection::open()),
-            lookups: Box::new(lookups::WindowsSystem),
+            lookups: Box::new(lookups::WindowsSystem::default()),
             lists: Arc::new(WindowsHasher),
             line: Box::new(WindowsPinger),
             neighbours: Box::new(WindowsNeighbours),
@@ -246,6 +246,7 @@ impl Starter<'_> {
         &self,
         sources: Sources,
         special: Arc<Registry>,
+        should_load_cities: bool,
     ) -> Result<Handle<ListsService>, StartError> {
         let commands = self.capture.commands();
         start_wired(
@@ -264,6 +265,7 @@ impl Starter<'_> {
                         );
                     }),
                     special,
+                    should_load_cities,
                 )
             },
         )
@@ -282,9 +284,13 @@ impl Starter<'_> {
             move |publisher, mailbox, wire| {
                 wire.join(
                     feed.has_subscribed(Subscription::Runs(
-                        mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
+                        mailbox.sink_reserving_room(line::Event::Feed, Feed::is_run_letter),
                     )),
                     Step::LineFeed,
+                );
+                wire.join(
+                    feed.has_subscribed(Subscription::Peers(mailbox.sink(|_| line::Event::Peer))),
+                    Step::LinePeers,
                 );
                 Monitor::new(publisher, pinger)
             },

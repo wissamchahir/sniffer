@@ -8,10 +8,10 @@ use crate::capturing::Feed;
 use crate::datagram::Direction;
 use crate::storage::files::File;
 use crate::storage::history::HistoryRecorder;
-use crate::storage::history::tests::{Clock, datagram, real_run};
+use crate::storage::history::tests::{datagram, real_run, wall};
 use crate::storage::notebook::apply;
-use crate::storage::{Edit, NonEmptyText};
-use crate::test_support::FRIEND;
+use crate::storage::{Edit, ListName, NonEmptyText};
+use crate::testing::{FRIEND, ManualClock};
 
 #[test]
 #[ignore = "runs in a child process that the parent test kills"]
@@ -29,13 +29,13 @@ fn writes_and_waits_to_be_killed() {
             text: NonEmptyText::parse("Killed friend"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: IpAddr::from(FRIEND),
         },
     ] {
         apply(&notebook, &edit).expect("the edit saves");
     }
-    let clock = Clock::new();
+    let clock = ManualClock::starting_at(wall(0));
     let mut recorder = HistoryRecorder::default();
     recorder.feed(&Feed::Started(real_run()), &history, clock.at(0));
     recorder.feed(

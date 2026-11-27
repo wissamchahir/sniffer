@@ -41,7 +41,7 @@ mod storage;
 #[cfg(any(windows, test))]
 mod table;
 #[cfg(test)]
-mod test_support;
+mod testing;
 #[cfg(any(windows, test))]
 mod toast;
 #[cfg(any(windows, test))]

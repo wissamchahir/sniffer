@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fmt;
 use std::mem;
+use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -31,8 +32,6 @@ pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 thread_local! {
     static RUNNING: Cell<*const c_void> = const { Cell::new(ptr::null()) };
 }
-
-static DEADLINES: Deadlines = Deadlines::new("dns-timeout");
 
 pub(crate) struct CallbackRegistration<Callback: Send + Sync + 'static> {
     handle: HANDLE,
@@ -169,8 +168,18 @@ impl ConnectivityChanges {
     }
 }
 
+pub(crate) struct DnsResult<'result>(&'result DNS_QUERY_RAW_RESULT);
+
+impl Deref for DnsResult<'_> {
+    type Target = DNS_QUERY_RAW_RESULT;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
 pub(crate) enum DnsOutcome<'result> {
-    Answered(&'result DNS_QUERY_RAW_RESULT),
+    Answered(DnsResult<'result>),
     Missing,
     Refused(i32),
     TimedOut,
@@ -180,6 +189,7 @@ type DnsAnswer = Box<dyn for<'result> FnOnce(DnsOutcome<'result>) + Send>;
 
 struct DnsQuery {
     name: Vec<u16>,
+    deadlines: Arc<Deadlines>,
     answer: Mutex<Option<DnsAnswer>>,
     cancel: Mutex<Option<Box<DNS_QUERY_RAW_CANCEL>>>,
     deadline: Mutex<Option<Deadline>>,
@@ -193,14 +203,14 @@ struct Waiting {
     timer: Option<JoinHandle<()>>,
 }
 
-struct Deadlines {
+pub(crate) struct Deadlines {
     name: &'static str,
     waiting: Mutex<Waiting>,
     changed: Condvar,
 }
 
 impl Deadlines {
-    const fn new(name: &'static str) -> Self {
+    pub(crate) const fn new(name: &'static str) -> Self {
         Self {
             name,
             waiting: Mutex::new(Waiting {
@@ -216,16 +226,17 @@ impl Deadlines {
         self.waiting.lock().recovered()
     }
 
-    fn has_scheduled(&'static self, query: &Arc<DnsQuery>, after: Duration) -> bool {
+    fn has_scheduled(self: &Arc<Self>, query: &Arc<DnsQuery>, after: Duration) -> bool {
         let now = Instant::now();
         let at = now.checked_add(after).unwrap_or(now);
         let mut waiting = self.waiting();
         let deadline = (at, waiting.next);
         waiting.next = waiting.next.wrapping_add(1);
         if waiting.timer.is_none() {
+            let deadlines = Arc::clone(self);
             let Ok(timer) = thread::Builder::new()
                 .name(self.name.to_owned())
-                .spawn(move || self.run())
+                .spawn(move || deadlines.run())
             else {
                 return false;
             };
@@ -309,6 +320,7 @@ unsafe extern "system" fn connectivity_changed(
 }
 
 pub(crate) fn query(
+    deadlines: &Arc<Deadlines>,
     name: &str,
     question_type: u16,
     options: u64,
@@ -316,6 +328,7 @@ pub(crate) fn query(
 ) {
     let query = Arc::new(DnsQuery {
         name: name.encode_utf16().chain([0]).collect(),
+        deadlines: Arc::clone(deadlines),
         answer: Mutex::new(Some(Box::new(answer))),
         cancel: Mutex::new(None),
         deadline: Mutex::new(None),
@@ -340,18 +353,18 @@ pub(crate) fn query(
         return;
     }
     *query.cancel.lock().recovered() = Some(cancel);
-    if !DEADLINES.has_scheduled(&query, QUERY_TIMEOUT) {
+    if !deadlines.has_scheduled(&query, QUERY_TIMEOUT) {
         query.stop(DnsOutcome::TimedOut);
     }
 }
 
 unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_QUERY_RAW_RESULT) {
     let query = unsafe { Arc::from_raw(context.cast::<DnsQuery>()) };
-    DEADLINES.forget(&query);
+    query.deadlines.forget(&query);
     let answer = query.answer.lock().recovered().take();
     if let Some(pending_answer) = answer {
         let outcome = match unsafe { results.as_ref() } {
-            Some(result) => DnsOutcome::Answered(result),
+            Some(result) => DnsOutcome::Answered(DnsResult(result)),
             None => DnsOutcome::Missing,
         };
         drop(panic::catch_unwind(AssertUnwindSafe(|| {
@@ -392,7 +405,7 @@ mod tests {
     use crate::lock::Recovered as _;
     use crate::message::Message;
     use crate::service::Cause;
-    use crate::test_support::PATIENCE;
+    use crate::testing::PATIENCE;
 
     use super::{
         AddressCallback, AddressChanges, CallbackRegistration, ConnectivityChanges, Deadlines,
@@ -451,16 +464,23 @@ mod tests {
                 | DNS_QUERY_TREAT_AS_FQDN)
                 .cast_unsigned(),
         );
+        let deadlines = Arc::new(Deadlines::new("test-hundred-answers"));
         for _ in 0_i32..100_i32 {
             let (sender, receiver) = mpsc::channel();
-            query("localhost", as_u16::DNS_TYPE_A, options, move |outcome| {
-                sender
-                    .send(matches!(outcome, DnsOutcome::Answered(_)))
-                    .unwrap_or_default();
-            });
+            query(
+                &deadlines,
+                "localhost",
+                as_u16::DNS_TYPE_A,
+                options,
+                move |outcome| {
+                    sender
+                        .send(matches!(outcome, DnsOutcome::Answered(_)))
+                        .unwrap_or_default();
+                },
+            );
             assert_eq!(receiver.recv_timeout(PATIENCE), Ok(true));
         }
-        let timers = threads_named("dns-timeout");
+        let timers = threads_named("test-hundred-answers");
         assert!(timers <= 1, "{timers} timer threads");
     }
 
@@ -558,6 +578,7 @@ mod tests {
     fn keeps_running_when_a_dns_answer_panics() {
         let query = Arc::new(DnsQuery {
             name: Vec::new(),
+            deadlines: Arc::new(Deadlines::new("test-panicking-answer")),
             answer: Mutex::new(Some(Box::new(|_: DnsOutcome<'_>| {
                 panic!("a DNS answer that panics");
             }))),
@@ -569,9 +590,10 @@ mod tests {
         assert_eq!(query.answer.lock().recovered().as_ref().map(drop), None);
     }
 
-    fn waiting_query(outcomes: mpsc::Sender<bool>) -> Arc<DnsQuery> {
+    fn waiting_query(deadlines: &Arc<Deadlines>, outcomes: mpsc::Sender<bool>) -> Arc<DnsQuery> {
         Arc::new(DnsQuery {
             name: Vec::new(),
+            deadlines: Arc::clone(deadlines),
             answer: Mutex::new(Some(Box::new(move |outcome: DnsOutcome<'_>| {
                 outcomes
                     .send(matches!(outcome, DnsOutcome::TimedOut))
@@ -580,10 +602,6 @@ mod tests {
             cancel: Mutex::new(None),
             deadline: Mutex::new(None),
         })
-    }
-
-    fn leaked(name: &'static str) -> &'static Deadlines {
-        Box::leak(Box::new(Deadlines::new(name)))
     }
 
     fn has_ended(deadlines: &Deadlines) -> bool {
@@ -599,12 +617,12 @@ mod tests {
 
     #[test]
     fn delivers_a_timeout_once_when_no_answer_comes() {
-        let deadlines = leaked("test-timeout-once");
+        let deadlines = Arc::new(Deadlines::new("test-timeout-once"));
         let (later_sender, later_receiver) = mpsc::channel();
-        let later = waiting_query(later_sender);
+        let later = waiting_query(&deadlines, later_sender);
         assert!(deadlines.has_scheduled(&later, Duration::from_secs(10)));
         let (sooner_sender, sooner_receiver) = mpsc::channel();
-        let sooner = waiting_query(sooner_sender);
+        let sooner = waiting_query(&deadlines, sooner_sender);
         assert!(deadlines.has_scheduled(&sooner, Duration::from_millis(20)));
         assert_eq!(sooner_receiver.recv_timeout(PATIENCE), Ok(true));
         sooner.stop(DnsOutcome::TimedOut);
@@ -616,10 +634,10 @@ mod tests {
         assert!(deadlines.waiting().queries.is_empty());
         assert_eq!(later_receiver.try_recv(), Err(TryRecvError::Empty));
         let (answered_sender, answered_receiver) = mpsc::channel();
-        let answered = waiting_query(answered_sender);
+        let answered = waiting_query(&deadlines, answered_sender);
         assert!(deadlines.has_scheduled(&answered, Duration::from_millis(20)));
         deadlines.forget(&answered);
-        assert!(has_ended(deadlines), "the timer thread ends");
+        assert!(has_ended(&deadlines), "the timer thread ends");
         assert_eq!(answered_receiver.try_recv(), Err(TryRecvError::Empty));
     }
 

@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 
-use sniffer_engine::test_support::PATIENCE;
+use sniffer_engine::testing::PATIENCE;
 
 use sniffer_bindings::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -54,6 +54,26 @@ fn the_close_handler_waits_until_the_command_finishes() {
         "the close handler did not return true after the command finished"
     );
     handler_thread.join().expect("the handler thread finishes");
+    assert!(
+        interrupt::is_requested(),
+        "the close handler never asked the command to stop"
+    );
+    interrupt::reset();
+}
+
+#[test]
+fn the_handler_stops_the_command_on_ctrl_c_and_passes_a_logoff_on() {
+    let _keep_apart = interrupt::serialize_interrupt_tests();
+    interrupt::reset();
+    let logoff = unsafe { handler(CTRL_LOGOFF_EVENT.cast_unsigned()) };
+    assert!(!logoff.as_bool(), "the handler claimed a logoff");
+    assert!(!interrupt::is_requested(), "a logoff stopped the command");
+    let ctrl_c = unsafe { handler(CTRL_C_EVENT.cast_unsigned()) };
+    assert!(ctrl_c.as_bool(), "the handler passed Ctrl+C on");
+    assert!(
+        interrupt::is_requested(),
+        "Ctrl+C never stopped the command"
+    );
     interrupt::reset();
 }
 

@@ -11,11 +11,11 @@ use crate::lists::{
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::{self, settle};
+use crate::testing::{self, settle};
 
-pub(super) use crate::test_support::{Computer, MULLVAD, TAG};
+pub(super) use crate::testing::{Computer, MULLVAD, TAG};
 
-pub(super) const PATIENCE: Duration = test_support::PATIENCE;
+pub(super) const PATIENCE: Duration = testing::PATIENCE;
 
 pub(super) struct Refresher {
     pub(super) changes: Changes,
@@ -39,6 +39,16 @@ impl Refresher {
         stack: Option<usize>,
         check_every: Duration,
     ) -> Self {
+        Self::start_wanting(computer, subscribe, stack, check_every, true)
+    }
+
+    pub(super) fn start_wanting(
+        computer: &Computer,
+        subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+        stack: Option<usize>,
+        check_every: Duration,
+        should_load_cities: bool,
+    ) -> Self {
         let changes = Changes::default();
         let special = Arc::new(Registry::built_in());
         let installed = Arc::clone(&special);
@@ -60,6 +70,7 @@ impl Refresher {
                     special,
                     check_every,
                     stack,
+                    should_load_cities,
                 },
             )
         })

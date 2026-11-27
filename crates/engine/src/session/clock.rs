@@ -135,7 +135,7 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::Clock;
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
 
     fn at(seconds: u64) -> SystemTime {
         after_epoch(Duration::from_secs(seconds))

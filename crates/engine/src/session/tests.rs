@@ -7,11 +7,11 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use super::numbers::tests::REPORT;
-use super::{Kind, Measured, Numbers, Owner, Phase, Session, State, Stay};
+use super::{Kind, Measured, Member, Numbers, Owner, Phase, Session, State, Stay};
 use crate::VariantArray as _;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::recording::RunLifecycle;
-use crate::test_support::at;
+use crate::testing::at;
 
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 const RELAY: [u8; 4] = [185, 56, 65, 10];
@@ -207,6 +207,22 @@ fn listed_packet(
     milliseconds: u64,
     ports: Ports,
 ) {
+    owned_packet(
+        session,
+        remote,
+        direction,
+        milliseconds,
+        (ports, Owner::PartyHost),
+    );
+}
+
+fn owned_packet(
+    session: &mut Session,
+    remote: [u8; 4],
+    direction: Direction,
+    milliseconds: u64,
+    (ports, owner): (Ports, Owner),
+) {
     session.hear(
         Datagram {
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
@@ -216,8 +232,114 @@ fn listed_packet(
             time: at(milliseconds),
             ..Datagram::sample(Ipv4Addr::from(remote).into())
         },
-        Owner::PartyHost,
+        owner,
         Instant::now(),
+    );
+}
+
+fn kind_beside_a_player(
+    remote: [u8; 4],
+    owner: Owner,
+    ports: Ports,
+    player_ports: Ports,
+) -> Option<Kind> {
+    let mut session = session();
+    for moment in (0..10_000).step_by(100) {
+        owned_packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            moment,
+            (player_ports, Owner::Unlisted),
+        );
+        owned_packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            moment,
+            (player_ports, Owner::Unlisted),
+        );
+        for direction in Direction::VARIANTS {
+            owned_packet(&mut session, remote, *direction, moment, (ports, owner));
+        }
+    }
+    state(&session, remote).map(|peer| peer.0)
+}
+
+#[test]
+fn a_company_address_that_answers_on_the_console_game_port_stays_a_relay() {
+    let console_game_port = Ports {
+        local: 6672,
+        remote: 3454,
+    };
+    let player = Ports {
+        local: 6672,
+        remote: 6672,
+    };
+    assert_eq!(
+        kind_beside_a_player(RELAY, Owner::Company, console_game_port, player),
+        Some(Kind::Relay)
+    );
+    assert_eq!(
+        kind_beside_a_player(RELAY, Owner::PartyHost, console_game_port, player),
+        Some(Kind::Player)
+    );
+}
+
+#[test]
+fn a_party_host_on_a_port_only_a_one_way_peer_used_stays_a_relay() {
+    let mut session = session();
+    let console_side = Ports {
+        local: 7000,
+        remote: 3454,
+    };
+    for moment in (0..10_000).step_by(100) {
+        owned_packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            moment,
+            (
+                Ports {
+                    local: 7000,
+                    remote: 5000,
+                },
+                Owner::Unlisted,
+            ),
+        );
+        for direction in Direction::VARIANTS {
+            owned_packet(
+                &mut session,
+                SONY_PLAYERS[0],
+                *direction,
+                moment,
+                (console_side, Owner::PartyHost),
+            );
+        }
+    }
+    assert_eq!(
+        state(&session, PLAYERS[0]).map(|peer| peer.0),
+        Some(Kind::Unconfirmed)
+    );
+    assert_eq!(
+        state(&session, SONY_PLAYERS[0]).map(|peer| peer.0),
+        Some(Kind::Relay)
+    );
+}
+
+#[test]
+fn a_company_address_on_one_port_at_both_ends_counts_as_a_player() {
+    let same_port = Ports {
+        local: 50_000,
+        remote: 50_000,
+    };
+    let player = Ports {
+        local: 6672,
+        remote: 6672,
+    };
+    assert_eq!(
+        kind_beside_a_player(RELAY, Owner::Company, same_port, player),
+        Some(Kind::Player)
     );
 }
 
@@ -268,7 +390,7 @@ fn a_sony_address_first_heard_mid_lobby_on_the_console_game_port_counts_as_a_pla
 #[test]
 fn a_listed_address_the_console_only_sends_to_on_its_game_port_stays_a_service() {
     let mut session = session();
-    let rockstar_service_on_azure = Ports {
+    let company_service = Ports {
         local: 6672,
         remote: COMPANY_PORT,
     };
@@ -294,7 +416,7 @@ fn a_listed_address_the_console_only_sends_to_on_its_game_port_stays_a_service()
             SONY_PLAYERS[1],
             Direction::Sent,
             moment,
-            rockstar_service_on_azure,
+            company_service,
         );
     }
     assert_eq!(
@@ -311,6 +433,10 @@ fn play(session: &mut Session, remote: [u8; 4], milliseconds: Range<u64>, owner:
             let received = packet(session, remote, Direction::Received, moment, owner);
             has_rejoined || sent == Stay::Started || received == Stay::Started
         })
+}
+
+fn member(session: &Session, remote: [u8; 4]) -> Member<'_> {
+    session.peer(Ipv4Addr::from(remote).into()).expect("a peer")
 }
 
 fn joined_or_left(session: &Session, remote: [u8; 4]) -> Option<State> {
@@ -334,6 +460,7 @@ fn a_clean_leaver_leaves_on_the_first_goodbye_and_the_other_makes_no_rejoin() {
         (Direction::Received, Direction::Sent),
         (Direction::Sent, Direction::Received),
     ] {
+        let case = format!("{first:?} goodbye first, then {second:?}");
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
         packet(
@@ -345,31 +472,36 @@ fn a_clean_leaver_leaves_on_the_first_goodbye_and_the_other_makes_no_rejoin() {
         );
         assert_eq!(
             state(&session, PLAYERS[0]),
-            Some((Kind::Player, State::Joined, 0, 1))
+            Some((Kind::Player, State::Joined, 0, 1)),
+            "{case}"
         );
         assert_eq!(
             goodbye(&mut session, PLAYERS[0], first, 23_970),
-            Stay::Outside
+            Stay::Outside,
+            "{case}"
         );
         assert_eq!(
             state(&session, PLAYERS[0]),
-            Some((Kind::Player, State::Left, 0, 1))
+            Some((Kind::Player, State::Left, 0, 1)),
+            "{case}"
         );
         assert_eq!(
             goodbye(&mut session, PLAYERS[0], second, 25_200),
-            Stay::Outside
+            Stay::Outside,
+            "{case}"
         );
-        let peer = session
-            .peer(Ipv4Addr::from(PLAYERS[0]).into())
-            .expect("a peer");
+        let peer = member(&session, PLAYERS[0]);
         assert_eq!(
-            (peer.state, peer.times.rejoins, peer.earlier.len()),
-            (State::Left, 0, 0)
-        );
-        assert_eq!(peer.latest.last_packet, at(9_900));
-        assert_eq!(
-            (peer.latest.sent.packets, peer.latest.received.packets),
-            (100, 100)
+            (
+                peer.state,
+                peer.times.rejoins,
+                peer.earlier.len(),
+                peer.latest.last_packet,
+                peer.latest.sent.packets,
+                peer.latest.received.packets
+            ),
+            (State::Left, 0, 0, at(9_900), 100, 100),
+            "{case}"
         );
     }
 }
@@ -392,9 +524,7 @@ fn an_abrupt_leaver_leaves_on_the_goodbye_the_console_sends_after_its_last_packe
         goodbye(&mut session, PLAYERS[0], Direction::Sent, 41_010),
         Stay::Outside
     );
-    let peer = session
-        .peer(Ipv4Addr::from(PLAYERS[0]).into())
-        .expect("a peer");
+    let peer = member(&session, PLAYERS[0]);
     assert_eq!((peer.state, peer.times.rejoins), (State::Left, 0));
     assert_eq!(peer.latest.last_packet, at(25_750));
 }
@@ -434,9 +564,7 @@ fn a_new_stay_starts_only_once_packets_go_both_ways_after_the_goodbye() {
         ),
         Stay::Started
     );
-    let peer = session
-        .peer(Ipv4Addr::from(PLAYERS[0]).into())
-        .expect("a peer");
+    let peer = member(&session, PLAYERS[0]);
     assert_eq!(
         (peer.state, peer.times.rejoins, peer.earlier.len() + 1),
         (State::Joined, 1, 2)
@@ -464,9 +592,7 @@ fn a_new_stay_starts_only_once_packets_go_both_ways_after_the_goodbye() {
         ),
         Stay::Kept
     );
-    let answered = session
-        .peer(Ipv4Addr::from(PLAYERS[0]).into())
-        .expect("a peer");
+    let answered = member(&session, PLAYERS[0]);
     assert_eq!(
         (
             answered.state,
@@ -539,7 +665,7 @@ fn a_goodbye_size_from_a_peer_that_is_not_a_player_is_an_ordinary_packet() {
         state(&session, PLAYERS[0]),
         Some((Kind::Unconfirmed, State::Joined, 0, 1))
     );
-    let relay = session.peer(Ipv4Addr::from(RELAY).into()).expect("a peer");
+    let relay = member(&session, RELAY);
     assert_eq!(
         (relay.kind, relay.state, relay.latest.last_packet),
         (Kind::Service, State::Joined, at(1_000))
@@ -824,7 +950,8 @@ fn a_one_way_stream_never_makes_a_relay() {
         }
         assert_eq!(
             state(&session, RELAY).map(|peer| peer.0),
-            Some(Kind::Service)
+            Some(Kind::Service),
+            "{direction:?}"
         );
     }
 }
@@ -870,23 +997,31 @@ fn a_peer_that_leaves_and_returns_twice_shows_its_stays_without_the_time_away() 
         80_000..80_500,
         Owner::Unlisted
     ));
-    let peer = session
-        .peer(Ipv4Addr::from(PLAYERS[0]).into())
-        .expect("a peer");
-    assert_eq!(peer.times.rejoins, 2);
-    assert_eq!(peer.times.first_seen, at(0));
-    assert_eq!(peer.times.last_seen, at(80_400));
-    assert_eq!(peer.times.last_rejoin, Some(at(80_000)));
-    assert_eq!(peer.times.stayed, Duration::from_millis(2_200));
+    let peer = member(&session, PLAYERS[0]);
+    assert_eq!(
+        (
+            peer.times.rejoins,
+            peer.times.first_seen,
+            peer.times.last_seen,
+            peer.times.last_rejoin,
+            peer.times.stayed
+        ),
+        (
+            2,
+            at(0),
+            at(80_400),
+            Some(at(80_000)),
+            Duration::from_millis(2_200)
+        ),
+        "the times of a peer that left and returned twice"
+    );
 }
 
 #[test]
 fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
     let mut session = session();
     play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
-    let peer = session
-        .peer(Ipv4Addr::from(PLAYERS[0]).into())
-        .expect("a peer");
+    let peer = member(&session, PLAYERS[0]);
     assert_eq!((peer.times.rejoins, peer.times.last_rejoin), (0, None));
     assert_eq!(peer.times.stayed, Duration::from_millis(900));
 }
@@ -927,33 +1062,34 @@ fn a_lobby_switch_leaves_the_old_lobby_joined_until_its_goodbyes_while_the_relay
             play(&mut session, player, 0..52_200, Owner::Unlisted);
         }
         let burst = 52_200 + burst_after..52_200 + burst_after + 6_000;
-        for moment in (52_800..80_000).step_by(100) {
-            for player in new_lobby {
-                play(&mut session, player, moment..moment + 1, Owner::Unlisted);
-            }
-            if burst.contains(&moment) {
-                play(&mut session, RELAY, moment..moment + 1, Owner::Company);
-            }
-            if moment == burst.end {
-                assert_eq!(
-                    state(&session, RELAY).map(|peer| peer.0),
-                    Some(Kind::Relay),
-                    "{burst_after}"
-                );
-                for player in PLAYERS.into_iter().chain(new_lobby) {
-                    assert_eq!(
-                        state(&session, player),
-                        Some((Kind::Player, State::Joined, 0, 1)),
-                        "{burst_after}"
-                    );
+        let advance = |driven: &mut Session, moments: Range<u64>| {
+            for moment in moments.step_by(100) {
+                for player in new_lobby {
+                    play(driven, player, moment..moment + 1, Owner::Unlisted);
+                }
+                if burst.contains(&moment) {
+                    play(driven, RELAY, moment..moment + 1, Owner::Company);
                 }
             }
-            if moment == 66_200 {
-                for player in PLAYERS {
-                    leave(&mut session, player, moment);
-                }
-            }
+        };
+        advance(&mut session, 52_800..burst.end + 100);
+        assert_eq!(
+            state(&session, RELAY).map(|peer| peer.0),
+            Some(Kind::Relay),
+            "{burst_after}"
+        );
+        for player in PLAYERS.into_iter().chain(new_lobby) {
+            assert_eq!(
+                state(&session, player),
+                Some((Kind::Player, State::Joined, 0, 1)),
+                "{burst_after}"
+            );
         }
+        advance(&mut session, burst.end + 100..66_300);
+        for player in PLAYERS {
+            leave(&mut session, player, 66_200);
+        }
+        advance(&mut session, 66_300..80_000);
         for player in PLAYERS {
             assert_eq!(
                 state(&session, player),

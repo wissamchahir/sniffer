@@ -102,7 +102,7 @@ impl Reader {
             .as_ref()
             .map_err(|error| Trouble::Folder(error.clone()))?;
         let held = newest(path, LOG_CEILING)
-            .map_err(|error| Trouble::Unreadable(Message::new(error.to_string())))?;
+            .map_err(|error| Trouble::Unreadable(Message::of_io(&error)))?;
         Ok(unseen(&held, &[]).to_vec())
     }
 
@@ -145,7 +145,7 @@ fn append(path: &Path, line: &[u8]) -> io::Result<()> {
         let kept = newest(path, LOG_CEILING / 2)?;
         let partial = path.with_file_name(format!("{LOG_FILE}.{}.partial", process::id()));
         fs::write(&partial, kept)?;
-        fs::rename(&partial, path)?;
+        fs::rename(partial, path)?;
     }
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -159,9 +159,8 @@ fn append(path: &Path, line: &[u8]) -> io::Result<()> {
 
 fn newest(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     let mut file = match File::open(path) {
-        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+        opened => opened?,
     };
     let start = file.metadata()?.len().saturating_sub(most);
     file.seek(SeekFrom::Start(start))?;
@@ -201,10 +200,9 @@ mod tests {
     use super::{LOG_CEILING, Log, LogEntry, Reader, Trouble, append, path_in};
     use crate::capturing::RunNumber;
     use crate::folders::FolderError;
-    use crate::message::Message;
     use crate::recording::RunLifecycle;
     use crate::service::{Changes, FinishError, Moment, Service, start};
-    use crate::test_support::{ManualClock, Scratch};
+    use crate::testing::{ManualClock, Scratch};
     use crate::text;
 
     struct Giving;
@@ -341,10 +339,7 @@ mod tests {
         assert_eq!(reader.read().expect("the log reads"), b"one\ntwo\n");
         fs::remove_dir_all(scratch.folders().local()).expect("the folder goes");
         fs::create_dir_all(&path).expect("a folder takes the log's name");
-        assert!(matches!(
-            reader.read(),
-            Err(Trouble::Unreadable(Message { .. }))
-        ));
+        assert!(matches!(reader.read(), Err(Trouble::Unreadable(_))));
     }
 
     #[test]
@@ -375,7 +370,7 @@ mod tests {
                 _ => true,
             },
         );
-        assert!(followed.is_ok());
+        followed.expect("following ends without trouble");
         assert_eq!(
             String::from_utf8(shown).expect("text"),
             "one\ntwo\nthree\nfour\n"

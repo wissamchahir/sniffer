@@ -2,9 +2,11 @@ pub mod as_u16;
 
 use std::net::{SocketAddrV4, SocketAddrV6};
 
+use windows_core::{HRESULT, PWSTR};
+
 use crate::{
-    ADDRESS_FAMILY, GUID, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN, SOCKADDR_IN6,
-    SOCKADDR_IN6_LH_0, SOCKADDR_INET,
+    ADDRESS_FAMILY, GUID, HANDLE, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, KNOWN_FOLDER_FLAG,
+    SOCKADDR_IN, SOCKADDR_IN6, SOCKADDR_IN6_LH_0, SOCKADDR_INET,
 };
 
 #[expect(
@@ -61,6 +63,12 @@ impl From<SocketAddrV6> for SOCKADDR_INET {
             },
         }
     }
+}
+
+#[expect(non_snake_case, reason = "Windows names its functions this way")]
+pub fn SHGetKnownFolderPath(folder: &GUID, flags: KNOWN_FOLDER_FLAG, path: &mut PWSTR) -> HRESULT {
+    windows_core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(rfid : *const GUID, dwflags : u32, htoken : HANDLE, ppszpath : *mut PWSTR) -> HRESULT);
+    unsafe { SHGetKnownFolderPath(folder, flags, HANDLE::default(), path) }
 }
 
 #[cfg(test)]

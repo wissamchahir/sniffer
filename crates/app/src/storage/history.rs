@@ -22,11 +22,12 @@ pub(super) fn peer(
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);
         let sighting = sightings.rows.first();
+        let places = sightings::Places::of(sniffer);
         Ok(rendered(
             format,
             || {
-                let details =
-                    sighting.map_or_default(|row| sightings::peer_details(row, peer_time.as_ref()));
+                let details = sighting
+                    .map_or_default(|row| sightings::peer_details(row, peer_time.as_ref(), places));
                 render::peer(peer, &notes, found.as_ref(), &details)
             },
             || {

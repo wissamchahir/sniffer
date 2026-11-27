@@ -14,9 +14,10 @@ use crate::folders::FolderError;
 use crate::http::FetchError;
 use crate::lists::catalogue::CATALOGUE;
 use crate::lists::{Age, Failure, Hasher, Lists, ListsProblem, ListsService, Sources};
+use crate::message::Message;
 use crate::service::{Changes, start};
 use crate::special::Registry;
-use crate::test_support::{self, Opening, Scratch, TestCapture, settle, until};
+use crate::testing::{self, Opening, Scratch, TestCapture, settle, until};
 
 fn assert_the_first_launch_fetched_what_is_due(refresher: &Refresher) {
     let cloudflare = refresher.status("cloudflare");
@@ -134,10 +135,10 @@ fn a_wake_with_nothing_to_do_does_not_ring() {
         Lists::is_idle
     ));
     assert!(refresher.handle.has_flushed());
-    while test_support::has_rung_already(&refresher.changes) {}
+    while testing::has_rung_already(&refresher.changes) {}
     assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(refresher.handle.has_flushed());
-    assert!(!test_support::has_rung_already(&refresher.changes));
+    assert!(!testing::has_rung_already(&refresher.changes));
     assert_eq!(refresher.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
 }
@@ -295,7 +296,7 @@ fn keeps_a_cache_folder_failure_whole_for_the_screen() {
     assert!(matches!(
         problem,
         Some(ListsProblem::Folder(FolderError::Windows(reason)))
-            if reason.text() == "a folder said \u{1b}[31mred"
+            if reason == Message::new("a folder said \u{1b}[31mred")
     ));
     assert_eq!(refresher.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
@@ -305,7 +306,7 @@ fn keeps_a_cache_folder_failure_whole_for_the_screen() {
 fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
-        vec![test_support::wi_fi()],
+        vec![testing::wi_fi()],
         Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
@@ -374,7 +375,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
 fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
-        vec![test_support::wi_fi()],
+        vec![testing::wi_fi()],
         Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
@@ -476,6 +477,7 @@ fn prints_the_service_and_its_sources_without_what_they_hold() {
             mailbox,
             unsubscribed(),
             Arc::new(Registry::built_in()),
+            false,
         );
         printed = format!("{service:?}");
         service
@@ -484,4 +486,41 @@ fn prints_the_service_and_its_sources_without_what_they_hold() {
     assert!(printed.contains("watching: Watching { .. }"), "{printed}");
     assert_eq!(handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
+}
+
+#[test]
+fn downloads_the_city_file_only_while_a_place_column_is_shown() {
+    let asked_for_cities = |computer: &Computer| {
+        computer
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains("dbip-city-lite"))
+    };
+    let hidden_computer = Computer::new();
+    let hidden = Refresher::start_wanting(
+        &hidden_computer,
+        unsubscribed(),
+        None,
+        Duration::from_millis(20),
+        false,
+    );
+    assert!(settle(&hidden.changes, &hidden.handle, Lists::is_idle));
+    assert!(until(&hidden.changes, || hidden_computer
+        .asked()
+        .iter()
+        .any(|(address, _)| address.contains("dbip-country-lite"))));
+    assert!(settle(&hidden.changes, &hidden.handle, Lists::is_idle));
+    assert!(!asked_for_cities(&hidden_computer));
+    assert_eq!(hidden.status("dbip-city-lite").age, Age::NotDownloadedYet);
+    assert!(!hidden.handle.read(Lists::is_loading_cities));
+    assert_eq!(hidden.handle.stop(), Ok(()));
+    drop(fs::remove_dir_all(hidden_computer.root.path()));
+
+    let shown_computer = Computer::new();
+    let shown = Refresher::start(&shown_computer, unsubscribed(), None);
+    assert!(until(&shown.changes, || asked_for_cities(&shown_computer)));
+    assert!(settle(&shown.changes, &shown.handle, Lists::is_idle));
+    assert!(shown.handle.read(Lists::is_loading_cities));
+    assert_eq!(shown.handle.stop(), Ok(()));
+    drop(fs::remove_dir_all(shown_computer.root.path()));
 }

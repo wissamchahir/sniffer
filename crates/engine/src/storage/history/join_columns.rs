@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
-use crate::database::{DatabaseError, DatabaseRefusal, Row};
 use crate::ports::PortTrail;
+use crate::storage::database::{DatabaseError, DatabaseRefusal, Row};
 
 pub(super) const SNIFF: &str = "sniff";
 pub(super) const ADDRESS: &str = "address";

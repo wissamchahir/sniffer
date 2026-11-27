@@ -1,8 +1,8 @@
-use std::io;
-
 use sniffer_engine::session::{Contradiction, HEADING, Kind, Lobby, Refusal, State};
+use sniffer_engine::storage::{LONGEST_FILE, ReadProblem};
 
-use super::general::{counted, shown, utc};
+use super::general::{counted, said, shown, utc};
+use crate::session::ReportProblem;
 
 pub(crate) fn peer_kind(kind: Kind) -> &'static str {
     match kind {
@@ -13,12 +13,12 @@ pub(crate) fn peer_kind(kind: Kind) -> &'static str {
     }
 }
 
-pub(crate) fn peer_state(state: State) -> String {
+pub(crate) fn peer_state(state: State) -> &'static str {
     match state {
-        State::Joined => "joined".to_owned(),
-        State::Left => "left".to_owned(),
-        State::Paused => "paused".to_owned(),
-        State::NoDirectLink => "no direct link".to_owned(),
+        State::Joined => "joined",
+        State::Left => "left",
+        State::Paused => "paused",
+        State::NoDirectLink => "no direct link",
     }
 }
 
@@ -44,7 +44,7 @@ pub(crate) fn players(count: usize) -> String {
 
 pub(crate) fn uncounted_lobbies(refused: &Refusal) -> String {
     format!(
-        "Not counted, since the session numbers can't run: {}",
+        "Not counted because the session numbers can't run: {}",
         refusal(refused)
     )
 }
@@ -56,8 +56,15 @@ pub(crate) fn unusable_numbers(saved: &str, refused: &Refusal) -> String {
     )
 }
 
-pub(crate) fn unreadable_report(report: &str, error: &io::Error) -> String {
-    format!("Sniffer couldn't read the report {report}: {error}")
+pub(crate) fn unreadable_report(report: &str, problem: &ReportProblem) -> String {
+    let why = match problem {
+        ReportProblem::Unread(ReadProblem::TooBig) => {
+            format!("it is larger than {LONGEST_FILE} bytes")
+        }
+        ReportProblem::Unread(ReadProblem::Unreadable(failure)) => said(failure.reason()),
+        ReportProblem::NotText => "it isn't UTF-8 text".to_owned(),
+    };
+    format!("Sniffer couldn't read the report {report}: {why}")
 }
 
 pub(crate) fn refused_report(report: &str, refused: &Refusal) -> String {
@@ -73,16 +80,16 @@ fn refusal(refusal: &Refusal) -> String {
         Refusal::NoRecording => "The report doesn't name its recording".to_owned(),
         Refusal::Unreadable(line) => format!(
             "Sniffer can't read this line of the report: {}",
-            shown(line.text())
+            shown(&said(line))
         ),
         Refusal::Unknown(name) => format!(
             "The report names a number Sniffer doesn't know: {}",
-            shown(name.text())
+            shown(&said(name))
         ),
-        Refusal::Repeated(name) => format!("The report gives {} twice", shown(name.text())),
+        Refusal::Repeated(name) => format!("The report gives {} twice", shown(&said(name))),
         Refusal::Missing(number) => format!("The report has no line for {number}"),
         Refusal::NotMeasured { number, why } => {
-            format!("{number} was not measured: {}", shown(why.text()))
+            format!("{number} was not measured: {}", shown(&said(why)))
         }
         Refusal::NoSamples(number) => format!("{number} was measured from no samples"),
         Refusal::Contradicts(contradiction) => self::contradiction(*contradiction),

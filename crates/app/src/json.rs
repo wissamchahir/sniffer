@@ -86,7 +86,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::test_support;
+    use sniffer_engine::testing;
 
     use super::Json;
 
@@ -116,7 +116,7 @@ mod tests {
             written.to_string(),
             "{\"peer\":\"203.0.113.7\",\"bytes\":96,\"is_listed\":false,\"last_seen\":\"2025-11-07T14:56:25Z\",\"row\":{\"a\":1},\"stayed_seconds\":1.5,\"label\":null,\"lists\":[\"Friends\",\"Say \\\"hi\\\"\\u000a\"],\"empty\":{}}"
         );
-        let paths = test_support::json_paths(&written.to_string());
+        let paths = testing::json_paths(&written.to_string());
         assert_eq!(
             paths.map(|present_paths| present_paths.into_iter().collect::<Vec<_>>()),
             Some(

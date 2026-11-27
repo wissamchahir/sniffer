@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::SystemTime;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind, Role};
+use super::catalogue::{self, CATALOGUE, GEONAMES, ListKind, Role};
 use super::details::Located;
 use super::failure::Failure;
 use super::index::Category;
@@ -71,7 +71,7 @@ pub(super) struct Upkeep {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Shelved {
-    entry: &'static CatalogueEntry,
+    entry: &'static catalogue::Entry,
     state: ShelvedState,
 }
 
@@ -92,14 +92,14 @@ impl Default for ShelvedState {
 }
 
 impl Shelved {
-    pub(super) fn new(entry: &'static CatalogueEntry) -> Self {
+    pub(super) fn new(entry: &'static catalogue::Entry) -> Self {
         Self {
             entry,
             state: ShelvedState::default(),
         }
     }
 
-    pub(super) fn entry(&self) -> &'static CatalogueEntry {
+    pub(super) fn entry(&self) -> &'static catalogue::Entry {
         self.entry
     }
 
@@ -163,7 +163,7 @@ impl Shelved {
 
     #[cfg(test)]
     pub(super) fn holding(
-        entry: &'static CatalogueEntry,
+        entry: &'static catalogue::Entry,
         index: Option<Index>,
         is_stale: bool,
     ) -> Self {
@@ -172,7 +172,7 @@ impl Shelved {
 
     #[cfg(test)]
     pub(super) fn holding_at(
-        entry: &'static CatalogueEntry,
+        entry: &'static catalogue::Entry,
         index: Option<Index>,
         is_stale: bool,
         confirmed: Option<SystemTime>,
@@ -206,12 +206,12 @@ impl Shelved {
 
     pub(super) fn record(
         &mut self,
-        result: Result<Refreshed, Failure>,
+        refresh_outcome: Result<Refreshed, Failure>,
         special: &Registry,
         now: SystemTime,
     ) {
         self.upkeep_mut().is_fetching = false;
-        match result {
+        match refresh_outcome {
             Ok(Refreshed::Unchanged) => self.memory_mut().succeeded(now),
             Ok(Refreshed::Changed {
                 index,
@@ -231,6 +231,30 @@ impl Shelved {
         }
         self.restale(now);
     }
+
+    pub(super) fn age(&self) -> Age {
+        if let ShelvedState::Held { upkeep, .. } = &self.state
+            && let Some(confirmed) = upkeep.memory.confirmed()
+        {
+            return Age::Updated(confirmed);
+        }
+        if self.entry.is_built_in {
+            return Age::BuiltIn;
+        }
+        if matches!(self.state, ShelvedState::Held { .. }) {
+            return Age::Unknown;
+        }
+        Age::NotDownloadedYet
+    }
+
+    pub(crate) fn list_source(&self) -> Option<Source> {
+        let as_of = match self.age() {
+            Age::Updated(at) => at,
+            Age::BuiltIn => built_at(),
+            Age::NotDownloadedYet | Age::Unknown => return None,
+        };
+        Some(Source::list(self.entry(), as_of))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +271,7 @@ pub struct Lists {
     pub(super) is_idle: bool,
     pub(super) problem: Option<ListsProblem>,
     pub(super) trial: Option<Trial>,
+    pub(super) should_load_cities: bool,
     #[cfg(test)]
     snapshots: Arc<AtomicUsize>,
 }
@@ -259,10 +284,17 @@ impl Default for Lists {
             is_idle: false,
             problem: None,
             trial: None,
+            should_load_cities: false,
             #[cfg(test)]
             snapshots: Arc::default(),
         }
     }
+}
+
+struct Hearing<'lookups> {
+    address: IpAddr,
+    lookups: &'lookups dyn LookupAnswers,
+    names: Option<Names>,
 }
 
 #[cfg(test)]
@@ -280,10 +312,25 @@ impl Lists {
 }
 
 impl Lists {
-    pub(super) fn memories(&self) -> impl Iterator<Item = (&'static CatalogueEntry, &Memory)> {
+    pub(super) fn memories(&self) -> impl Iterator<Item = (&'static catalogue::Entry, &Memory)> {
         self.shelved
             .iter()
             .map(|shelved| (shelved.entry(), shelved.memory()))
+    }
+
+    pub(super) fn wanted_memories(
+        &self,
+    ) -> impl Iterator<Item = (&'static catalogue::Entry, &Memory)> {
+        self.memories()
+            .filter(|(entry, _)| self.should_load_cities || !matches!(entry.kind, ListKind::Cities))
+    }
+
+    #[must_use]
+    pub fn is_loading_cities(&self) -> bool {
+        self.should_load_cities
+            && !self.shelved.iter().any(|shelved| {
+                matches!(shelved.entry().kind, ListKind::Cities) && shelved.index().is_some()
+            })
     }
 
     #[must_use]
@@ -324,7 +371,7 @@ impl Lists {
 
     pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
         if let Some(shelved) = self.held(&is_wanted) {
-            return list_source(shelved);
+            return shelved.list_source();
         }
         CATALOGUE
             .iter()
@@ -381,7 +428,7 @@ impl Lists {
                     key: entry.key,
                     owner: entry.owner,
                     records: shelved.records().or_else(|| built_in_records(entry)),
-                    age: age(shelved),
+                    age: shelved.age(),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
                     error: upkeep.memory.error().filter(|_| entry.is_served).cloned(),
@@ -418,7 +465,7 @@ impl Lists {
 
     fn sourced<T>(&self, value: T, origin: Origin) -> Option<Sourced<T>> {
         let source = match origin {
-            Origin::Geofeed(key) => self.row(key).and_then(list_source),
+            Origin::Geofeed(key) => self.row(key).and_then(Shelved::list_source),
             Origin::Cities => self.source_of(|kind| matches!(kind, ListKind::Cities)),
             Origin::Countries => self.source_of(|kind| matches!(kind, ListKind::Countries)),
         }?;
@@ -448,7 +495,7 @@ impl Lists {
         })?;
         Some(Sourced {
             value: maker,
-            source: list_source(shelved)?,
+            source: shelved.list_source()?,
         })
     }
 
@@ -486,19 +533,22 @@ impl Lists {
     ) -> (Classification<'static>, Option<Source>) {
         let ip_address = address.into();
         let public = locations.public(ip_address);
-        let mut heard: Option<Names> = None;
-        self.settled(ip_address, public, network, lookups, &mut heard)
-            .unwrap_or_else(|| (self.decide(ip_address, lookups, &mut heard), None))
+        let mut hearing = Hearing {
+            address: ip_address,
+            lookups,
+            names: None,
+        };
+        self.settled(&mut hearing, public, network)
+            .unwrap_or_else(|| (self.decide(&mut hearing), None))
     }
 
     fn settled(
         &self,
-        address: IpAddr,
+        hearing: &mut Hearing<'_>,
         public: Option<PublicAddress>,
         network: Option<AsNumber>,
-        lookups: &dyn LookupAnswers,
-        heard: &mut Option<Names>,
     ) -> Option<(Classification<'static>, Option<Source>)> {
+        let address = hearing.address;
         PRECEDENCE.iter().find_map(|row| match row.check {
             Check::Local => public.is_none().then(|| {
                 let family = Family::of(address);
@@ -516,48 +566,47 @@ impl Lists {
                     self.source_of(ListKind::is_networks),
                 )
             }),
-            Check::Mobile => {
-                let heard_names = self.heard_names(address, lookups, heard);
-                (heard_names.mobile == Evidence::Yes && heard_names.fixed != Evidence::Yes).then(
-                    || {
-                        let typing = Typing {
-                            ip_type: IpType::Mobile,
-                            matched: if heard_names.named_mobile == Evidence::Yes {
-                                Matched::Hostname
-                            } else {
-                                Matched::Registration
-                            },
-                            is_stale: false,
-                        };
-                        (heard_names.decided(typing), None)
-                    },
-                )
-            }
+            Check::Mobile => self.mobile(hearing),
             Check::RegisteredHosting => {
-                let heard_names = self.heard_names(address, lookups, heard);
-                self.registered_hosting(network)
-                    .map(|(typing, source)| (heard_names.decided(typing), source))
+                self.registered_typing(hearing, self.registered_hosting(network))
             }
             Check::RegisteredEducation => {
-                let heard_names = self.heard_names(address, lookups, heard);
-                self.registered_education(network)
-                    .map(|(typing, source)| (heard_names.decided(typing), source))
+                self.registered_typing(hearing, self.registered_education(network))
             }
-            Check::RegisteredIsp => {
-                let heard_names = self.heard_names(address, lookups, heard);
-                self.registered_isp(network)
-                    .map(|(typing, source)| (heard_names.decided(typing), source))
-            }
+            Check::RegisteredIsp => self.registered_typing(hearing, self.registered_isp(network)),
         })
     }
 
-    fn decide(
+    fn mobile(
         &self,
-        address: IpAddr,
-        lookups: &dyn LookupAnswers,
-        heard: &mut Option<Names>,
-    ) -> Classification<'static> {
-        let heard_names = self.heard_names(address, lookups, heard);
+        hearing: &mut Hearing<'_>,
+    ) -> Option<(Classification<'static>, Option<Source>)> {
+        let heard_names = self.heard_names(hearing);
+        (heard_names.mobile == Evidence::Yes && heard_names.fixed != Evidence::Yes).then(|| {
+            let typing = Typing {
+                ip_type: IpType::Mobile,
+                matched: if heard_names.named_mobile == Evidence::Yes {
+                    Matched::Hostname
+                } else {
+                    Matched::Registration
+                },
+                is_stale: false,
+            };
+            (heard_names.decided(typing), None)
+        })
+    }
+
+    fn registered_typing(
+        &self,
+        hearing: &mut Hearing<'_>,
+        found: Option<(Typing<'static>, Option<Source>)>,
+    ) -> Option<(Classification<'static>, Option<Source>)> {
+        let heard_names = self.heard_names(hearing);
+        found.map(|(typing, source)| (heard_names.decided(typing), source))
+    }
+
+    fn decide(&self, hearing: &mut Hearing<'_>) -> Classification<'static> {
+        let heard_names = self.heard_names(hearing);
         heard_names.decided(Typing {
             ip_type: IpType::Unknown,
             matched: Matched::Nothing,
@@ -565,13 +614,11 @@ impl Lists {
         })
     }
 
-    fn heard_names(
-        &self,
-        address: IpAddr,
-        lookups: &dyn LookupAnswers,
-        heard: &mut Option<Names>,
-    ) -> Names {
-        *heard.get_or_insert_with(|| self.names(address, lookups))
+    fn heard_names(&self, hearing: &mut Hearing<'_>) -> Names {
+        let (address, lookups) = (hearing.address, hearing.lookups);
+        *hearing
+            .names
+            .get_or_insert_with(|| self.names(address, lookups))
     }
 
     fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
@@ -643,7 +690,7 @@ impl Lists {
                         matched: Matched::List(entry.owner),
                         is_stale: shelved.is_stale(),
                     },
-                    list_source(shelved),
+                    shelved.list_source(),
                 )
             })
         })
@@ -691,8 +738,7 @@ impl Lists {
         {
             return None;
         }
-        let is_stale = self.is_network_list_stale()
-            || shelved.is_stale()
+        let is_stale = self.is_registered_stale(shelved)
             || share_shelved.is_stale()
             || facts
                 .flagged
@@ -722,7 +768,7 @@ impl Lists {
             IpType::Education,
             shelved,
             filtered_network,
-            self.is_network_list_stale() || shelved.is_stale(),
+            self.is_registered_stale(shelved),
         ))
     }
 
@@ -741,7 +787,7 @@ impl Lists {
             IpType::Isp,
             shelved,
             present_network,
-            self.is_network_list_stale() || shelved.is_stale(),
+            self.is_registered_stale(shelved),
         ))
     }
 
@@ -758,6 +804,10 @@ impl Lists {
             Some((tables, _)) => tables,
             None => NetworkTables::built_in(),
         }
+    }
+
+    fn is_registered_stale(&self, shelved: &Shelved) -> bool {
+        self.is_network_list_stale() || shelved.is_stale()
     }
 
     fn is_network_list_stale(&self) -> bool {
@@ -809,6 +859,79 @@ impl ListCache {
         shelf.sweep();
         Ok(Self { shelf, ledger })
     }
+
+    pub(super) fn load_ledger(&mut self) -> Result<Vec<(String, Memory)>, ListsProblem> {
+        let cache = &self.shelf;
+        self.ledger.load(cache).map_err(ListsProblem::Ledger)
+    }
+
+    pub(super) fn sweep(&self, memories: &[(String, Memory)]) {
+        if self.ledger.is_holding()
+            && let Ok(files) = self.shelf.names()
+        {
+            for file in self.orphans(memories, files) {
+                drop(self.shelf.remove(&file));
+            }
+        }
+    }
+
+    fn orphans(&self, memories: &[(String, Memory)], files: Vec<FileName>) -> Vec<FileName> {
+        let named: Vec<FileName> = CATALOGUE
+            .iter()
+            .filter_map(|entry| {
+                let stamp = memories
+                    .iter()
+                    .find(|(key, _)| key == entry.key)
+                    .and_then(|(_, memory)| memory.stamp());
+                file_name(entry, stamp)
+            })
+            .collect();
+        files
+            .into_iter()
+            .filter(|file| !self.ledger.has_file(file) && !named.contains(file))
+            .collect()
+    }
+
+    pub(super) fn shelve(&self, memories: &mut Vec<(String, Memory)>) -> Shelving {
+        let mut problems = Vec::new();
+        let remembered: Vec<(&'static catalogue::Entry, Memory)> = CATALOGUE
+            .iter()
+            .map(|entry| {
+                let memory = memories
+                    .iter()
+                    .position(|(key, _)| key == entry.key)
+                    .map_or_default(|position| memories.swap_remove(position).1);
+                (entry, memory)
+            })
+            .collect();
+        let loads = loaded_together(&self.shelf, &remembered);
+        let shelved = remembered
+            .into_iter()
+            .zip(loads)
+            .map(|((entry, memory), load)| {
+                let (index, loaded_memory) = match load {
+                    Ok(Some(index)) => (Some(index), memory),
+                    Ok(None) => (None, memory.without_index()),
+                    Err(problem) => {
+                        problems.push(ListsProblem::Unreadable(problem.clone()));
+                        (None, memory.without_index().with_error(problem))
+                    }
+                };
+                let mut shelved = Shelved::new(entry);
+                *shelved.memory_mut() = loaded_memory;
+                if let Some(loaded_index) = index {
+                    shelved.hold(Arc::new(loaded_index));
+                }
+                shelved
+            })
+            .collect();
+        Shelving { shelved, problems }
+    }
+}
+
+pub(super) struct Shelving {
+    pub(super) shelved: Vec<Shelved>,
+    pub(super) problems: Vec<ListsProblem>,
 }
 
 #[must_use]
@@ -825,43 +948,19 @@ pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
         })
 }
 
-fn built_in_records(entry: &CatalogueEntry) -> Option<usize> {
+fn built_in_records(entry: &catalogue::Entry) -> Option<usize> {
     (entry.is_built_in && !entry.is_served && matches!(entry.kind, ListKind::Tables))
         .then(|| NetworkTables::built_in().records())
 }
 
-pub(super) fn age(shelved: &Shelved) -> Age {
-    if let ShelvedState::Held { upkeep, .. } = &shelved.state
-        && let Some(confirmed) = upkeep.memory.confirmed()
-    {
-        return Age::Updated(confirmed);
-    }
-    if shelved.entry.is_built_in {
-        return Age::BuiltIn;
-    }
-    if matches!(shelved.state, ShelvedState::Held { .. }) {
-        return Age::Unknown;
-    }
-    Age::NotDownloadedYet
-}
-
-pub(crate) fn list_source(shelved: &Shelved) -> Option<Source> {
-    let as_of = match age(shelved) {
-        Age::Updated(at) => at,
-        Age::BuiltIn => built_at(),
-        Age::NotDownloadedYet | Age::Unknown => return None,
-    };
-    Some(Source::list(shelved.entry(), as_of))
-}
-
 pub(super) fn retiring(
-    entry: &CatalogueEntry,
+    entry: &catalogue::Entry,
     held: Option<&Stamp>,
-    result: &Result<Refreshed, Failure>,
+    refresh_outcome: &Result<Refreshed, Failure>,
 ) -> Option<FileName> {
     let Ok(Refreshed::Changed {
         stamp: Some(stamp), ..
-    }) = result
+    }) = refresh_outcome
     else {
         return None;
     };
@@ -880,83 +979,9 @@ pub(super) fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {
     }
 }
 
-pub(super) fn load_ledger(
-    place: &mut ListCache,
-    problems: &mut Vec<ListsProblem>,
-) -> Option<Vec<(String, Memory)>> {
-    let cache = &place.shelf;
-    match place.ledger.load(cache) {
-        Ok(memories) => Some(memories),
-        Err(problem) => {
-            problems.push(ListsProblem::Ledger(problem));
-            None
-        }
-    }
-}
-
-pub(super) fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
-    let named: Vec<FileName> = CATALOGUE
-        .iter()
-        .filter_map(|entry| {
-            let stamp = memories
-                .iter()
-                .find(|(key, _)| key == entry.key)
-                .and_then(|(_, memory)| memory.stamp());
-            file_name(entry, stamp)
-        })
-        .collect();
-    if place.ledger.is_holding()
-        && let Ok(files) = place.shelf.names()
-    {
-        for file in files {
-            if !place.ledger.has_file(&file) && !named.contains(&file) {
-                drop(place.shelf.remove(&file));
-            }
-        }
-    }
-}
-
-pub(super) fn shelve(
-    place: &ListCache,
-    memories: &mut Vec<(String, Memory)>,
-    problems: &mut Vec<ListsProblem>,
-) -> Vec<Shelved> {
-    let remembered: Vec<(&'static CatalogueEntry, Memory)> = CATALOGUE
-        .iter()
-        .map(|entry| {
-            let memory = memories
-                .iter()
-                .position(|(key, _)| key == entry.key)
-                .map_or_default(|position| memories.swap_remove(position).1);
-            (entry, memory)
-        })
-        .collect();
-    let loads = loaded_together(&place.shelf, &remembered);
-    remembered
-        .into_iter()
-        .zip(loads)
-        .map(|((entry, memory), load)| {
-            let (index, loaded_memory) = match load {
-                Ok(Some(index)) => (Some(index), memory),
-                Ok(None) => (None, memory.without_index()),
-                Err(problem) => {
-                    problems.push(ListsProblem::Unreadable(problem.clone()));
-                    (None, memory.without_index().with_error(problem))
-                }
-            };
-            let mut shelved = Shelved::new(entry);
-            *shelved.memory_mut() = loaded_memory;
-            if let Some(loaded_index) = index {
-                shelved.hold(Arc::new(loaded_index));
-            }
-            shelved
-        })
-        .collect()
-}
-
 fn loaded_together(
     cache: &Shelf,
-    remembered: &[(&'static CatalogueEntry, Memory)],
+    remembered: &[(&'static catalogue::Entry, Memory)],
 ) -> Vec<Result<Option<Index>, Failure>> {
     let loads: Vec<OnceLock<Result<Option<Index>, Failure>>> =
         remembered.iter().map(|_| OnceLock::new()).collect();

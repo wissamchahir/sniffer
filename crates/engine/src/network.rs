@@ -13,10 +13,11 @@ use std::fmt::Debug;
 
 use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing, Unreached};
+use crate::message::Message;
 use crate::service::Sink;
 
 pub trait Network: Debug + Send + Sync + 'static {
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
+    fn exchange(&self) -> Result<Box<dyn Exchange>, Message>;
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
 }
@@ -25,7 +26,7 @@ pub trait Network: Debug + Send + Sync + 'static {
 pub struct Unplugged;
 
 impl Network for Unplugged {
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+    fn exchange(&self) -> Result<Box<dyn Exchange>, Message> {
         Ok(Box::new(Self))
     }
 

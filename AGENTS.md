@@ -6,7 +6,7 @@ Instructions for AI coding agents working on Sniffer.
 
 A P2P sniffer in Rust for Windows 11, for PC and consoles.
 It shows who is in your game session, from your console's traffic passing through the PC.
-Start with [docs/README.md](docs/README.md), which links every doc, and [docs/development/architecture.md](docs/development/architecture.md) for how Sniffer is built.
+Start with [docs/README.md](docs/README.md), which links every development doc, and [docs/development/architecture.md](docs/development/architecture.md) for how Sniffer is built.
 
 ## Rules that never bend
 
@@ -21,7 +21,7 @@ Start with [docs/README.md](docs/README.md), which links every doc, and [docs/de
 ## Build and test
 
 How to build Sniffer, and what it needs, is in [docs/development/building.md](docs/development/building.md).
-Run the tests with `cargo test`, as [docs/development/testing.md](docs/development/testing.md) says.
+Run the tests with `cargo test --workspace --locked`, as [docs/development/testing.md](docs/development/testing.md) says.
 
 ## Code
 
@@ -37,7 +37,8 @@ Run the tests with `cargo test`, as [docs/development/testing.md](docs/developme
 
 - Markdown has one sentence per line.
 - A doc arrives in the same commit as the thing it describes, never before.
-- A change users can see also needs its docs updated in the website repository, [wissamchahir/sniffer.rs](https://github.com/wissamchahir/sniffer.rs).
+- This repository holds only development docs, and the user docs live in the website repository, [wissamchahir/sniffer.rs](https://github.com/wissamchahir/sniffer.rs).
+- A change users can see also needs its docs updated there.
 
 ## Commits
 

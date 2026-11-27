@@ -7,7 +7,7 @@ use super::{
 use crate::json::DEEPEST_NESTING;
 use crate::json::Part::{Any, Each, Key};
 use crate::json::Step;
-use crate::lists::catalogue::CatalogueLink;
+use crate::lists::catalogue;
 use crate::lists::csv;
 use crate::lists::index::{AssignmentSize, Category, Share};
 use crate::location::AsNumber;
@@ -344,8 +344,8 @@ fn reads_a_maker_whose_address_spans_lines() {
     assert_eq!(makers.records(), 1);
 }
 
-fn json_at(starts: &'static str) -> CatalogueLink {
-    CatalogueLink {
+fn json_at(starts: &'static str) -> catalogue::Link {
+    catalogue::Link {
         starts,
         ends: ".json",
     }
@@ -385,7 +385,7 @@ fn refuses_a_link_search_with_an_empty_start_or_end() {
     assert_eq!(
         link(
             file,
-            CatalogueLink {
+            catalogue::Link {
                 starts: "https://download.microsoft.com/",
                 ends: ""
             }

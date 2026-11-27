@@ -1,14 +1,17 @@
 use sniffer_engine::alerts::{Alert, AlertKind, switch_word};
-use sniffer_engine::watching::DeviceChoice;
+use sniffer_engine::devices::DeviceChoice;
 
-use super::general::{JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, addresses_text, shown};
+use super::general::{
+    JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, addresses_text, duration, said, shown,
+};
 use crate::command::{
-    CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
+    CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, LISTED_REJOIN_FLAG,
+    NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
 use crate::toast::{Blocker, Notice, Refusal, Step};
 
 pub(crate) const ALERTS_COMMAND: CommandText = CommandText {
-    usage: "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]",
+    usage: "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--listed-rejoin (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]",
     summary: "Lists your alerts, and turns each one on or off",
     options: &[
         CommandOption::new(
@@ -23,6 +26,13 @@ pub(crate) const ALERTS_COMMAND: CommandText = CommandText {
             Some(ON_OR_OFF_TAKES),
             Some(OFF_DEFAULT),
             "Tells you when a peer on one of your lists joins",
+        )
+        .with_values(ON_OR_OFF),
+        CommandOption::new(
+            LISTED_REJOIN_FLAG,
+            Some(ON_OR_OFF_TAKES),
+            Some(OFF_DEFAULT),
+            "Tells you when a peer on one of your lists leaves the session and comes back",
         )
         .with_values(ON_OR_OFF),
         CommandOption::new(
@@ -57,6 +67,7 @@ pub(crate) const fn alert_when(kind: AlertKind) -> &'static str {
     match kind {
         AlertKind::NewPeer => "a new peer appears",
         AlertKind::ListedPeer => "a peer on one of your lists joins",
+        AlertKind::ListedRejoin => "a peer on one of your lists leaves the session and comes back",
         AlertKind::NewDevice => "a new device appears on the console's network",
         AlertKind::LineLoss => "your line starts losing packets",
     }
@@ -71,9 +82,21 @@ pub(crate) fn alert(alert: &Alert) -> String {
     match alert {
         Alert::NewPeer { address } => format!("Alert: new peer {address}."),
         Alert::ListedPeer { address, lists } => {
-            let noun = if lists.len() == 1 { "list" } else { "lists" };
+            let noun = list_noun(lists);
             format!(
                 "Alert: {address} joined, and is on your {noun} {}.",
+                list_names(lists)
+            )
+        }
+        Alert::ListedRejoin {
+            address,
+            lists,
+            away,
+        } => {
+            let noun = list_noun(lists);
+            format!(
+                "Alert: {address} came back after {} away, and is on your {noun} {}.",
+                duration(*away),
                 list_names(lists)
             )
         }
@@ -109,6 +132,8 @@ pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
         (AlertKind::NewPeer, _) => format!("{count} new peers"),
         (AlertKind::ListedPeer, 1) => "Listed peer joined".to_owned(),
         (AlertKind::ListedPeer, _) => format!("{count} listed peers joined"),
+        (AlertKind::ListedRejoin, 1) => "Listed peer came back".to_owned(),
+        (AlertKind::ListedRejoin, _) => format!("{count} listed peers came back"),
         (AlertKind::NewDevice, 1) => "New device".to_owned(),
         (AlertKind::NewDevice, _) => format!("{count} new devices"),
         (AlertKind::LineLoss, _) => "Your line is losing packets".to_owned(),
@@ -119,9 +144,10 @@ pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
             .map(|latest| notice_line(latest))
             .into_iter()
             .collect(),
-        AlertKind::NewPeer | AlertKind::ListedPeer | AlertKind::NewDevice => {
-            alerts.iter().map(|alert| notice_line(alert)).collect()
-        }
+        AlertKind::NewPeer
+        | AlertKind::ListedPeer
+        | AlertKind::ListedRejoin
+        | AlertKind::NewDevice => alerts.iter().map(|alert| notice_line(alert)).collect(),
     };
     let separator = if kind == AlertKind::NewPeer {
         ", "
@@ -132,6 +158,10 @@ pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
         title,
         body: lines.join(separator),
     }
+}
+
+fn list_noun(lists: &[String]) -> &'static str {
+    if lists.len() == 1 { "list" } else { "lists" }
 }
 
 fn list_names(lists: &[String]) -> String {
@@ -145,6 +175,15 @@ fn notice_line(alert: &Alert) -> String {
         Alert::ListedPeer { address, lists } => {
             format!("{address} ({})", list_names(lists))
         }
+        Alert::ListedRejoin {
+            address,
+            lists,
+            away,
+        } => format!(
+            "{address} ({}), away {}",
+            list_names(lists),
+            duration(*away)
+        ),
         Alert::NewDevice {
             hardware,
             addresses,
@@ -176,7 +215,7 @@ pub(crate) fn notice_refused(refusal: &Refusal) -> String {
         Refusal::Failed { step, why } => format!(
             "Windows wouldn't show the notification, {}: {}",
             step_text(*step),
-            shown(why.text())
+            shown(&said(why))
         ),
     }
 }
@@ -194,7 +233,7 @@ const fn step_text(step: Step) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
 
     use sniffer_engine::alerts::{Alert, AlertKind};
     use sniffer_engine::message::Message;
@@ -225,6 +264,14 @@ mod tests {
                     lists: vec!["Avoid\nlist".to_owned()],
                 },
                 "Alert: 192.168.137.31 joined, and is on your list Avoid\\nlist.",
+            ),
+            (
+                Alert::ListedRejoin {
+                    address: PHONE,
+                    lists: vec!["Friends".to_owned()],
+                    away: Duration::from_micros(236_363_642),
+                },
+                "Alert: 192.168.137.31 came back after 3 minutes 56 seconds away, and is on your list Friends.",
             ),
             (
                 Alert::NewDevice {
@@ -283,6 +330,22 @@ mod tests {
                 body: "B2:E8:59:76:0C:90 at 192.168.137.31, Apple, Inc.; 28:6F:B9:01:02:03"
                     .to_owned(),
             }
+        );
+        let rejoined = Alert::ListedRejoin {
+            address: PHONE,
+            lists: vec!["Avoid".to_owned(), "Friends".to_owned()],
+            away: Duration::from_secs(61),
+        };
+        assert_eq!(
+            notice(AlertKind::ListedRejoin, &[&rejoined]),
+            Notice {
+                title: "Listed peer came back".to_owned(),
+                body: "192.168.137.31 (Avoid, Friends), away 1 minute 1 second".to_owned(),
+            }
+        );
+        assert_eq!(
+            notice(AlertKind::ListedRejoin, &[&rejoined, &rejoined]).title,
+            "2 listed peers came back"
         );
         let listed = Alert::ListedPeer {
             address: PHONE,

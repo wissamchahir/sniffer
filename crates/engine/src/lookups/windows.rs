@@ -1,4 +1,6 @@
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sniffer_bindings::as_u16;
@@ -14,23 +16,41 @@ use super::LookupSystem;
 use super::hostname::{
     Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section, Status, reply,
 };
-use crate::notification::{DnsOutcome, QUERY_TIMEOUT, query};
+use crate::notification::{Deadlines, DnsOutcome, QUERY_TIMEOUT, query};
 use crate::service::Sink;
 
 const DNS_SECTION_MASK: u32 = 0b11;
 const DNS_CHARACTER_SET_SHIFT: u32 = 3;
 const DNS_CHARACTER_SET_MASK: u32 = 0b11;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct WindowsSystem;
+#[derive(Clone)]
+pub struct WindowsSystem {
+    deadlines: Arc<Deadlines>,
+}
 
-impl LookupSystem for WindowsSystem {
-    fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-        resolve(question, reply);
+impl Default for WindowsSystem {
+    fn default() -> Self {
+        Self {
+            deadlines: Arc::new(Deadlines::new("dns-timeout")),
+        }
     }
 }
 
-fn resolve(question: &Question, sink: Sink<DnsReply>) {
+impl fmt::Debug for WindowsSystem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WindowsSystem")
+            .finish_non_exhaustive()
+    }
+}
+
+impl LookupSystem for WindowsSystem {
+    fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
+        resolve(&self.deadlines, question, reply);
+    }
+}
+
+fn resolve(deadlines: &Arc<Deadlines>, question: &Question, sink: Sink<DnsReply>) {
     let question_type = match question {
         Question::Pointer(_) => as_u16::DNS_TYPE_PTR,
         Question::Address {
@@ -51,6 +71,7 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
     );
     let owned_question = question.clone();
     query(
+        deadlines,
         &owned_question.name(),
         question_type,
         options,
@@ -146,13 +167,14 @@ mod tests {
         DnsSectionQuestion, IP4_ADDRESS, IP6_ADDRESS,
     };
 
-    use super::{answer, records, resolve};
+    use super::{WindowsSystem, answer, records};
+    use crate::lookups::LookupSystem as _;
     use crate::lookups::hostname::{
         Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section,
     };
     use crate::notification::{self, DnsOutcome, QUERY_TIMEOUT};
     use crate::service::Sink;
-    use crate::test_support::PATIENCE;
+    use crate::testing::PATIENCE;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
         let section_bits = u32::try_from(section).expect("a small section");
@@ -242,7 +264,8 @@ mod tests {
 
     fn ask(question: &Question) -> DnsReply {
         let (sender, receiver) = mpsc::channel();
-        resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
+        WindowsSystem::default()
+            .resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
         receiver
             .recv_timeout(PATIENCE)
             .expect("Windows answers within its DNS timeout")
@@ -400,6 +423,7 @@ mod tests {
         for name in ["google.com", "microsoft.com"] {
             let (sender, receiver) = mpsc::channel();
             notification::query(
+                &WindowsSystem::default().deadlines,
                 name,
                 as_u16::DNS_TYPE_TEXT,
                 u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
@@ -425,11 +449,10 @@ mod tests {
                                 let length = usize::try_from(result.queryRawResponseSize)
                                     .expect("a size")
                                     .min(12 + prefix);
-                                let source = unsafe { result.queryRawResponse.add(prefix) };
-                                unsafe {
-                                    slice::from_raw_parts(source, length.saturating_sub(prefix))
-                                }
-                                .to_vec()
+                                let response = unsafe {
+                                    slice::from_raw_parts(result.queryRawResponse, length)
+                                };
+                                response.get(prefix..).unwrap_or_default().to_vec()
                             };
                             let is_truncated = header.get(2).is_some_and(|flags| flags & 0x02 != 0);
                             let answers = match (header.get(6), header.get(7)) {

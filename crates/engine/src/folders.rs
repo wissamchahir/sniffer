@@ -83,7 +83,7 @@ mod tests {
 
     use super::{FolderError, Folders};
     use crate::cache::{Durability, FileName, LISTS_SHELF};
-    use crate::test_support::Scratch;
+    use crate::testing::Scratch;
 
     #[test]
     fn keeps_each_folder_of_sniffer_under_its_own_application_data() {

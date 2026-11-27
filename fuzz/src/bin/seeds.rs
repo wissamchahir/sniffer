@@ -300,7 +300,7 @@ fn json_seeds() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         (
             "rdap_arin",
-            include_bytes!("../../../crates/engine/samples/rdap-arin-8.8.8.8.json").to_vec(),
+            include_bytes!("../../../crates/engine/src/lookups/rdap-arin-8.8.8.8.json").to_vec(),
         ),
         (
             "windscribe",

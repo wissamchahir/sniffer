@@ -9,7 +9,7 @@ use super::{Durability, Shelf, Staged, bounded};
 use crate::cache::FileName;
 use crate::cache::file_name::LONGEST_FILE_NAME;
 use crate::folders::Folders;
-use crate::test_support::Scratch;
+use crate::testing::Scratch;
 
 const SCRATCH: &str = "SNIFFER_CACHE_SCRATCH";
 const LONGEST: u64 = 1_024;

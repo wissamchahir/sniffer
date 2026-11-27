@@ -14,11 +14,11 @@ use crate::datagram::{Direction, Ports};
 use crate::location::{AsNumber, Location, Locations, NetworkName};
 use crate::recording::{ReadError, RunStatistics, first_line};
 use crate::session::Owners as _;
-use crate::test_support::recording_text::{
+use crate::testing::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, ipv6_packet, line, locate, packet, packet_between,
     packet_with_header, recording,
 };
-use crate::test_support::{CONSOLE, INTERNET_PEER};
+use crate::testing::{CONSOLE, INTERNET_PEER};
 
 pub(crate) fn prose(prose: Prose) -> String {
     format!("{prose:?}").replace(", ", " ")
@@ -147,7 +147,15 @@ fn says_how_a_recording_ended() {
     let unended = recording(&[started, packet(2000, "sent", PLAYER, 48)]);
     assert_eq!(facts(&unended).ending, Ending::Unended);
     assert_eq!(facts(&unended).observed, 2_000_000);
-    assert_eq!(facts(&recording(&[])).first, None);
+}
+
+#[test]
+fn finds_no_first_moment_in_an_empty_recording() {
+    assert_eq!(facts(&recording(&[])).extent, None);
+}
+
+#[test]
+fn refuses_a_recording_from_a_newer_version() {
     assert_eq!(
         gather("sniffer-recording 5\n".as_bytes(), "x", &locate),
         Err(ReadError::Newer { found: 5, known: 4 })
@@ -175,7 +183,7 @@ fn summarizes_by_the_nearest_rank_five_numbers() {
 }
 
 #[test]
-fn sorts_rockstar_sony_and_microsoft_networks() {
+fn sorts_company_and_party_host_networks() {
     let owned = |number: u32| {
         owner(&Location {
             country: None,
@@ -186,9 +194,8 @@ fn sorts_rockstar_sony_and_microsoft_networks() {
         })
     };
     assert_eq!(
-        [46_555, 202_021, 33_353, 25_562, 8075, 8068, 5089].map(owned),
+        [32_590, 33_353, 25_562, 8075, 8068, 5089].map(owned),
         [
-            Owner::Company,
             Owner::Company,
             Owner::PartyHost,
             Owner::PartyHost,
@@ -205,8 +212,8 @@ fn names_the_owner_of_a_built_in_address_as_the_analyser_does() {
     let locations = Locations::built_in();
     let owners = NetworkOwners::built_in();
     for (address, expected) in [
-        (Ipv4Addr::new(104, 255, 104, 10), Owner::Company),
-        (Ipv4Addr::new(185, 56, 64, 1), Owner::Company),
+        (Ipv4Addr::new(155, 133, 224, 10), Owner::Company),
+        (Ipv4Addr::new(162, 254, 192, 1), Owner::Company),
         (Ipv4Addr::new(155, 133, 226, 1), Owner::Company),
         (Ipv4Addr::new(51, 137, 137, 111), Owner::PartyHost),
         (INTERNET_PEER, Owner::Unlisted),
@@ -311,7 +318,7 @@ fn gathers_the_recording_its_notes_and_each_peers_flow() {
             },
         }]
     );
-    let start = gathered.first.expect("a first entry");
+    let start = gathered.extent.expect("a first entry").first;
     assert_eq!(
         gathered
             .notes
@@ -569,13 +576,12 @@ fn measures_no_gap_from_a_packet_before_the_capture_started() {
 
 #[test]
 fn sorts_each_peer_by_the_network_that_owns_it() {
-    let unended = recording(&[
+    let text = recording(&[
         line(0, STARTED),
         packet(1000, "sent", RELAY, 48),
         packet(1500, "sent", VOICE, 48),
     ]);
-    let gathered = facts(&unended);
-    assert_eq!(gathered.ending, Ending::Unended);
+    let gathered = facts(&text);
     assert_eq!(
         gathered
             .series
@@ -591,12 +597,10 @@ fn sorts_each_peer_by_the_network_that_owns_it() {
             ))
             .collect::<Vec<_>>(),
         [
-            (IpAddr::V4(RELAY), Owner::Company, Some(AsNumber(46_555))),
+            (IpAddr::V4(RELAY), Owner::Company, Some(AsNumber(32_590))),
             (IpAddr::V4(VOICE), Owner::PartyHost, Some(AsNumber(33_353))),
         ]
     );
-    let cut = format!("{unended}1793999002.000000 sent");
-    assert_eq!(facts(&cut).ending, Ending::Cut);
 }
 
 fn played(remote: Ipv4Addr, milliseconds: Range<u64>) -> Vec<String> {

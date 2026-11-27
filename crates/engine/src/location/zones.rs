@@ -220,7 +220,12 @@ mod tests {
             source.origin,
             Origin::List(Provider::named("GeoNames", "cities5000"))
         );
-        assert_eq!(text::date(source.as_of), "2026-11-15");
+        let header_date = SOURCE
+            .lines()
+            .next()
+            .and_then(|header| header.split('\t').nth(2))
+            .expect("the header of the file names its day");
+        assert_eq!(text::date(source.as_of), header_date);
     }
 
     #[test]

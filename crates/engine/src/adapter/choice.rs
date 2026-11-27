@@ -1,7 +1,7 @@
 use std::fmt;
 use std::net::IpAddr;
 
-use super::model::{Adapter, AdapterId, CaptureAdapter, console_sharing};
+use super::model::{Adapter, AdapterId, CaptureAdapter};
 use super::origin::Origin;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,10 +16,11 @@ impl Choice {
 
     #[must_use]
     pub fn parse(text: &str) -> Self {
-        if text.eq_ignore_ascii_case(Self::AUTOMATIC_WORD) {
+        let word = text.trim();
+        if word.eq_ignore_ascii_case(Self::AUTOMATIC_WORD) {
             Self::Automatic
         } else {
-            Self::Chosen(AdapterId::of(text))
+            Self::Chosen(AdapterId::of(word))
         }
     }
 }
@@ -42,7 +43,7 @@ pub enum Absence {
 
 #[must_use]
 pub fn choose(adapters: &[Adapter], internet_address: Option<IpAddr>) -> Option<CaptureAdapter> {
-    console(adapters).or_else(|| this_computer(adapters, internet_address?))
+    console(adapters, internet_address).or_else(|| this_computer(adapters, internet_address?))
 }
 
 pub fn chosen(adapters: &[Adapter], id: &AdapterId) -> Result<CaptureAdapter, Absence> {
@@ -65,7 +66,7 @@ pub fn find(
     match adapter.origin {
         Origin::Console(_) => adapters
             .iter()
-            .filter_map(console_adapter)
+            .filter_map(|listed| console_adapter(listed, internet_address))
             .find(|found| found.origin == adapter.origin),
         Origin::ThisComputer => this_computer(adapters, internet_address?),
         Origin::Chosen => chosen(adapters, &adapter.id()).ok(),
@@ -73,13 +74,15 @@ pub fn find(
 }
 
 #[must_use]
-pub fn console(adapters: &[Adapter]) -> Option<CaptureAdapter> {
-    adapters.iter().find_map(console_adapter)
+pub fn console(adapters: &[Adapter], internet_address: Option<IpAddr>) -> Option<CaptureAdapter> {
+    adapters
+        .iter()
+        .find_map(|adapter| console_adapter(adapter, internet_address))
 }
 
-fn console_adapter(adapter: &Adapter) -> Option<CaptureAdapter> {
+fn console_adapter(adapter: &Adapter, internet_address: Option<IpAddr>) -> Option<CaptureAdapter> {
     adapter.addresses.iter().find_map(|interface| {
-        let sharing = console_sharing(&adapter.description, interface.address)?;
+        let sharing = adapter.sharing(*interface, internet_address)?;
         Some(adapter.capture(*interface, Origin::Console(sharing)))
     })
 }

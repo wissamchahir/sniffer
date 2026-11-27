@@ -5,15 +5,16 @@ use std::fmt::Display;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::log::Trouble;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{
     AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
-    EntryProblem, ExportFailure, FORMAT, ImportFailure, ImportReport, LONGEST_LABEL,
-    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, TextKind, VERSION,
+    EntryProblem, ExportFailure, FORMAT, FileFailure, ImportFailure, ImportReport, LONGEST_LABEL,
+    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, SaveFailure, Section, TextKind,
+    VERSION,
 };
-use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
     ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, CommandText, DEVICE_FLAG, FOLLOW_FLAG,
@@ -22,8 +23,9 @@ use crate::command::{
 
 use super::general::{
     ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, OFF_DEFAULT, ON_OR_OFF,
-    ON_OR_OFF_TAKES, counted, shown,
+    ON_OR_OFF_TAKES, counted, said, shown, shown_path,
 };
+use super::recording::save_failure;
 
 pub(crate) const LABEL_COMMAND: CommandText = CommandText {
     usage: "sniffer label --peer PEER [--text TEXT] [--json]",
@@ -39,9 +41,9 @@ pub(crate) const LABEL_COMMAND: CommandText = CommandText {
         JSON_OPTION,
     ],
     examples: &[
-        "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
+        "sniffer label --peer 203.0.113.7 --text \"Friend from the lobby\"",
         "sniffer label --peer 203.0.113.7",
-        "sniffer label --peer \"Friend from GTA\" --text Pal",
+        "sniffer label --peer \"Friend from the lobby\" --text Pal",
         "sniffer label --peer 203.0.113.7 --text Friend --json",
     ],
 };
@@ -100,7 +102,7 @@ pub(crate) const LIST_COMMAND: CommandText = CommandText {
 };
 pub(crate) const CHOOSE_COMMAND: CommandText = CommandText {
     usage: "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]",
-    summary: "Remembers the adapter, the device and switch mirroring that watch and status use without flags",
+    summary: "Remembers the adapter, the device and switch mirroring that devices, status, watch, check and record use",
     options: &[
     CommandOption::new(
         ADAPTER_FLAG,
@@ -206,11 +208,10 @@ const PEER_OPTION: CommandOption = CommandOption::new(
     PEER_FLAG,
     Some("PEER"),
     None,
-    "Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
+    "Names the peer by an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
 );
-pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
-pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";
-pub(crate) const MORE_THAN_ONE_IMPORT_FILE: &str = "Give one file to import.";
+pub(crate) const NO_EXPORT_FILE: &str = "export takes one file to write to.";
+pub(crate) const IMPORT_ARGUMENTS: &str = "import takes one file to read.";
 
 pub(crate) fn log_problem(problem: &Trouble) -> String {
     match problem {
@@ -218,22 +219,23 @@ pub(crate) fn log_problem(problem: &Trouble) -> String {
             "Sniffer couldn't find your AppData folders: {}",
             super::general::folder_error(error)
         ),
-        Trouble::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
+        Trouble::Unreadable(why) => format!("Sniffer couldn't read its log: {}", said(why)),
         Trouble::Unwritable(error) => super::unwritable(error),
     }
 }
 
 pub(crate) fn no_peer() -> String {
-    format!("{PEER_FLAG} is needed.")
+    format!("This command needs {PEER_FLAG} PEER.")
 }
 
 pub(crate) fn not_an_address(given: &str) -> String {
-    format!("{PEER_FLAG} takes an IP address, not {given}.")
+    format!("{PEER_FLAG} takes an IP address, not {}.", shown(given))
 }
 
 pub(crate) fn not_a_peer(given: &str) -> String {
     format!(
-        "{PEER_FLAG} takes an IP address, one of your labels or a row number from sniffer history, not {given}."
+        "{PEER_FLAG} takes an IP address, one of your labels or a row number from sniffer history, not {}.",
+        shown(given)
     )
 }
 
@@ -247,11 +249,11 @@ pub(crate) fn shared_label(label: &str, peers: &[IpAddr]) -> String {
 }
 
 pub(crate) fn add_and_remove() -> String {
-    format!("Give {ADD_FLAG} or {REMOVE_FLAG}, not both.")
+    format!("list takes {ADD_FLAG} or {REMOVE_FLAG}, not both.")
 }
 
 pub(crate) fn neither_add_nor_remove() -> String {
-    format!("Give {ADD_FLAG} or {REMOVE_FLAG}.")
+    format!("list takes {ADD_FLAG} or {REMOVE_FLAG}.")
 }
 
 pub(crate) fn from_without_add() -> String {
@@ -259,7 +261,7 @@ pub(crate) fn from_without_add() -> String {
 }
 
 pub(crate) fn from_with_peer() -> String {
-    format!("Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}.")
+    format!("list takes {FROM_FLAG} with {ADD_FLAG}, not with {PEER_FLAG}.")
 }
 
 pub(crate) fn check_without_from() -> String {
@@ -267,19 +269,22 @@ pub(crate) fn check_without_from() -> String {
 }
 
 pub(crate) fn not_a_hardware_address(given: &str) -> String {
-    format!("{DEVICE_FLAG} takes a hardware address, not {given}.")
+    format!(
+        "{DEVICE_FLAG} takes a hardware address, not {}.",
+        shown(given)
+    )
 }
 
 pub(crate) fn no_choice() -> String {
-    format!("{ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG} is needed.")
+    format!("choose needs {ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG}.")
 }
 
 pub(crate) fn not_on_or_off(flag: &str, given: &str) -> String {
-    format!("{flag} takes {ON_OR_OFF_TAKES}, not {given}.")
+    format!("{flag} takes {ON_OR_OFF_TAKES}, not {}.", shown(given))
 }
 
 pub(crate) fn read_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't read {path}: {why}")
+    format!("Sniffer couldn't read {}: {why}", shown_path(path))
 }
 
 pub(crate) fn notebook_refused(path: &str, failure: &ImportFailure) -> String {
@@ -290,12 +295,17 @@ pub(crate) fn address_list_refused(path: &str, failure: &AddressListFailure) -> 
     read_failure(path, address_list_failure(failure))
 }
 
-pub(crate) fn create_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't create {path}: {why}")
-}
-
-pub(crate) fn write_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't write {path}: {why}")
+pub(crate) fn export_unsaved(path: &str, failure: &SaveFailure) -> String {
+    match failure {
+        SaveFailure::Other(error) => {
+            format!("Sniffer couldn't write {}: {error}", shown_path(path))
+        }
+        SaveFailure::AlreadyExists | SaveFailure::DriveCannotHold => format!(
+            "Sniffer couldn't create {}: {}",
+            shown_path(path),
+            save_failure(failure)
+        ),
+    }
 }
 
 pub(crate) fn label_saved(peer: IpAddr, text: Option<&str>) -> String {
@@ -398,7 +408,7 @@ pub(crate) fn storage_problem(problem: &Problem) -> String {
         }
         Problem::NoFolders(FolderError::Windows(reason)) => format!(
             "Sniffer couldn't find your AppData folders: {}",
-            shown(reason.text())
+            shown(&said(reason))
         ),
         Problem::Held => {
             "Another Sniffer is using your storage. Close it and try again.".to_owned()
@@ -423,14 +433,14 @@ fn problem_failure(failure: &ProblemFailure) -> String {
         ProblemFailure::Database(underlying_failure)
         | ProblemFailure::Refused(underlying_failure) => database_failure(underlying_failure),
         ProblemFailure::Unreadable => "a storage file is unreadable".to_owned(),
-        ProblemFailure::File(error) => shown(error.reason().text()),
+        ProblemFailure::File(error) => shown(&said(error.reason())),
         ProblemFailure::Foreign(name) => format!("{name} holds another program's data"),
     }
 }
 
 fn database_failure(failure: &DatabaseFailure) -> String {
     match failure {
-        DatabaseFailure::Said(reason) => shown(reason.text()),
+        DatabaseFailure::Said(reason) => shown(&said(reason)),
         DatabaseFailure::Refused(refusal) => database_refusal(*refusal).to_owned(),
     }
 }
@@ -520,26 +530,24 @@ pub(crate) fn export_failure(path: &str, failure: &ExportFailure) -> String {
 
 pub(crate) fn import_failure(failure: &ImportFailure) -> String {
     match failure {
-        ImportFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
-        ImportFailure::Unreadable(error) => {
-            format!("it couldn't be read: {}", shown(error.reason().text()))
-        }
+        ImportFailure::TooBig { longest } => too_big(*longest),
+        ImportFailure::Unreadable(error) => unreadable(error),
         ImportFailure::NotJson => "it isn't JSON".to_owned(),
         ImportFailure::Missing(section) => format!("it has no {}", section.name()),
         ImportFailure::NotObject(section) => {
             format!("its {} aren't an object keyed by address", section.name())
         }
         ImportFailure::WrongFormat { found: Some(found) } => {
-            format!("it names the format {}, not {FORMAT}", shown(found.text()))
+            format!("it names the format {}, not {FORMAT}", shown(&said(found)))
         }
         ImportFailure::WrongFormat { found: None } => "it has no format name".to_owned(),
         ImportFailure::WrongVersion => format!("its version isn't the number {VERSION}"),
         ImportFailure::Newer { found, known } => {
-            format!("its version {} is newer than {known}", shown(found.text()))
+            format!("its version {} is newer than {known}", shown(&said(found)))
         }
         ImportFailure::Entry { address, problem } => format!(
             "entry {} {}",
-            shown(address.text()),
+            shown(&said(address)),
             entry_problem(*problem)
         ),
     }
@@ -563,12 +571,18 @@ fn entry_problem(problem: EntryProblem) -> String {
     }
 }
 
+fn too_big(longest: usize) -> String {
+    format!("it is larger than {longest} bytes")
+}
+
+fn unreadable(error: &FileFailure) -> String {
+    format!("it couldn't be read: {}", shown(&said(error.reason())))
+}
+
 pub(crate) fn address_list_failure(failure: &AddressListFailure) -> String {
     match failure {
-        AddressListFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
-        AddressListFailure::Unreadable(error) => {
-            format!("it couldn't be read: {}", shown(error.reason().text()))
-        }
+        AddressListFailure::TooBig { longest } => too_big(*longest),
+        AddressListFailure::Unreadable(error) => unreadable(error),
         AddressListFailure::NotText => "it isn't UTF-8 text".to_owned(),
         AddressListFailure::Line { number } => {
             format!("line {number} isn't an IPv4 or IPv6 address")

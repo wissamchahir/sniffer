@@ -32,7 +32,7 @@ use super::super::{
     Outgoing, Request, Validators,
 };
 use super::{Body, WindowsExchange, milliseconds, text, wide};
-use crate::test_support;
+use crate::testing;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
 const REDIRECTING_PAGE: &str = "https://iana.org/";
@@ -48,7 +48,7 @@ const BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP: Ceiling = Ceiling(1_000);
 const WINHTTP_CALLBACK_FLAG_HANDLES: u32 = (WINHTTP_CALLBACK_STATUS_HANDLE_CREATED
     | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING)
     .cast_unsigned();
-const PATIENCE: Duration = test_support::PATIENCE;
+const PATIENCE: Duration = testing::PATIENCE;
 
 fn address(text: &str) -> HttpsAddress {
     HttpsAddress::parse(text).expect("the test address is HTTPS")

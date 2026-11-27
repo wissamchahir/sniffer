@@ -10,8 +10,8 @@ use sniffer_engine::sniffer::Need;
 use sniffer_engine::text::HardwareAddress;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
-    print, with_engine,
+    CommandFailure, Host, Shortfall, Subcommand, adapter_choice, chosen_adapter, chosen_format,
+    options, print, with_engine,
 };
 use crate::json::Json;
 use crate::wording::{self, UNKNOWN};
@@ -53,7 +53,7 @@ fn devices(
                 || display::capture(&snapshot, snapshot.peer_count),
                 || report_json(Json::List(Vec::new()), Json::List(Vec::new()), &snapshot),
             )?;
-            return Err(CommandFailure::Reported);
+            return Err(CommandFailure::Reported(Shortfall::refused(&snapshot)));
         };
         let neighbourhood = sniffer.neighbours(&adapter);
         print(

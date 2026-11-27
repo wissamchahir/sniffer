@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::iter;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -52,7 +51,7 @@ impl Shown {
             .rows
             .iter()
             .filter(|sighting| sighting.is_shown())
-            .map(|sighting| (sighting.address, group(sighting, sightings.is_measured)))
+            .map(|sighting| (sighting.address, group(sighting, sightings.is_measured())))
             .collect();
     }
 
@@ -71,6 +70,7 @@ pub(crate) struct WatchTable<'view> {
     pub(crate) columns: ColumnSet,
     pub(crate) width: Option<usize>,
     pub(crate) shown: &'view Shown,
+    pub(crate) places: super::Places,
 }
 
 struct Row<'sighting> {
@@ -150,19 +150,15 @@ fn group(sighting: &Sighting, is_measured: bool) -> Group {
 fn fitted(rows: &[Row<'_>], now: SystemTime, width: Option<usize>) -> Vec<String> {
     let mut columns = columns(rows);
     loop {
-        let lines = table::lines(
-            iter::once(
-                columns
-                    .iter()
-                    .map(|column| column.heading.to_owned())
-                    .collect(),
-            )
-            .chain(rows.iter().map(|row| {
+        let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
+        let lines = table::headed(
+            &headings,
+            rows.iter().map(|row| {
                 columns
                     .iter()
                     .map(|column| (column.cell)(row, now))
                     .collect()
-            })),
+            }),
         );
         let is_fitting = width.is_none_or(|present_width| {
             lines
@@ -240,10 +236,10 @@ fn columns(rows: &[Row<'_>]) -> Vec<Column> {
                 row.sighting.traffic.map_or_else(
                     || UNKNOWN.to_owned(),
                     |traffic| {
-                        wording::packets_both_ways(
-                            traffic.received_rates.at(now).packets,
-                            traffic.sent_rates.at(now).packets,
-                        )
+                        wording::packets_both_ways(&wording::PacketCounts {
+                            received: traffic.received_rates.at(now).packets,
+                            sent: traffic.sent_rates.at(now).packets,
+                        })
                     },
                 )
             },

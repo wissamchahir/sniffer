@@ -4,12 +4,16 @@ use super::{
     Check, DeviceFilter, Evidence, Finding, HidingRule, Players, Servers, UnreadTraffic,
     WrongAdapter, assess,
 };
-use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, Sharing};
+use crate::adapter::{
+    Adapter, AdapterId, CaptureAdapter, Choice, Link, ListFailure, Origin, Sharing,
+};
 use crate::block::Subnet;
-use crate::capture::{Fault, Observation};
+use crate::capture::{Fault, NpcapError, Observation};
 use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
 use crate::datagram::{Datagram, Direction, Unread};
-use crate::devices::{Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading};
+use crate::devices::{
+    DeviceChoice, Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading,
+};
 use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
@@ -17,12 +21,11 @@ use crate::npcap::Defect;
 use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
-use crate::test_support::{
+use crate::testing::{
     GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, ScriptedSurvey, TestCapture,
     TestEngine, WI_FI_DESCRIPTION, WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
 };
 use crate::uplink::{Capability, Signal, Tethering, Uplink};
-use crate::watching::DeviceChoice;
 
 const QUAD9: Ipv4Addr = Ipv4Addr::new(9, 9, 9, 9);
 const LEVEL3: Ipv4Addr = Ipv4Addr::new(4, 2, 2, 2);
@@ -134,13 +137,13 @@ fn says_when_npcap_is_missing_broken_or_too_old() {
 
 #[test]
 fn says_when_the_adapters_cannot_be_listed() {
+    let failure = ListFailure::Npcap(NpcapError::Said(Message::new(
+        "PacketGetAdapterNames failed",
+    )));
     let capture = computer(Vec::new());
-    *capture.shared.adapters.lock().expect("the adapters") = Err(ListFailure::NotLoaded);
+    *capture.shared.adapters.lock().expect("the adapters") = Err(failure.clone());
     let check = checked(capture, None);
-    assert_eq!(
-        check.findings,
-        [Finding::AdaptersUnlisted(ListFailure::NotLoaded)]
-    );
+    assert_eq!(check.findings, [Finding::AdaptersUnlisted(failure)]);
 }
 
 #[test]
@@ -224,8 +227,9 @@ fn carries_the_wi_fi_signal_whether_or_not_anything_is_wrong() {
 #[test]
 fn finds_nothing_wrong_while_mobile_hotspot_or_sharing_has_its_adapter_and_a_device() {
     for adapters in [vec![wi_fi(), hotspot()], vec![wi_fi(), sharing()]] {
+        let case = format!("{adapters:?}");
         let check = checked(computer(adapters), None);
-        assert_eq!(check.findings, Vec::<Finding>::new());
+        assert_eq!(check.findings, Vec::<Finding>::new(), "{case}");
     }
 }
 
@@ -243,6 +247,7 @@ fn says_when_the_chosen_adapter_is_not_there() {
 #[test]
 fn says_when_the_chosen_adapter_has_no_ipv4_address() {
     let bluetooth = Adapter {
+        link: Link::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),
@@ -491,18 +496,16 @@ fn says_which_rules_hide_every_peer() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    assert!(
-        sniffer
-            .hide(
-                vec![
-                    Target::Address(GOOGLE.into()),
-                    Target::Address(other.into()),
-                    Target::Address(Ipv4Addr::new(9, 9, 9, 9).into()),
-                ],
-                &[]
-            )
-            .is_ok()
-    );
+    sniffer
+        .hide(
+            vec![
+                Target::Address(GOOGLE.into()),
+                Target::Address(other.into()),
+                Target::Address(Ipv4Addr::new(9, 9, 9, 9).into()),
+            ],
+            &[],
+        )
+        .expect("the hide rules save");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -545,7 +548,9 @@ fn counts_the_peers_one_rule_hides() {
         Readiness::Ready
     );
     let block = Subnet::try_from("8.8.0.0/16").expect("a block");
-    assert!(sniffer.hide(vec![Target::Block(block)], &[]).is_ok());
+    sniffer
+        .hide(vec![Target::Block(block)], &[])
+        .expect("the hide rule saves");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -575,11 +580,9 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(QUAD9.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(QUAD9.into())], &[])
+        .expect("the hide rule saves");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -770,12 +773,13 @@ fn shows_a_player_while_one_peer_is_not_a_known_server() {
         typed(IpType::Unknown),
         provisional(IpType::Hosting),
     ] {
+        let case = format!("{other:?}");
         let check = capturing_with(rows(vec![
             row([203, 0, 113, 1], typed(IpType::GameServer), None),
             row([203, 0, 113, 2], other, None),
         ]));
-        assert_eq!(check.findings, Vec::<Finding>::new());
-        assert_eq!(check.players, Players::Shown(1));
+        assert_eq!(check.findings, Vec::<Finding>::new(), "{case}");
+        assert_eq!(check.players, Players::Shown(1), "{case}");
     }
 }
 

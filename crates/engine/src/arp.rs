@@ -133,7 +133,7 @@ pub(crate) mod tests {
     use crate::block::Subnet;
     use crate::datagram::{Datagram, Direction, FrameReading, LinkLayer};
     use crate::special::Registry;
-    use crate::test_support;
+    use crate::testing;
 
     pub(crate) const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
     pub(crate) const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 20);
@@ -202,7 +202,8 @@ pub(crate) mod tests {
                     &arp_frame(operation, ROUTER_HARDWARE, ROUTER),
                     LinkLayer::Ethernet
                 ),
-                Some(claim(ROUTER, ROUTER_HARDWARE))
+                Some(claim(ROUTER, ROUTER_HARDWARE)),
+                "{operation:?}"
             );
         }
     }
@@ -262,21 +263,30 @@ pub(crate) mod tests {
             Claim::sent_by(&sent),
             Some(claim(CONSOLE, CONSOLE_HARDWARE))
         );
-        for unclaiming in [
-            Datagram {
-                direction: Direction::Received,
-                ..sent
-            },
-            Datagram {
-                sender_hardware: None,
-                ..sent
-            },
-            Datagram {
-                local: IpAddr::V6(Ipv6Addr::LOCALHOST),
-                ..sent
-            },
+        for (case, unclaiming) in [
+            (
+                "received",
+                Datagram {
+                    direction: Direction::Received,
+                    ..sent
+                },
+            ),
+            (
+                "no hardware",
+                Datagram {
+                    sender_hardware: None,
+                    ..sent
+                },
+            ),
+            (
+                "IPv6",
+                Datagram {
+                    local: IpAddr::V6(Ipv6Addr::LOCALHOST),
+                    ..sent
+                },
+            ),
         ] {
-            assert_eq!(Claim::sent_by(&unclaiming), None);
+            assert_eq!(Claim::sent_by(&unclaiming), None, "{case}");
         }
     }
 
@@ -436,7 +446,7 @@ pub(crate) mod tests {
     }
 
     proptest! {
-        #![proptest_config(test_support::fixed(256))]
+        #![proptest_config(testing::fixed(256))]
 
         #[test]
         fn warns_the_same_whether_or_not_each_claim_comes_twice_in_a_row(

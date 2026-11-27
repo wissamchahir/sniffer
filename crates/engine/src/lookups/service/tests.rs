@@ -17,8 +17,8 @@ use crate::message::Message;
 use crate::network::{Network, ScriptedNetwork, Unplugged};
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages};
-use crate::test_support::{PATIENCE, has_rung, has_rung_already, settle, until};
+use crate::testing::{GOOGLE as GOOGLE_IPV4, ManualClock, Page, Scratch, ServedPages};
+use crate::testing::{PATIENCE, has_rung, has_rung_already, settle, until};
 
 pub(crate) const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 pub(crate) const GOOGLE_V6: IpAddr =
@@ -40,7 +40,7 @@ pub(crate) struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self::on(Clock::default())
+        Self::on(ManualClock::default().clock())
     }
 }
 
@@ -375,13 +375,17 @@ fn says_why_when_windows_http_stack_cannot_open() {
         == Lookup::Failed(LookupFailure::Fetch(FetchError::Stack(Message::new(
             "WinHTTP is missing"
         ))))));
+}
+
+#[test]
+fn says_offline_while_the_network_is_unplugged() {
     let unplugged = run_with(
         Box::new(ScriptedSystem::default()),
         Arc::new(Unplugged),
         Err(FolderError::Windows(Message::new(
             "the tests keep no cache",
         ))),
-        &Clock::system(),
+        &ManualClock::default().clock(),
     );
     assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(

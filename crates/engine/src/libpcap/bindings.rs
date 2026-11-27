@@ -12,10 +12,11 @@ unsafe extern "C" {
     ) -> c_int;
     fn pcap_setfilter(handle: *mut c_void, program: *mut BpfProgram) -> c_int;
     fn pcap_freecode(program: *mut BpfProgram);
-    fn pcap_next_ex(
+    fn pcap_dispatch(
         handle: *mut c_void,
-        header: *mut *mut PacketHeader,
-        data: *mut *const u8,
+        count: c_int,
+        handler: Handler,
+        user: *mut c_void,
     ) -> c_int;
     fn pcap_stats(handle: *mut c_void, statistics: *mut PcapStat) -> c_int;
     fn pcap_datalink(handle: *mut c_void) -> c_int;
@@ -31,6 +32,9 @@ mod tests;
 use super::Linktype;
 #[cfg(windows)]
 use crate::npcap::NpcapLibrary;
+use std::any::Any;
+#[cfg(windows)]
+use std::ffi::c_uint;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 #[cfg(all(windows, test))]
 use std::fs::File;
@@ -40,17 +44,22 @@ use std::mem;
 use std::net::{IpAddr, Ipv4Addr};
 #[cfg(all(windows, test))]
 use std::os::windows::io::IntoRawHandle as _;
+use std::panic::{self, AssertUnwindSafe};
 #[cfg(test)]
 use std::path::Path;
 use std::ptr::{self, NonNull};
 use std::slice;
-use std::sync::OnceLock;
 #[cfg(windows)]
 use std::time::Duration;
 
 const ERROR_BUFFER_BYTES: usize = 256;
+#[cfg(windows)]
+const UTF_8_STRINGS: c_uint = 1;
 const OPTIMIZE_FILTER: i32 = 1;
 const PCAP_ERROR_BREAK: c_int = -2;
+const EVERY_PACKET_IN_ONE_BUFFER: c_int = -1;
+#[cfg(windows)]
+const BATCH_BYTES: c_int = 16_000;
 
 #[cfg(windows)]
 const ADDRESS_FAMILY_INTERNET: u16 = 2;
@@ -188,12 +197,12 @@ pub(crate) struct Device {
 impl Device {
     #[cfg(windows)]
     pub(crate) fn list(library: &NpcapLibrary) -> Result<Vec<Self>, Error> {
-        list_with(functions(library)?)
+        list_with(&library.functions()?)
     }
 
     #[cfg(not(windows))]
     pub(crate) fn list() -> Result<Vec<Self>, Error> {
-        list_with(functions())
+        list_with(&Functions::system())
     }
 }
 
@@ -219,32 +228,62 @@ pub(crate) struct Packet<'frame> {
     pub data: &'frame [u8],
 }
 
+struct Visit<'each> {
+    each: &'each mut dyn FnMut(Packet<'_>),
+    outcome: Outcome,
+}
+
+enum Outcome {
+    Visiting,
+    Failed(Error),
+    Panicked(Box<dyn Any + Send>),
+}
+
 #[cfg(test)]
 pub(crate) enum Offline {}
 
-pub(crate) trait State {}
+pub(crate) trait State {
+    const AFTER_AN_EMPTY_READ: Error;
+}
 
 #[cfg(test)]
-impl State for Offline {}
+impl State for Offline {
+    const AFTER_AN_EMPTY_READ: Error = Error::NoMorePackets;
+}
 
 #[cfg(windows)]
 pub(crate) enum Active {}
 
 #[cfg(windows)]
-impl State for Active {}
+impl State for Active {
+    const AFTER_AN_EMPTY_READ: Error = Error::TimeoutExpired;
+}
 
-pub(crate) trait Activated: State {}
+pub(crate) trait Activated: State + Sized {
+    fn copy_in_batches(capture: &mut Capture<Self>) -> Result<(), Error>;
+}
 
 #[cfg(test)]
-impl Activated for Offline {}
+impl Activated for Offline {
+    fn copy_in_batches(_capture: &mut Capture<Self>) -> Result<(), Error> {
+        Ok(())
+    }
+}
 
 #[cfg(windows)]
-impl Activated for Active {}
+impl Activated for Active {
+    fn copy_in_batches(capture: &mut Capture<Self>) -> Result<(), Error> {
+        if unsafe { (capture.functions.set_minimum_copy)(capture.handle, BATCH_BYTES) } != 0_i32 {
+            return Err(error_of(&capture.functions, capture.handle));
+        }
+        Ok(())
+    }
+}
 
 #[cfg(windows)]
 pub(crate) struct Settings {
     handle: *mut c_void,
-    functions: &'static Functions,
+    functions: Functions,
 }
 
 #[cfg(windows)]
@@ -269,10 +308,10 @@ impl Settings {
     }
 
     pub(crate) fn open(mut self) -> Result<Capture<Active>, Error> {
-        if unsafe { (self.functions.activate)(self.handle) } != 0_i32 {
+        if unsafe { (self.functions.activate)(self.handle) } < 0_i32 {
             let handle = mem::replace(&mut self.handle, ptr::null_mut());
-            let error = error_of(self.functions, handle);
-            unsafe { close_open(self.functions, handle) };
+            let error = error_of(&self.functions, handle);
+            unsafe { close_open(&self.functions, handle) };
             return Err(error);
         }
         let handle = mem::replace(&mut self.handle, ptr::null_mut());
@@ -287,13 +326,13 @@ impl Settings {
 #[cfg(windows)]
 impl Drop for Settings {
     fn drop(&mut self) {
-        unsafe { close_open(self.functions, self.handle) };
+        unsafe { close_open(&self.functions, self.handle) };
     }
 }
 
 pub(crate) struct Capture<T: State> {
     handle: *mut c_void,
-    functions: &'static Functions,
+    functions: Functions,
     _marker: PhantomData<T>,
 }
 
@@ -301,17 +340,15 @@ unsafe impl<T: State> Send for Capture<T> {}
 
 impl<T: State> Drop for Capture<T> {
     fn drop(&mut self) {
-        unsafe { close_open(self.functions, self.handle) };
+        unsafe { close_open(&self.functions, self.handle) };
     }
 }
 
 #[cfg(windows)]
 impl Capture<Active> {
     pub(crate) fn from_device(library: &NpcapLibrary, adapter: &str) -> Result<Settings, Error> {
-        let name = CString::new(adapter)
-            .ok()
-            .ok_or(Error::InvalidInputString)?;
-        let functions = functions(library)?;
+        let name = c_string(adapter)?;
+        let functions = library.functions()?;
         let mut buffer = ErrorBuffer::new();
         let handle = unsafe { (functions.create)(name.as_ptr(), buffer.pointer()) };
         if handle.is_null() {
@@ -325,20 +362,18 @@ impl Capture<Active> {
 impl Capture<Offline> {
     #[cfg(windows)]
     pub(crate) fn from_file(library: &NpcapLibrary, path: &Path) -> Result<Self, Error> {
-        offline(functions(library)?, path)
+        offline(library.functions()?, path)
     }
 
     #[cfg(not(windows))]
     pub(crate) fn from_file(path: &Path) -> Result<Self, Error> {
-        offline(functions(), path)
+        offline(Functions::system(), path)
     }
 }
 
 impl<T: Activated> Capture<T> {
     pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
-        let expression_c_string = CString::new(expression)
-            .ok()
-            .ok_or(Error::InvalidInputString)?;
+        let expression_c_string = c_string(expression)?;
         let mut program = BpfProgram {
             length: 0,
             instructions: ptr::null_mut(),
@@ -353,12 +388,12 @@ impl<T: Activated> Capture<T> {
             )
         } != 0_i32
         {
-            return Err(error_of(self.functions, self.handle));
+            return Err(error_of(&self.functions, self.handle));
         }
         let applied = unsafe { (self.functions.set_filter)(self.handle, &raw mut program) };
         unsafe { (self.functions.free_compiled)(&raw mut program) };
         if applied != 0_i32 {
-            return Err(error_of(self.functions, self.handle));
+            return Err(error_of(&self.functions, self.handle));
         }
         Ok(())
     }
@@ -367,22 +402,37 @@ impl<T: Activated> Capture<T> {
         Linktype(unsafe { (self.functions.datalink)(self.handle) })
     }
 
-    pub(crate) fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
-        let mut header = ptr::null_mut();
-        let mut data = ptr::null();
-        let status = unsafe { (self.functions.next)(self.handle, &raw mut header, &raw mut data) };
+    pub(crate) fn dispatch(&mut self, each: &mut dyn FnMut(Packet<'_>)) -> Result<usize, Error> {
+        let mut visit = Visit {
+            each,
+            outcome: Outcome::Visiting,
+        };
+        let status = unsafe {
+            (self.functions.dispatch)(
+                self.handle,
+                EVERY_PACKET_IN_ONE_BUFFER,
+                visit_packet,
+                (&raw mut visit).cast(),
+            )
+        };
+        match visit.outcome {
+            Outcome::Visiting => {}
+            Outcome::Failed(failure) => return Err(failure),
+            Outcome::Panicked(payload) => panic::resume_unwind(payload),
+        }
         match status {
-            1.. => unsafe { packet_from(header, data) },
-            0 => Err(Error::TimeoutExpired),
+            0 => Err(T::AFTER_AN_EMPTY_READ),
             PCAP_ERROR_BREAK => Err(Error::NoMorePackets),
-            _ => Err(error_of(self.functions, self.handle)),
+            read => {
+                usize::try_from(read).map_err(|_negative| error_of(&self.functions, self.handle))
+            }
         }
     }
 
     pub(crate) fn stats(&mut self) -> Result<Stat, Error> {
         let mut statistics = PcapStat::default();
         if unsafe { (self.functions.statistics)(self.handle, &raw mut statistics) } != 0_i32 {
-            return Err(error_of(self.functions, self.handle));
+            return Err(error_of(&self.functions, self.handle));
         }
         Ok(Stat {
             received: statistics.received,
@@ -398,13 +448,16 @@ type Create = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_void;
 type SetNumber = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 #[cfg(windows)]
 type Activate = unsafe extern "C" fn(*mut c_void) -> c_int;
+#[cfg(windows)]
+type Initialize = unsafe extern "C" fn(c_uint, *mut c_char) -> c_int;
 type Close = unsafe extern "C" fn(*mut c_void);
 type ErrorText = unsafe extern "C" fn(*mut c_void) -> *mut c_char;
 type Compile =
     unsafe extern "C" fn(*mut c_void, *mut BpfProgram, *const c_char, c_int, u32) -> c_int;
 type SetFilter = unsafe extern "C" fn(*mut c_void, *mut BpfProgram) -> c_int;
 type FreeCode = unsafe extern "C" fn(*mut BpfProgram);
-type Next = unsafe extern "C" fn(*mut c_void, *mut *mut PacketHeader, *mut *const u8) -> c_int;
+type Handler = unsafe extern "C" fn(*mut c_void, *const PacketHeader, *const u8);
+type Dispatch = unsafe extern "C" fn(*mut c_void, c_int, Handler, *mut c_void) -> c_int;
 type Statistics = unsafe extern "C" fn(*mut c_void, *mut PcapStat) -> c_int;
 type Datalink = unsafe extern "C" fn(*mut c_void) -> c_int;
 type FindDevices = unsafe extern "C" fn(*mut *mut PcapInterface, *mut c_char) -> c_int;
@@ -414,8 +467,8 @@ type OpenOffline = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_vo
 #[cfg(all(windows, test))]
 type OpenHandle = unsafe extern "C" fn(isize, *mut c_char) -> *mut c_void;
 
-#[derive(Clone, Copy)]
-struct Functions {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Functions {
     #[cfg(windows)]
     create: Create,
     #[cfg(windows)]
@@ -425,13 +478,15 @@ struct Functions {
     #[cfg(windows)]
     set_timeout: SetNumber,
     #[cfg(windows)]
+    set_minimum_copy: SetNumber,
+    #[cfg(windows)]
     activate: Activate,
     close: Close,
     error: ErrorText,
     compile: Compile,
     set_filter: SetFilter,
     free_compiled: FreeCode,
-    next: Next,
+    dispatch: Dispatch,
     statistics: Statistics,
     datalink: Datalink,
     find_devices: FindDevices,
@@ -444,7 +499,7 @@ struct Functions {
 
 #[cfg(windows)]
 impl Functions {
-    unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, Error> {
+    pub(crate) unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, Error> {
         use sniffer_bindings::GetProcAddress;
         use sniffer_bindings::s;
 
@@ -458,25 +513,32 @@ impl Functions {
             }};
         }
 
-        Ok(Self {
+        let functions = Self {
             create: export!("pcap_create", Create),
             set_promiscuous: export!("pcap_set_promisc", SetNumber),
             set_immediate: export!("pcap_set_immediate_mode", SetNumber),
             set_timeout: export!("pcap_set_timeout", SetNumber),
+            set_minimum_copy: export!("pcap_setmintocopy", SetNumber),
             activate: export!("pcap_activate", Activate),
             close: export!("pcap_close", Close),
             error: export!("pcap_geterr", ErrorText),
             compile: export!("pcap_compile", Compile),
             set_filter: export!("pcap_setfilter", SetFilter),
             free_compiled: export!("pcap_freecode", FreeCode),
-            next: export!("pcap_next_ex", Next),
+            dispatch: export!("pcap_dispatch", Dispatch),
             statistics: export!("pcap_stats", Statistics),
             datalink: export!("pcap_datalink", Datalink),
             find_devices: export!("pcap_findalldevs", FindDevices),
             free_devices: export!("pcap_freealldevs", FreeDevices),
             #[cfg(test)]
             open_handle: export!("pcap_hopen_offline", OpenHandle),
-        })
+        };
+        let initialize = export!("pcap_init", Initialize);
+        let mut buffer = ErrorBuffer::new();
+        if unsafe { initialize(UTF_8_STRINGS, buffer.pointer()) } != 0_i32 {
+            return Err(buffer.error());
+        }
+        Ok(functions)
     }
 }
 
@@ -489,7 +551,7 @@ impl Functions {
             compile: pcap_compile,
             set_filter: pcap_setfilter,
             free_compiled: pcap_freecode,
-            next: pcap_next_ex,
+            dispatch: pcap_dispatch,
             statistics: pcap_stats,
             datalink: pcap_datalink,
             find_devices: pcap_findalldevs,
@@ -545,8 +607,16 @@ fn ipv4(address: *mut Sockaddr) -> Option<Ipv4Addr> {
     if address_reference.family != ADDRESS_FAMILY_INTERNET {
         return None;
     }
-    let address_in = unsafe { &*ptr::from_ref(address_reference).cast::<SockaddrIn>() };
+    let address_in = unsafe {
+        ptr::from_ref(address_reference)
+            .cast::<SockaddrIn>()
+            .read_unaligned()
+    };
     Some(Ipv4Addr::from(address_in.address))
+}
+
+fn c_string(text: impl Into<Vec<u8>>) -> Result<CString, Error> {
+    CString::new(text).ok().ok_or(Error::InvalidInputString)
 }
 
 fn text(pointer: *const c_char) -> String {
@@ -560,7 +630,7 @@ fn text(pointer: *const c_char) -> String {
 }
 
 #[cfg(all(windows, test))]
-fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
+fn offline(functions: Functions, path: &Path) -> Result<Capture<Offline>, Error> {
     if path.to_string_lossy().contains('\0') {
         return Err(Error::InvalidInputString);
     }
@@ -581,10 +651,8 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
 }
 
 #[cfg(all(not(windows), test))]
-fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
-    let path_c_string = CString::new(path.to_string_lossy().as_bytes())
-        .ok()
-        .ok_or(Error::InvalidInputString)?;
+fn offline(functions: Functions, path: &Path) -> Result<Capture<Offline>, Error> {
+    let path_c_string = c_string(path.to_string_lossy().as_bytes())?;
     let mut buffer = ErrorBuffer::new();
     let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), buffer.pointer()) };
     if handle.is_null() {
@@ -597,8 +665,26 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
     })
 }
 
+unsafe extern "C" fn visit_packet(user: *mut c_void, header: *const PacketHeader, data: *const u8) {
+    let Some(visit) = (unsafe { user.cast::<Visit<'_>>().as_mut() }) else {
+        return;
+    };
+    if !matches!(visit.outcome, Outcome::Visiting) {
+        return;
+    }
+    match unsafe { packet_from(header, data) } {
+        Ok(packet) => {
+            let each = &mut visit.each;
+            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| each(packet))) {
+                visit.outcome = Outcome::Panicked(payload);
+            }
+        }
+        Err(failure) => visit.outcome = Outcome::Failed(failure),
+    }
+}
+
 unsafe fn packet_from<'frame>(
-    header: *mut PacketHeader,
+    header: *const PacketHeader,
     data: *const u8,
 ) -> Result<Packet<'frame>, Error> {
     let header_reference = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
@@ -626,19 +712,4 @@ unsafe fn close_open(functions: &Functions, handle: *mut c_void) {
 
 fn error_of(functions: &Functions, handle: *mut c_void) -> Error {
     Error::PcapError(text(unsafe { (functions.error)(handle) }))
-}
-
-#[cfg(windows)]
-fn functions(library: &NpcapLibrary) -> Result<&'static Functions, Error> {
-    static FUNCTIONS: OnceLock<Result<Functions, Error>> = OnceLock::new();
-    FUNCTIONS
-        .get_or_init(|| unsafe { Functions::load(library.module()) })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-#[cfg(not(windows))]
-fn functions() -> &'static Functions {
-    static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
-    FUNCTIONS.get_or_init(Functions::system)
 }

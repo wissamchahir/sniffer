@@ -2,10 +2,11 @@ use std::io::Write;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::recorder::RecordingError;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::watch::RecordingProgress;
 
-use crate::capture::follow::{Frames, Recorded, follow};
+use crate::capture::follow::{Following, Frames, Recorded, follow};
 use crate::command::{
     CommandFailure, Host, adapter_choice, options, process_choice, seconds, unwritable, with_engine,
 };
@@ -29,6 +30,10 @@ pub(super) fn record(
     })
 }
 
+fn unrecorded(error: &RecordingError) -> CommandFailure {
+    CommandFailure::Unable(wording::recording_error(error))
+}
+
 fn record_to(
     sniffer: &Sniffer,
     path: &str,
@@ -39,24 +44,25 @@ fn record_to(
 ) -> Result<(), CommandFailure> {
     let recording = sniffer
         .record(path, host.create)
-        .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+        .map_err(|error| unrecorded(&error))?;
     let followed = follow(
-        sniffer,
+        Following {
+            sniffer,
+            host,
+            frames: &Frames::default(),
+            recorded: Some(&Recorded {
+                path,
+                recording: &recording,
+            }),
+        },
         choice,
         duration,
         output,
-        host,
-        &Frames::default(),
-        Some(&Recorded {
-            path,
-            recording: &recording,
-        }),
     );
     let left_behind = RecordingProgress::of(&recording, sniffer).left_behind;
     let finished = recording.finish();
     followed?;
-    let progress =
-        finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+    let progress = finished.map_err(|error| unrecorded(&error))?;
     writeln!(
         output,
         "{}",

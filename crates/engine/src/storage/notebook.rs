@@ -10,17 +10,18 @@ mod tests;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::recording::LONGEST_LINE;
 use crate::storage::Stored;
 use crate::storage::address_list::AddressList;
-use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
+use crate::storage::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
+use crate::storage::notebook_file::{Counts, ImportMode, ImportReport, NotebookFile};
 
 use self::merge::Noted;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
+pub(crate) use rules::{change as change_rule, remove as remove_rule};
 pub use settings::SettingValue;
 pub(crate) use settings::Settings;
 
@@ -140,13 +141,20 @@ pub struct ListName(String);
 
 impl ListName {
     pub fn parse(text: &str) -> Result<Self, EditError> {
-        peer_lists::check_name(text)?;
+        if !has_words(text) {
+            return Err(EditError::EmptyListName);
+        }
+        within_longest(Some(text), LONGEST_LIST_NAME, TextKind::ListName)?;
         Ok(Self(text.to_owned()))
     }
 
     #[must_use]
     pub fn text(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn into_text(self) -> String {
+        self.0
     }
 }
 
@@ -168,11 +176,11 @@ pub enum Edit {
         text: Option<NonEmptyText>,
     },
     AddToList {
-        list: String,
+        list: ListName,
         peer: IpAddr,
     },
     RemoveFromList {
-        list: String,
+        list: ListName,
         peer: IpAddr,
     },
     Set(Vec<SettingValue>),
@@ -197,7 +205,7 @@ pub enum EditError {
 
 impl From<DatabaseError> for EditError {
     fn from(error: DatabaseError) -> Self {
-        Self::Failed(error.failure().clone())
+        Self::Failed(error.into_failure())
     }
 }
 
@@ -313,19 +321,19 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
 pub(crate) fn import(
     database: &Database,
     file: &NotebookFile,
-    is_replace: bool,
+    mode: ImportMode,
 ) -> Result<Changed<ImportReport>, EditError> {
     database.transaction(|transaction_database| {
-        merge::import(transaction_database, file, is_replace)?.write(transaction_database)
+        merge::import(transaction_database, file, mode)?.write(transaction_database)
     })
 }
 
 pub(crate) fn check_import(
     stored: &Stored,
     file: &NotebookFile,
-    is_replace: bool,
-) -> Result<ImportReport, DatabaseError> {
-    Ok(merge::import(stored, file, is_replace)?.report)
+    mode: ImportMode,
+) -> Result<ImportReport, EditError> {
+    Ok(merge::import(stored, file, mode)?.report)
 }
 
 pub(crate) fn check_add_to_list(
@@ -346,7 +354,7 @@ pub(crate) fn add_to_list(
     })
 }
 
-pub(crate) fn checked(
+pub(crate) fn within_longest(
     text: Option<&str>,
     longest: usize,
     kind: TextKind,
@@ -385,14 +393,6 @@ pub(crate) fn hide(
         }
         Ok(hidden)
     })
-}
-
-pub(crate) fn change_rule(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
-    rules::change(database, id, is_on)
-}
-
-pub(crate) fn remove_rule(database: &Database, id: RuleId) -> Result<RuleId, EditError> {
-    rules::remove(database, id)
 }
 
 fn read<T>(

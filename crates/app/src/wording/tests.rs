@@ -1,4 +1,4 @@
-use sniffer_engine::test_support::source_files;
+use sniffer_engine::testing::source_files;
 
 const TEST_ONLY: &str = "#[cfg(test)]";
 
@@ -266,7 +266,7 @@ const PAIR: [&str; 2] = ["Line {line} isn't a line Sniffer writes.", "Address Bl
 fn leaves_out_every_item_built_only_for_tests() {
     let source = r#"
 #[cfg(test)]
-use crate::test_support::Sample;
+use crate::testing::Sample;
 
 #[cfg(test)]
 const SAMPLES: [&str; 1] = ["A sample for a test"];

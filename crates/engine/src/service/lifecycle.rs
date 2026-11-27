@@ -17,7 +17,7 @@ use super::publisher::{Doorbell, View};
 use crate::lock::Recovered as _;
 use crate::message::Message;
 #[cfg(test)]
-use crate::test_support::PATIENCE;
+use crate::testing::PATIENCE;
 
 pub(crate) const FINISH_PATIENCE: Duration = Duration::from_secs(30);
 

@@ -8,23 +8,25 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
+use sniffer_engine::folders::Folders;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::message::Message;
 use sniffer_engine::network::ScriptedNetwork;
-use sniffer_engine::service::{StartError, StartFailure};
-use sniffer_engine::sniffer::{Parts, Sniffer};
-use sniffer_engine::test_support::{PATIENCE, hold_storage_until_asked_to_stop};
+use sniffer_engine::service::{Cause, StartError, StartFailure, Stopped};
+use sniffer_engine::sniffer::{Parts, StopError};
+use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
+use sniffer_engine::testing::{PATIENCE, hold_storage_until_asked_to_stop};
 
 use super::{
-    CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, Format, commands, deadline_at, main,
-    options, options_and_one_word, positional, run, unable_to_start, with_engine, with_pinging,
-    with_storage,
+    CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, Format, Shortfall, commands, deadline_at,
+    main, options, options_and_one_word, positional, run, unable_to_start, with_engine,
+    with_pinging, with_storage,
 };
-use crate::test_support::{
+use crate::testing::{
     self, Listens, Moment, Opening, Outcome, Scratch, TestCapture, fixed, run_without_engine, wi_fi,
 };
-use crate::wording::HELP_COMMAND;
+use crate::wording::{self, HELP_COMMAND};
 
 const HELP_LINE: &str = "  sniffer help";
 
@@ -192,7 +194,7 @@ fn a_failure_with_json_writes_its_code_and_message_as_one_object() {
     assert_eq!(unread.code, 1);
     assert_eq!(
         unread.errors,
-        "{\"error\":{\"code\":\"unable\",\"message\":\"Sniffer couldn't read argument 2, since it isn't text.\"}}\n"
+        "{\"error\":{\"code\":\"unable\",\"message\":\"Sniffer couldn't read argument 2 because it isn't text.\"}}\n"
     );
 }
 
@@ -206,9 +208,9 @@ fn a_failure_with_json_names_each_readiness_answer() {
             "",
         ),
         (
-            CommandFailure::Reported,
+            CommandFailure::Reported(Shortfall::Findings(2)),
             "reported",
-            "Sniffer couldn't do all of it, and its output says what went wrong.",
+            "Sniffer's check found 2 problems. Fix what it lists, and then run sniffer check again.",
             "",
         ),
         (
@@ -254,7 +256,7 @@ fn unreadable_argument() -> OsString {
 }
 
 fn run_main(arguments: &[OsString]) -> Outcome {
-    let host = test_support::host();
+    let host = testing::host();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
     let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
     Outcome {
@@ -279,7 +281,7 @@ fn refuses_an_argument_it_cannot_read() {
     assert_eq!(outcome.output, "");
     assert_eq!(
         outcome.errors,
-        "Sniffer couldn't read argument 2, since it isn't text.\n"
+        "Sniffer couldn't read argument 2 because it isn't text.\n"
     );
 }
 
@@ -492,7 +494,7 @@ fn refuses_an_option_given_twice() {
 #[test]
 fn fails_when_its_output_is_closed() {
     let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
-    let host = test_support::host();
+    let host = testing::host();
     let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
     assert_eq!(code, 1);
     assert_eq!(
@@ -517,18 +519,15 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
     let folders = folder.folders();
     let address = "203.0.113.7";
     let peer = address.parse().expect("an address");
-    let storage = Sniffer::assemble(
-        test_support::stepped()
-            .capturing(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            ))
-            .with_folders(Ok(folders.clone()))
-            .watching(ScriptedNetwork::offline())
-            .parts(),
-        None,
-    )
-    .expect("the engine opens");
+    let storage = testing::TestEngine::default()
+        .capturing(TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(Vec::new()),
+        ))
+        .with_folders(Ok(folders.clone()))
+        .watching(ScriptedNetwork::offline())
+        .build()
+        .expect("the engine opens");
     storage
         .hide(vec![Target::Address(peer)], &[])
         .expect("a saved rule");
@@ -536,7 +535,7 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
     let (release, gate) = mpsc::channel();
     let gate_slot = Mutex::new(Some(gate));
     let parts = move || {
-        test_support::stepped()
+        testing::TestEngine::default()
             .capturing(TestCapture {
                 npcap: None,
                 should_panic_on_detection: true,
@@ -553,7 +552,7 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
             .watching(ScriptedNetwork::offline())
             .parts()
     };
-    let host = test_support::host().assembling(&parts);
+    let host = testing::host().assembling(&parts);
     let mut output = Releasing {
         written: Vec::new(),
         release: Some(release),
@@ -590,7 +589,7 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
     let written_in_thread = Arc::clone(&written);
     let command = thread::spawn(move || {
         let parts = move || {
-            test_support::stepped()
+            testing::TestEngine::default()
                 .capturing(TestCapture {
                     gate: Some(Arc::clone(&shared_gate)),
                     ..TestCapture::with(vec![wi_fi()], Opening::Panics)
@@ -599,7 +598,7 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
                 .watching(ScriptedNetwork::offline())
                 .parts()
         };
-        let host = test_support::host().assembling(&parts);
+        let host = testing::host().assembling(&parts);
         let mut output = Vec::new();
         let mut errors = ReportingErrors {
             written: written_in_thread,
@@ -628,17 +627,17 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
 fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
     let folder = Scratch::new();
     let folders = folder.folders();
-    let parts = move || {
-        test_support::stepped()
+    let engine = move || {
+        testing::TestEngine::default()
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
             .with_folders(Ok(folders.clone()))
             .watching(ScriptedNetwork::offline())
-            .parts()
     };
-    let host = test_support::host().assembling(&parts);
+    let parts = || engine().parts();
+    let host = testing::host().assembling(&parts);
     let mut finished = None;
     let outcome = with_engine(&host, |sniffer| {
         let held = hold_storage_until_asked_to_stop(sniffer);
@@ -658,14 +657,93 @@ fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
         Ok(()),
         "the last save finished by the time the failed command's stop returned"
     );
-    let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
+    let second = engine().build().expect("the storage was let go");
     assert_eq!(second.stop(), Ok(()));
+}
+
+fn failing_capture_parts(folders: Folders, gate: mpsc::Receiver<()>) -> impl Fn() -> Parts + use<> {
+    let gate_slot = Mutex::new(Some(gate));
+    move || {
+        testing::TestEngine::default()
+            .capturing(TestCapture {
+                npcap: None,
+                should_panic_on_detection: true,
+                gate: Some(Arc::new(Mutex::new(
+                    gate_slot.lock().recovered().take().expect("one Sniffer"),
+                ))),
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+            })
+            .with_folders(Ok(folders.clone()))
+            .watching(ScriptedNetwork::offline())
+            .parts()
+    }
+}
+
+#[test]
+fn says_why_the_last_save_failed_after_a_failed_command() {
+    let host = testing::host();
+    *host.unstopped.lock().recovered() = Some(StopError::Save(Problem::Failed(
+        ProblemFailure::Refused(DatabaseFailure::Said(Message::new("disk I/O error"))),
+    )));
+    let mut errors = Vec::new();
+    let code = run(
+        &given(&["help", "--for", "10"]),
+        &mut Vec::new(),
+        &mut errors,
+        &host,
+    );
+    assert_eq!(code, 2);
+    assert_eq!(
+        String::from_utf8(errors).expect("the errors are text"),
+        "Unknown option --for.\nUsage: sniffer help [COMMAND] [--json]\nSniffer couldn't use its storage: disk I/O error\n"
+    );
+}
+
+#[test]
+fn leaves_out_a_stopped_service_after_the_failure_it_caused() {
+    let host = testing::host();
+    *host.unstopped.lock().recovered() = Some(StopError::Service(Stopped {
+        thread: "lists".to_owned(),
+        cause: Cause::Unsaid,
+        order: 0,
+    }));
+    let mut errors = Vec::new();
+    let code = run(
+        &given(&["help", "--for", "10", "--json"]),
+        &mut Vec::new(),
+        &mut errors,
+        &host,
+    );
+    assert_eq!(code, 2);
+    assert_eq!(
+        String::from_utf8(errors).expect("the errors are text"),
+        "{\"error\":{\"code\":\"usage\",\"message\":\"Unknown option --for.\\u000aUsage: sniffer help [COMMAND] [--json]\"}}\n"
+    );
+}
+
+#[test]
+fn keeps_why_the_engine_could_not_stop_after_a_silent_failure() {
+    let folder = Scratch::new();
+    let (release, gate) = mpsc::channel();
+    let parts = failing_capture_parts(folder.folders(), gate);
+    let host = testing::host().assembling(&parts);
+    let interrupted = with_engine(&host, |_| {
+        drop(release);
+        Err::<(), _>(CommandFailure::Interrupted)
+    });
+    assert_eq!(interrupted, Err(CommandFailure::Interrupted));
+    let why = host.unstopped().expect("the stop failed");
+    assert_eq!(
+        wording::stop_error(&why),
+        "Sniffer's capturing service stopped: this PC's Npcap check fails"
+    );
+    assert_eq!(host.unstopped(), None);
 }
 
 fn offline_parts(folder: &Scratch) -> impl Fn() -> Parts + use<> {
     let folders = folder.folders();
     move || {
-        test_support::stepped()
+        testing::TestEngine::default()
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -681,9 +759,7 @@ fn listens_for_ctrl_c_while_an_engine_works_and_stops_once_it_stopped() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = test_support::host()
-        .assembling(&parts)
-        .listening_to(&listens);
+    let host = testing::host().assembling(&parts).listening_to(&listens);
     let outcome = with_engine(&host, |_| Ok(listens.moments()));
     assert_eq!(outcome, Ok(vec![Moment::Listening]));
     assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
@@ -705,9 +781,7 @@ fn keeps_listening_until_a_failed_command_stops_its_engine() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = test_support::host()
-        .assembling(&parts)
-        .listening_to(&listens);
+    let host = testing::host().assembling(&parts).listening_to(&listens);
     let failed = with_engine(&host, |_| {
         Err::<(), _>(CommandFailure::Unable("the work failed.".to_owned()))
     });
@@ -727,9 +801,7 @@ fn listens_while_it_pings_and_never_for_storage_alone() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = test_support::host()
-        .assembling(&parts)
-        .listening_to(&listens);
+    let host = testing::host().assembling(&parts).listening_to(&listens);
     let pinged = with_pinging(&host, |_| {
         Err::<(), _>(CommandFailure::Unable("the ping failed.".to_owned()))
     });
@@ -806,4 +878,44 @@ fn record_refuses_json_as_an_unknown_option() {
         "{}",
         outcome.errors
     );
+}
+
+#[test]
+fn no_refusal_echoes_a_control_character_the_user_typed() {
+    let hostile = "\u{1b}[2J";
+    let flag = format!("--{hostile}");
+    let attempts: Vec<Vec<&str>> = vec![
+        vec![hostile],
+        vec!["help", hostile],
+        vec!["help", &flag],
+        vec!["about", &flag],
+        vec!["watch", "--for", hostile],
+        vec!["watch", "--columns", hostile],
+        vec!["watch", "--save", hostile],
+        vec!["watch", "--adapter"],
+        vec!["ping", hostile],
+        vec!["ping", "--peer", hostile],
+        vec!["ping", "127.0.0.1", "--count", hostile],
+        vec!["traceroute", hostile],
+        vec!["choose", "--device", hostile],
+        vec!["choose", "--mirror", hostile],
+        vec!["alerts", "--new-peer", hostile],
+        vec!["details", hostile],
+        vec!["type", hostile],
+        vec!["unhide", hostile, "x"],
+        vec!["unhide", "port", hostile],
+        vec!["types", "--for", "1", "--hide-port", hostile],
+        vec!["types", "--for", "1", "--confirm", hostile],
+        vec!["lists", "--try", "x", "--from", hostile],
+        vec!["set", hostile, "x"],
+        vec!["set", "lookups.enabled", hostile],
+    ];
+    for arguments in attempts {
+        let outcome = run_without_engine(&arguments);
+        assert!(
+            !outcome.errors.contains('\u{1b}'),
+            "{arguments:?} echoed {:?}",
+            outcome.errors.lines().next()
+        );
+    }
 }

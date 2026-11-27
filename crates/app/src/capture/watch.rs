@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use super::follow::{Frames, follow};
+use super::follow::{Following, Frames, follow};
 use crate::command::{
     COLUMNS_FLAG, CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, adapter_choice, chosen_format,
     options, process_choice, seconds, with_session,
@@ -32,23 +32,26 @@ pub(super) fn watch(
         })
         .transpose()?
         .unwrap_or_default();
-    let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
+    let save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
         if process.is_some() {
             let _ignored = sniffer.choose_process(process);
         }
+        let frames = Frames {
+            format,
+            columns,
+            save: save.as_ref(),
+        };
         follow(
-            sniffer,
+            Following {
+                sniffer,
+                host,
+                frames: &frames,
+                recorded: None,
+            },
             choice.as_ref(),
             duration,
             output,
-            host,
-            &Frames {
-                format,
-                columns,
-                save: save.as_mut(),
-            },
-            None,
         )
     })
 }

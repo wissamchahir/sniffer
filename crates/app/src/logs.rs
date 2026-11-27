@@ -77,13 +77,13 @@ mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::network::ScriptedNetwork;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::test_support::{Opening, Scratch, THIS_COMPUTER, TestCapture, wi_fi};
+    use sniffer_engine::testing::{Opening, Scratch, THIS_COMPUTER, TestCapture, wi_fi};
 
+    use crate::command;
     use crate::command::tests::reference;
-    use crate::test_support::{
+    use crate::testing::{
         self, CLASSED_PEERS, Listens, Moment, Outcome, run_creating, run_creating_with,
     };
-    use crate::{command, recording};
 
     fn parts_of(
         scratch: &Scratch,
@@ -91,7 +91,7 @@ mod tests {
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
-            test_support::stepped()
+            testing::TestEngine::default()
                 .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -103,7 +103,7 @@ mod tests {
     }
 
     fn run(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Outcome {
-        run_creating(arguments, parts_of(scratch, events), "", recording::create)
+        run_creating(arguments, parts_of(scratch, events), "")
     }
 
     fn entries(log: &str) -> Vec<&str> {
@@ -172,7 +172,7 @@ mod tests {
         let parts = parts_of(&scratch, Vec::new());
         let listens = Listens::default();
         let is_interrupted = || true;
-        let host = test_support::host()
+        let host = testing::host()
             .assembling(&parts)
             .interrupted_by(&is_interrupted)
             .listening_to(&listens);
@@ -204,7 +204,6 @@ mod tests {
             &["logs", "--follow"],
             parts_of(&scratch, Vec::new()),
             "",
-            recording::create,
             move || {
                 let look = looks.fetch_add(1, Ordering::SeqCst);
                 if look == 0 {
@@ -269,14 +268,13 @@ mod tests {
         let unfound = run_creating(
             &["logs"],
             || {
-                test_support::stepped()
+                testing::TestEngine::default()
                     .with_folders(Err(FolderError::Windows(Message::new(
                         "Element not found.",
                     ))))
                     .parts()
             },
             "",
-            recording::create,
         );
         assert_eq!(unfound.code, 1);
         assert_eq!(

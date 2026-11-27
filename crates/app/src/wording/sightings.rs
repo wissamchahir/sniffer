@@ -9,30 +9,25 @@ use sniffer_engine::source::Sourced;
 
 use crate::command::{COLUMNS_FLAG, SAVE_FLAG};
 
-use super::general::{UNKNOWN, counted, shown, source};
+use super::general::{UNKNOWN, counted, elapsed, shown, shown_path, source};
 use super::session::peer_state;
 
-pub(crate) const SIGHTINGS_HEADINGS: [&str; 19] = [
-    "Country",
-    "City",
-    "Address",
-    "Network",
-    "Sent",
-    "Sent rate",
-    "Received",
-    "Received rate",
-    RATE_FACTOR_LABEL,
-    "Last packet",
-    HOPS_LABEL,
-    "Type",
-    OWNER_LABEL,
-    "Organization",
-    "Label",
-    "Seen before",
-    "Note",
-    "Session",
-    "Stayed",
-];
+pub(crate) const COUNTRY_HEADING: &str = "Country";
+pub(crate) const CITY_HEADING: &str = "City";
+pub(crate) const ADDRESS_HEADING: &str = "Address";
+pub(crate) const NETWORK_HEADING: &str = "Network";
+pub(crate) const SENT_HEADING: &str = "Sent";
+pub(crate) const SENT_RATE_HEADING: &str = "Sent rate";
+pub(crate) const RECEIVED_HEADING: &str = "Received";
+pub(crate) const RECEIVED_RATE_HEADING: &str = "Received rate";
+pub(crate) const LAST_PACKET_HEADING: &str = "Last packet";
+pub(crate) const TYPE_HEADING: &str = "Type";
+pub(crate) const ORGANIZATION_HEADING: &str = "Organization";
+pub(crate) const LABEL_HEADING: &str = "Label";
+pub(crate) const SEEN_BEFORE_HEADING: &str = "Seen before";
+pub(crate) const NOTE_HEADING: &str = "Note";
+pub(crate) const SESSION_HEADING: &str = "Session";
+pub(crate) const STAYED_HEADING: &str = "Stayed";
 pub(crate) const OWNER_LABEL: &str = "Owner";
 pub(crate) const OWNER_SOURCE: &str = "from the AS list built into sniffer.exe";
 pub(crate) const HOPS_LABEL: &str = "Hops";
@@ -45,11 +40,11 @@ pub(crate) const PLAYERS_SOURCE: &str = "the peer kept sending from more than on
 pub(crate) const PROCESS_HEADING: &str = "Process";
 pub(crate) const PROCESS_SOURCE: &str = "from Windows' table of each UDP port's process";
 pub(crate) const PEER_DETAIL_LABELS: [&str; 6] = [
-    "Country",
+    COUNTRY_HEADING,
     "Region and city",
-    "Network",
+    NETWORK_HEADING,
     "IP type",
-    "Organization",
+    ORGANIZATION_HEADING,
     "Hostname",
 ];
 pub(crate) const LOOKUPS_HEADING: &str = "Lookups";
@@ -58,30 +53,40 @@ pub(crate) const NEW_SESSION: &str = "New";
 pub(crate) const NEVER: &str = "Never";
 pub(crate) const PLAYER_HEADINGS: [&str; 8] = [
     "State",
-    "Address",
-    "Country",
-    "Network",
+    ADDRESS_HEADING,
+    COUNTRY_HEADING,
+    NETWORK_HEADING,
     "Packets/s",
-    "Last packet",
-    "Seen before",
-    "Label",
+    LAST_PACKET_HEADING,
+    SEEN_BEFORE_HEADING,
+    LABEL_HEADING,
 ];
 pub(crate) const NEW_MARK: &str = "new";
 pub(crate) const LEFT_MARK: &str = "left";
 pub(crate) const COLUMN_SETS: [&str; 2] = ["players", "all"];
+const HIDDEN: &str = "hidden";
 const ELLIPSIS: char = '\u{2026}';
 const SHORT_UNITS: [(u64, &str); 4] = [(24 * 60 * 60, "d"), (60 * 60, "h"), (60, "min"), (1, "s")];
 
-pub(crate) fn not_a_column_set(given: &str) -> String {
-    format!("{COLUMNS_FLAG} takes players or all, not {}.", shown(given))
+pub(crate) struct PacketCounts {
+    pub(crate) received: u32,
+    pub(crate) sent: u32,
 }
 
-pub(crate) fn packets_both_ways(received: u32, sent: u32) -> String {
-    format!("{received} in, {sent} out")
+pub(crate) fn not_a_column_set(given: &str) -> String {
+    format!(
+        "{COLUMNS_FLAG} takes {}, not {}.",
+        COLUMN_SETS.join(" or "),
+        shown(given)
+    )
+}
+
+pub(crate) fn packets_both_ways(counts: &PacketCounts) -> String {
+    format!("{} in, {} out", counts.received, counts.sent)
 }
 
 pub(crate) fn short_ago(now: SystemTime, then: SystemTime) -> String {
-    let seconds = now.duration_since(then).unwrap_or_default().as_secs();
+    let seconds = elapsed(now, then).as_secs();
     let (size, symbol) = SHORT_UNITS
         .iter()
         .find(|(size, _)| seconds >= *size)
@@ -90,12 +95,16 @@ pub(crate) fn short_ago(now: SystemTime, then: SystemTime) -> String {
     format!("{} {symbol}", seconds.checked_div(size).unwrap_or(0))
 }
 
-pub(crate) fn seen_before_count(count: Option<u64>) -> String {
+fn seen_count_or(count: Option<u64>, worded: impl FnOnce(u64) -> String) -> String {
     match count {
         None => UNKNOWN.to_owned(),
         Some(0) => NEVER.to_owned(),
-        Some(present_count) => present_count.to_string(),
+        Some(present_count) => worded(present_count),
     }
+}
+
+pub(crate) fn seen_before_count(count: Option<u64>) -> String {
+    seen_count_or(count, |present_count| present_count.to_string())
 }
 
 pub(crate) fn cut(text: &str, width: usize) -> String {
@@ -144,7 +153,7 @@ pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> 
 }
 
 pub(crate) fn hidden_count(count: usize) -> String {
-    counted(count, "hidden", "hidden")
+    counted(count, HIDDEN, HIDDEN)
 }
 
 pub(crate) fn hidden_by(row: &str, rule: RuleId, target: &str) -> String {
@@ -163,15 +172,16 @@ pub(crate) fn rejoins(rejoins: u32) -> String {
 }
 
 pub(crate) fn seen_before(count: Option<u64>) -> String {
-    match count {
-        None => UNKNOWN.to_owned(),
-        Some(0) => NEVER.to_owned(),
-        Some(present_count) => counted(present_count, "time", "times"),
-    }
+    seen_count_or(count, |present_count| {
+        counted(present_count, "time", "times")
+    })
 }
 
 pub(crate) fn not_a_table_file(path: &str) -> String {
-    format!("{SAVE_FLAG} takes a .csv or .json file, not {path}.")
+    format!(
+        "{SAVE_FLAG} takes a .csv or .json file, not {}.",
+        shown_path(path)
+    )
 }
 
 pub(crate) fn table_unsaved(path: impl Display, error: impl Display) -> String {
@@ -216,7 +226,12 @@ pub(crate) fn players(count: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{players, seen_before};
+    use std::time::{Duration, SystemTime};
+
+    use super::{
+        COLUMN_SETS, PacketCounts, hidden_count, not_a_column_set, packets_both_ways, players,
+        seen_before, seen_before_count, short_ago,
+    };
 
     #[test]
     fn words_two_or_more_players_behind_one_address_and_nothing_for_one() {
@@ -232,5 +247,71 @@ mod tests {
         assert_eq!(seen_before(Some(0)), "Never");
         assert_eq!(seen_before(Some(1)), "1 time");
         assert_eq!(seen_before(Some(4)), "4 times");
+    }
+
+    #[test]
+    fn words_a_short_age_in_its_largest_whole_unit() {
+        let at = |seconds| {
+            short_ago(
+                SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+                SystemTime::UNIX_EPOCH,
+            )
+        };
+        assert_eq!(at(0), "0 s");
+        assert_eq!(at(59), "59 s");
+        assert_eq!(at(60), "1 min");
+        assert_eq!(at(3_599), "59 min");
+        assert_eq!(at(7_200), "2 h");
+        assert_eq!(at(86_399), "23 h");
+        assert_eq!(at(172_800), "2 d");
+        assert_eq!(
+            short_ago(
+                SystemTime::UNIX_EPOCH,
+                SystemTime::UNIX_EPOCH + Duration::from_secs(90)
+            ),
+            "0 s",
+            "a packet stamped after the clock still has an age"
+        );
+    }
+
+    #[test]
+    fn words_a_seen_before_count_as_a_bare_number() {
+        assert_eq!(seen_before_count(None), "Unknown");
+        assert_eq!(seen_before_count(Some(0)), "Never");
+        assert_eq!(seen_before_count(Some(1)), "1");
+        assert_eq!(seen_before_count(Some(12)), "12");
+    }
+
+    #[test]
+    fn words_packets_in_before_packets_out() {
+        assert_eq!(
+            packets_both_ways(&PacketCounts {
+                received: 3,
+                sent: 7
+            }),
+            "3 in, 7 out"
+        );
+        assert_eq!(
+            packets_both_ways(&PacketCounts {
+                received: 7,
+                sent: 3
+            }),
+            "7 in, 3 out"
+        );
+    }
+
+    #[test]
+    fn names_every_column_set_in_the_complaint() {
+        assert_eq!(COLUMN_SETS, ["players", "all"]);
+        assert_eq!(
+            not_a_column_set("wide"),
+            "--columns takes players or all, not wide."
+        );
+    }
+
+    #[test]
+    fn words_the_hidden_count_with_the_same_word_for_one_and_many() {
+        assert_eq!(hidden_count(1), "1 hidden");
+        assert_eq!(hidden_count(2), "2 hidden");
     }
 }

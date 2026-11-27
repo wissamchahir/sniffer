@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::{
@@ -11,7 +11,7 @@ use super::{
     kept_lifetime, reply,
 };
 
-use crate::test_support::GOOGLE as GOOGLE_IPV4;
+use crate::testing::GOOGLE as GOOGLE_IPV4;
 
 const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 const PLAYER_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0x567, 0x89AB));

@@ -1,6 +1,6 @@
 use std::net::Ipv4Addr;
 
-use super::{Adapter, CaptureAdapter, InterfaceAddress};
+use super::{Adapter, CaptureAdapter, InterfaceAddress, Link};
 use crate::adapter::Origin;
 use crate::block::Subnet;
 
@@ -8,6 +8,7 @@ const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
 
 fn adapter(description: &str, addresses: Vec<InterfaceAddress>) -> Adapter {
     Adapter {
+        link: Link::Unread,
         name: "\\DEVICE\\NPF_{ABC}".to_owned(),
         description: description.to_owned(),
         addresses,

@@ -73,7 +73,7 @@ mod tests {
     use super::MissingBootstraps;
     use crate::lookups::service::tests::{GOOGLE, GOOGLE_V6};
     use crate::retry;
-    use crate::test_support;
+    use crate::testing;
 
     #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn waits_before_a_bootstrap_retry_by_the_same_backoff() {
-        let now = test_support::moment();
+        let now = testing::moment();
         let mut missing = MissingBootstraps::default();
         assert_eq!(missing.due(GOOGLE, now.instant), Some(Family::Ipv4));
         assert_eq!(missing.next_try(GOOGLE), None);
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn stops_asking_for_a_bootstrap_once_found() {
-        let now = test_support::moment();
+        let now = testing::moment();
         let mut missing = MissingBootstraps::default();
         missing.found(Family::Ipv4);
         missing.missed(Family::Ipv4, now, None);

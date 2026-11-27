@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use sniffer_engine::storage::{AddressList, AddressListFailure, Edit, ListName};
+use sniffer_engine::storage::{AddressList, AddressListFailure, Counts, Edit, ListName};
 
 use super::target::resolve;
 use super::{open_to_read, save};
@@ -11,6 +11,12 @@ use crate::command::{
 use crate::json::Json;
 use crate::wording;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Check,
+    Add,
+}
+
 pub(super) fn list(
     arguments: &[String],
     output: &mut dyn Write,
@@ -18,7 +24,11 @@ pub(super) fn list(
 ) -> Result<(), CommandFailure> {
     let (format, remaining_arguments) = chosen_format(arguments)?;
     let options = options(&remaining_arguments, wording::LIST_COMMAND.options)?;
-    let is_check = options.is_given(CHECK_FLAG);
+    let run = if options.is_given(CHECK_FLAG) {
+        Run::Check
+    } else {
+        Run::Add
+    };
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
         return Err(CommandFailure::Usage(wording::add_and_remove()));
     }
@@ -29,9 +39,10 @@ pub(super) fn list(
         if options.get(PEER_FLAG).is_some() {
             return Err(CommandFailure::Usage(wording::from_with_peer()));
         }
-        return add_from(path, list, is_check, output, format, host);
+        let list_name = list_name(list)?;
+        return add_from(path, &list_name, run, output, format, host);
     }
-    if is_check {
+    if run == Run::Check {
         return Err(CommandFailure::Usage(wording::check_without_from()));
     }
     let peer = resolve(&options, host)?;
@@ -42,6 +53,7 @@ pub(super) fn list(
             return Err(CommandFailure::Usage(wording::neither_add_nor_remove()));
         }
     };
+    let list_name = list_name(list)?;
     let json = Json::Object(vec![
         ("peer", Json::address(peer)),
         ("list", Json::text(list)),
@@ -50,7 +62,7 @@ pub(super) fn list(
     let (edit, done) = if is_add {
         (
             Edit::AddToList {
-                list: list.to_owned(),
+                list: list_name,
                 peer,
             },
             wording::added(peer, list),
@@ -58,7 +70,7 @@ pub(super) fn list(
     } else {
         (
             Edit::RemoveFromList {
-                list: list.to_owned(),
+                list: list_name,
                 peer,
             },
             wording::removed(peer, list),
@@ -67,28 +79,29 @@ pub(super) fn list(
     save(host, edit, output, format, &done, json)
 }
 
+fn list_name(list: &str) -> Result<ListName, CommandFailure> {
+    ListName::parse(list).map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))
+}
+
 fn add_from(
     path: &str,
-    list: &str,
-    is_check: bool,
+    list: &ListName,
+    run: Run,
     output: &mut dyn Write,
     format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let list_name = ListName::parse(list)
-        .map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))?;
     let file = open_to_read(path)?;
-    let addresses = if is_check {
-        AddressList::check(file)
-    } else {
-        AddressList::read(file)
+    let addresses = match run {
+        Run::Check => AddressList::check(file),
+        Run::Add => AddressList::read(file),
     }
     .map_err(|refusal| CommandFailure::Unable(wording::address_list_refused(path, &refusal)))?;
     let counts = with_storage(host, |storage| {
-        if is_check {
-            storage.check_add_to_list(&list_name, &addresses)
-        } else {
-            storage.add_to_list(list_name.clone(), addresses.clone())
+        match run {
+            Run::Check if !addresses.refused_lines().is_empty() => Ok(Counts::default()),
+            Run::Check => storage.check_add_to_list(list, &addresses),
+            Run::Add => storage.add_to_list(list.clone(), addresses.clone()),
         }
         .map_err(CommandFailure::from)
     })?;
@@ -98,13 +111,13 @@ fn add_from(
         || {
             format!(
                 "{}\n",
-                wording::added_from(list_name.text(), &counts, is_check)
+                wording::added_from(list.text(), &counts, run == Run::Check)
             )
         },
         || {
             Json::Object(vec![
-                ("list", Json::text(list_name.text())),
-                ("is_check", Json::Flag(is_check)),
+                ("list", Json::text(list.text())),
+                ("is_check", Json::Flag(run == Run::Check)),
                 ("added", Json::count(counts.added)),
                 ("kept", Json::count(counts.kept)),
                 ("replaced", Json::count(counts.replaced)),

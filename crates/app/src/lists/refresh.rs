@@ -5,8 +5,8 @@ use sniffer_engine::sniffer::Need;
 
 use super::render;
 use crate::command::{
-    CommandFailure, FROM_FLAG, Host, TRY_FLAG, chosen_format, deadline_at, options, rendered,
-    seconds, with_engine, write_text,
+    CommandFailure, FROM_FLAG, Host, Shortfall, TRY_FLAG, chosen_format, deadline_at, options,
+    rendered, seconds, with_engine, write_text,
 };
 use crate::waiting;
 use crate::wording;
@@ -31,7 +31,7 @@ pub(super) fn lists(
             return Err(CommandFailure::Usage(wording::try_without_from()));
         }
     };
-    let (text, is_failed) = with_engine(host, |sniffer| {
+    let (text, shortfall) = with_engine(host, |sniffer| {
         let deadline = longest
             .map(|present_longest| deadline_at(sniffer.now().instant, present_longest))
             .transpose()?;
@@ -49,8 +49,22 @@ pub(super) fn lists(
             .trial
             .as_ref()
             .filter(|_| asked.is_none() || is_tried);
-        let is_failed =
-            asked.is_some() && trial.is_none_or(|present_trial| present_trial.outcome.is_err());
+        let shortfall = asked.as_ref().and_then(|(key, _)| match trial {
+            None => Some(Shortfall::Untried {
+                key: key.clone(),
+                failure: None,
+            }),
+            Some(present_trial) => {
+                present_trial
+                    .outcome
+                    .as_ref()
+                    .err()
+                    .map(|failure| Shortfall::Untried {
+                        key: key.clone(),
+                        failure: Some(failure.clone()),
+                    })
+            }
+        });
         let now = sniffer.now().wall;
         Ok((
             rendered(
@@ -58,13 +72,11 @@ pub(super) fn lists(
                 || render::lists(&report, now, trial, asked.as_ref()),
                 || render::lists_json(&report, trial),
             ),
-            is_failed,
+            shortfall,
         ))
     })?;
     write_text(output, &text)?;
-    if is_failed {
-        Err(CommandFailure::Reported)
-    } else {
-        Ok(())
-    }
+    shortfall.map_or(Ok(()), |present_shortfall| {
+        Err(CommandFailure::Reported(present_shortfall))
+    })
 }

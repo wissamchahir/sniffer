@@ -28,7 +28,7 @@ mod tests {
 
     use super::{ConnectivityWatch, Reach};
     use crate::notification::ConnectivityChanges;
-    use crate::test_support::PATIENCE;
+    use crate::testing::PATIENCE;
 
     fn end_of(receiver: &Receiver<Reach>) -> RecvTimeoutError {
         loop {

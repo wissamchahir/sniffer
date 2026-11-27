@@ -3,8 +3,8 @@ mod tests {
 
     use crate::lists::details::holding_at;
     use crate::source::{Source, Sourced};
-    use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
-    use crate::test_support::{self, clock};
+    use crate::testing::fixtures::CLOUDFLARE_ONE_NETWORK;
+    use crate::testing::{self, clock};
 
     const IEEE_BLOCK: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,C85CE2,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
     const MEDIUM: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-M,C85CE27,SYNERGY SYSTEMS AND SOLUTIONS,\"A1526, GREEN FIELDS COLONY Faridabad HARYANA IN 121001 \"\r\n";
@@ -28,7 +28,7 @@ mod tests {
             lists.sourced_maker([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]),
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
-                source: Source::list(test_support::catalogue_entry("ieee-oui"), clock()),
+                source: Source::list(testing::catalogue_entry("ieee-oui"), clock()),
             })
         );
         assert_eq!(lists.maker([0xAC, 0xDE, 0x48, 0, 0, 0]), None);
@@ -65,10 +65,7 @@ mod tests {
             lists_with_medium
                 .sourced_maker(hardware)
                 .map(|maker| maker.source),
-            Some(Source::list(
-                test_support::catalogue_entry("ieee-mam"),
-                clock(),
-            ))
+            Some(Source::list(testing::catalogue_entry("ieee-mam"), clock(),))
         );
     }
 

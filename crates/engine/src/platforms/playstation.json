@@ -1,0 +1,8 @@
+{
+  "networks": [
+    {"table": "game-server", "company": "Sony", "network": 33353, "holder": "Sony Interactive Entertainment LLC", "source": "https://rdap.arin.net/registry/autnum/33353", "checked": "2026-11-16"},
+    {"table": "game-server", "company": "Sony", "network": 25562, "holder": "Sony Interactive Entertainment Europe Limited", "source": "https://rdap.db.ripe.net/autnum/25562", "checked": "2026-11-16"},
+    {"table": "party-host", "company": "Sony", "network": 33353, "holder": "Sony Interactive Entertainment LLC", "source": "https://rdap.arin.net/registry/autnum/33353", "checked": "2026-11-16"},
+    {"table": "party-host", "company": "Sony", "network": 25562, "holder": "Sony Interactive Entertainment Europe Limited", "source": "https://rdap.db.ripe.net/autnum/25562", "checked": "2026-11-16"}
+  ]
+}

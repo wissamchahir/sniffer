@@ -8,7 +8,7 @@ pub(crate) mod tests;
 pub use lobbies::{LobbyStretch, TypedCount, lobbies};
 pub use owners::{NetworkOwners, owner};
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -17,7 +17,7 @@ use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::location::Location;
 use crate::recording::{Entry, ReadError, RunLifecycle, RunStatistics, Runs, entries};
-use crate::session::Owner;
+use crate::session::{GamePorts, Owner, is_company};
 use crate::time::microseconds_since_epoch;
 
 const QUARTERS: usize = 4;
@@ -192,7 +192,7 @@ impl Series {
     }
 
     fn is_company(&self) -> bool {
-        self.owner != Owner::Unlisted && !self.is_on_game_port
+        is_company(self.owner, self.is_on_game_port)
     }
 
     fn is_two_way(&self) -> bool {
@@ -203,13 +203,10 @@ impl Series {
         })
     }
 
-    fn uses_game_port(&self, game_ports: &HashSet<u16>) -> bool {
-        self.packets.iter().any(|packet| {
-            packet.ports.remote == packet.ports.local
-                || (self.owner == Owner::PartyHost
-                    && packet.direction == Direction::Received
-                    && game_ports.contains(&packet.ports.local))
-        })
+    fn uses_game_port(&self, game_ports: &GamePorts) -> bool {
+        self.packets
+            .iter()
+            .any(|packet| game_ports.is_heard_on(self.owner, packet.direction, packet.ports))
     }
 }
 
@@ -244,11 +241,31 @@ pub struct Pause {
     pub length: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub first: u64,
+    pub last: u64,
+}
+
+impl Extent {
+    fn reaching(extent: Option<Self>, time: u64) -> Self {
+        extent.map_or(
+            Self {
+                first: time,
+                last: time,
+            },
+            |known| Self {
+                first: known.first.min(time),
+                last: known.last.max(time),
+            },
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub name: RecordingName,
-    pub first: Option<u64>,
-    pub last: Option<u64>,
+    pub extent: Option<Extent>,
     pub observed: u64,
     pub runs: Vec<RunNumber>,
     pub pauses: Vec<Pause>,
@@ -305,17 +322,55 @@ struct Tally<'locate> {
     locate: &'locate dyn Fn(IpAddr) -> Location,
 }
 
-impl Tally<'_> {
+impl<'locate> Tally<'locate> {
+    fn new(name: &str, locate: &'locate dyn Fn(IpAddr) -> Location) -> Self {
+        Self {
+            facts: Facts {
+                name: RecordingName::parse(name),
+                extent: None,
+                observed: 0,
+                runs: Vec::new(),
+                pauses: Vec::new(),
+                statistics: Vec::new(),
+                notes: Vec::new(),
+                ending: Ending::Unended,
+                can_hold_syns: false,
+                packets: 0,
+                series: Vec::new(),
+            },
+            index: HashMap::new(),
+            run_counter: RunCounter::Before,
+            paused_since: None,
+            runs: Runs::new(),
+            locate,
+        }
+    }
+
+    fn finish(mut self) -> Facts {
+        if let Some(extent) = self.facts.extent {
+            self.close_run(extent.last);
+        }
+        for series in &mut self.facts.series {
+            series
+                .packets
+                .sort_by_key(|packet| (packet.run, packet.time));
+            series.syns.sort_unstable();
+        }
+        let game_ports = game_ports(&self.facts.series);
+        for series in &mut self.facts.series {
+            series.is_on_game_port = series.uses_game_port(&game_ports);
+        }
+        self.facts
+    }
+
     fn add(&mut self, entry: Entry) -> Result<(), ReadError> {
         let lifecycle = self.runs.track(&entry)?;
         let time = microseconds_since_epoch(entry.time());
-        self.facts.first = Some(self.facts.first.map_or(time, |first| first.min(time)));
-        self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
+        self.facts.extent = Some(Extent::reaching(self.facts.extent, time));
         match lifecycle {
             Some(RunLifecycle::Started) => {
                 self.paused_since = None;
-                let closed = self.run_counter.open(time);
-                self.close(closed);
+                self.open_run(time);
             }
             Some(RunLifecycle::Resumed) => {
                 if let Some(start) = self.paused_since.take() {
@@ -324,18 +379,15 @@ impl Tally<'_> {
                         length: time.saturating_sub(start),
                     });
                 }
-                let closed = self.run_counter.open(time);
-                self.close(closed);
+                self.open_run(time);
             }
             Some(RunLifecycle::Paused) => {
                 self.paused_since = Some(time);
-                let closed = self.run_counter.close(time);
-                self.close(closed);
+                self.close_run(time);
             }
             Some(RunLifecycle::Closed) => {
                 self.paused_since = None;
-                let closed = self.run_counter.close(time);
-                self.close(closed);
+                self.close_run(time);
             }
             None => {}
         }
@@ -352,7 +404,17 @@ impl Tally<'_> {
         Ok(())
     }
 
-    fn close(&mut self, closed: Option<u64>) {
+    fn open_run(&mut self, time: u64) {
+        let closed = self.run_counter.open(time);
+        self.observe(closed);
+    }
+
+    fn close_run(&mut self, time: u64) {
+        let closed = self.run_counter.close(time);
+        self.observe(closed);
+    }
+
+    fn observe(&mut self, closed: Option<u64>) {
         if let Some(closed_total) = closed {
             self.facts.observed = self.facts.observed.saturating_add(closed_total);
         }
@@ -411,27 +473,7 @@ pub fn gather(
     name: &str,
     locate: &dyn Fn(IpAddr) -> Location,
 ) -> Result<Facts, ReadError> {
-    let mut tally = Tally {
-        facts: Facts {
-            name: RecordingName::parse(name),
-            first: None,
-            last: None,
-            observed: 0,
-            runs: Vec::new(),
-            pauses: Vec::new(),
-            statistics: Vec::new(),
-            notes: Vec::new(),
-            ending: Ending::Unended,
-            can_hold_syns: false,
-            packets: 0,
-            series: Vec::new(),
-        },
-        index: HashMap::new(),
-        run_counter: RunCounter::Before,
-        paused_since: None,
-        runs: Runs::new(),
-        locate,
-    };
+    let mut tally = Tally::new(name, locate);
     let mut entries = entries(input);
     for entry in entries.by_ref() {
         match entry {
@@ -448,29 +490,18 @@ pub fn gather(
         }
     }
     tally.facts.can_hold_syns = entries.can_hold_syns();
-    if let Some(last) = tally.facts.last {
-        let closed = tally.run_counter.close(last);
-        tally.close(closed);
-    }
-    for series in &mut tally.facts.series {
-        series
-            .packets
-            .sort_by_key(|packet| (packet.run, packet.time));
-        series.syns.sort_unstable();
-    }
-    let game_ports = game_ports(&tally.facts.series);
-    for series in &mut tally.facts.series {
-        series.is_on_game_port = series.uses_game_port(&game_ports);
-    }
-    Ok(tally.facts)
+    Ok(tally.finish())
 }
 
-fn game_ports(series: &[Series]) -> HashSet<u16> {
-    series
-        .iter()
-        .filter(|peer| peer.owner == Owner::Unlisted && peer.is_two_way())
-        .flat_map(|peer| peer.packets.iter().map(|packet| packet.ports.local))
-        .collect()
+fn game_ports(all_series: &[Series]) -> GamePorts {
+    let mut game_ports = GamePorts::default();
+    for series in all_series {
+        let is_two_way = series.is_two_way();
+        for packet in &series.packets {
+            game_ports.learn(series.owner, is_two_way, packet.ports);
+        }
+    }
+    game_ports
 }
 
 #[must_use]

@@ -1,16 +1,16 @@
 use crate::ports::tests::trail_parts;
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 use std::hash::BuildHasher as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use super::{Admission, CHUNK, PEER_LIMIT, Peers, Roster, Traffic};
+use super::{Admission, CHUNK, Flow, PEER_LIMIT, Peers, Roster, Traffic};
 use crate::analysis::Spread;
 use crate::datagram::{Datagram, Direction, Header, Ports};
 use crate::rates::Rate;
 use crate::sizes::Sizes;
-use crate::test_support::{GOOGLE, INTERNET_PEER};
+use crate::testing::{GOOGLE, INTERNET_PEER};
 use crate::text;
 
 #[test]
@@ -490,11 +490,23 @@ fn a_new_peer_after_a_snapshot_stays_out_of_the_snapshot() {
             peers.record(datagram(host(count), Direction::Sent, 48, 2), PEER_LIMIT),
             Admission::Kept { is_new: true }
         );
-        assert_eq!((snapshot.count(), peers.count()), (count, count + 1));
-        assert_eq!(snapshot.is_empty(), count == 0);
-        assert_eq!(packets_sent_to(&snapshot, count), None);
-        assert_eq!(packets_sent_to(&peers, count), Some(1));
-        assert_eq!(snapshot, holding(count));
+        assert_eq!(
+            (snapshot.count(), peers.count()),
+            (count, count + 1),
+            "{count} peers held"
+        );
+        assert_eq!(snapshot.is_empty(), count == 0, "{count} peers held");
+        assert_eq!(
+            packets_sent_to(&snapshot, count),
+            None,
+            "{count} peers held"
+        );
+        assert_eq!(
+            packets_sent_to(&peers, count),
+            Some(1),
+            "{count} peers held"
+        );
+        assert_eq!(snapshot, holding(count), "{count} peers held");
     }
 }
 
@@ -504,15 +516,20 @@ fn says_how_many_peers_are_left_to_list_across_every_chunk() {
         let peers = holding(count);
         let mut listing = peers.iter();
         for seen in 0..count {
-            assert_eq!(listing.len(), count - seen);
+            assert_eq!(
+                listing.len(),
+                count - seen,
+                "{seen} of {count} peers listed"
+            );
             assert_eq!(
                 listing.next().map(|peer| peer.address),
-                Some(IpAddr::from(host(seen)))
+                Some(IpAddr::from(host(seen))),
+                "{seen} of {count} peers listed"
             );
         }
-        assert_eq!(listing.len(), 0);
-        assert_eq!(listing.next(), None);
-        assert_eq!((&peers).into_iter().count(), count);
+        assert_eq!(listing.len(), 0, "{count} peers listed");
+        assert_eq!(listing.next(), None, "{count} peers listed");
+        assert_eq!((&peers).into_iter().count(), count, "{count} peers listed");
     }
 }
 
@@ -620,4 +637,26 @@ fn ignores_the_ports_the_console_sent_to_when_counting_players() {
         ]);
     }
     assert_eq!(players_after(&packets), 1);
+}
+
+#[test]
+fn closes_the_open_second_of_both_directions_and_says_whether_any_closed() {
+    let flow_with = |directions: &[Direction]| {
+        let first = datagram([74, 125, 250, 129], directions[0], 48, 10);
+        let mut flow = Flow::starting(&first);
+        for direction in directions {
+            flow.add(&datagram([74, 125, 250, 129], *direction, 48, 10));
+        }
+        flow
+    };
+    let mut both = flow_with(&[Direction::Sent, Direction::Received]);
+    assert!(!both.finish_rates(at(10)));
+    assert!(both.finish_rates(at(12)));
+    assert!(!both.finish_rates(at(12)));
+    let mut sent_only = flow_with(&[Direction::Sent]);
+    assert!(sent_only.finish_rates(at(12)));
+    assert!(!sent_only.finish_rates(at(12)));
+    let mut received_only = flow_with(&[Direction::Received]);
+    assert!(received_only.finish_rates(at(12)));
+    assert!(!received_only.finish_rates(at(12)));
 }

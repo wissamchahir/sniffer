@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use crate::database::{Database, DatabaseError, Value};
 use crate::storage::Stored;
 use crate::storage::address_list::AddressList;
-use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
+use crate::storage::database::{Database, DatabaseError, Value};
+use crate::storage::notebook_file::{Counts, ImportMode, ImportReport, NotebookFile};
 
 use super::{Change, Changed, EditError, ListName, has_words, peer_lists, write_noted};
 
@@ -28,7 +28,7 @@ enum Write<'file> {
     },
     Join {
         peer: IpAddr,
-        list: &'file str,
+        list: ListName,
     },
 }
 
@@ -47,7 +47,7 @@ impl<Report> Merge<'_, Report> {
                     write_noted(database, noted, peer, Some(text))
                 }
                 Write::Join { peer, list } => {
-                    peer_lists::add(database, list, peer).map(Change::List)
+                    peer_lists::add(database, &list, peer).map(Change::List)
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -102,8 +102,8 @@ impl Current for Stored {
 pub(crate) fn import<'file>(
     current: &impl Current,
     file: &'file NotebookFile,
-    is_replace: bool,
-) -> Result<Merge<'file, ImportReport>, DatabaseError> {
+    mode: ImportMode,
+) -> Result<Merge<'file, ImportReport>, EditError> {
     let mut report = ImportReport::default();
     let mut writes = Vec::new();
     for (noted, entries, counts) in [
@@ -120,7 +120,7 @@ pub(crate) fn import<'file>(
                     writes.push(write);
                     counts.add();
                 }
-                Some(saved) if is_replace && saved != *text => {
+                Some(saved) if mode == ImportMode::Replace && saved != *text => {
                     writes.push(write);
                     counts.replace();
                 }
@@ -130,7 +130,7 @@ pub(crate) fn import<'file>(
     }
     for (&peer, lists) in &file.lists {
         for list in lists {
-            match join(current, peer, list)? {
+            match join(current, peer, ListName::parse(list)?)? {
                 Some(write) => {
                     writes.push(write);
                     report.lists.add();
@@ -151,7 +151,7 @@ pub(crate) fn add_to_list<'list>(
     let mut writes = Vec::new();
     let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
     for peer in peers {
-        match join(current, peer, list.text())? {
+        match join(current, peer, list.clone())? {
             Some(write) => {
                 writes.push(write);
                 counts.add();
@@ -168,7 +168,7 @@ pub(crate) fn add_to_list<'list>(
 fn join<'file>(
     current: &impl Current,
     peer: IpAddr,
-    list: &'file str,
+    list: ListName,
 ) -> Result<Option<Write<'file>>, DatabaseError> {
-    Ok((!current.is_listed(peer, list)?).then_some(Write::Join { peer, list }))
+    Ok((!current.is_listed(peer, list.text())?).then_some(Write::Join { peer, list }))
 }

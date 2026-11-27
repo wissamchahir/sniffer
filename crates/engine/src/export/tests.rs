@@ -3,8 +3,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Cell, Rendered, column_names, csv, csv_field, json as json_text, kind_key, matched_kind,
-    matched_name, matched_network, row, shown, state_key,
+    Cell, Rendered, column_names, csv, json as json_text, kind_key, matched_kind, matched_name,
+    matched_network, row, shown, state_key, write_csv_field,
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
@@ -24,8 +24,14 @@ use crate::session::{Kind, Owner, State};
 use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
 use crate::sizes::Sizes;
 use crate::source::Source;
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 use crate::text;
+
+fn csv_field(cell: &Cell) -> String {
+    let mut output = String::new();
+    write_csv_field(cell, &mut output);
+    output
+}
 
 fn at(seconds: u64) -> SystemTime {
     after_epoch(Duration::from_secs(seconds))
@@ -300,11 +306,11 @@ fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
     assert_eq!(after("sent_rate_bytes"), Some("sent_packets_peak"));
     assert_eq!(after("sent_bytes_peak_at"), Some("received_bytes"));
 
-    let reference = include_str!("../../../../docs/reference/command-line.md");
+    let reference = include_str!("../../../../docs/development/json-output.md");
     let documented = reference
         .lines()
         .find(|line| line.starts_with("address,country,"))
-        .expect("the sample header in command-line.md");
+        .expect("the saved columns in json-output.md");
     let saved = csv(&Sightings::default(), at(1_762_527_386));
     let written = records(&saved)
         .into_iter()
@@ -320,7 +326,7 @@ fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
 }
 
 #[test]
-fn quotes_each_character_rfc_4180_column_names() {
+fn quotes_each_character_rfc_4180_requires_quoted_in_a_text_cell() {
     assert_eq!(csv_field(&Cell::Text("a,b".to_owned())), "\"a,b\"");
     assert_eq!(csv_field(&Cell::Text("a\"b".to_owned())), "\"a\"\"b\"");
     assert_eq!(csv_field(&Cell::Text("a\nb".to_owned())), "\"a\nb\"");
@@ -341,7 +347,11 @@ fn quotes_each_character_rfc_4180_column_names() {
 fn guards_a_cell_that_a_spreadsheet_would_run_as_a_formula() {
     for guard in ['=', '+', '-', '@'] {
         let text = format!("{guard}1+1");
-        assert_eq!(csv_field(&Cell::Text(text.clone())), format!("'{text}"));
+        assert_eq!(
+            csv_field(&Cell::Text(text.clone())),
+            format!("'{text}"),
+            "{guard}"
+        );
     }
     assert_eq!(
         csv_field(&Cell::Text("=1,2".to_owned())),
@@ -466,7 +476,11 @@ fn writes_the_same_json_bytes_as_rendering_each_cell_first() {
             .get(usize::from(index))
             .map(|label| (*label).to_owned());
         let alone = with(vec![single]);
-        assert_eq!(json_text(&alone, now), reference_json(&alone, now));
+        assert_eq!(
+            json_text(&alone, now),
+            reference_json(&alone, now),
+            "{index}"
+        );
     }
 }
 
@@ -734,16 +748,16 @@ fn names_each_match_and_its_network() {
     row.classification = Classification::Known(Typing {
         ip_type: IpType::Hosting,
         matched: Matched::Company {
-            name: "Rockstar".into(),
-            network: AsNumber(46_555),
+            name: "Valve".into(),
+            network: AsNumber(32_590),
         },
         is_stale: true,
     });
     let saved = csv(&with(vec![row]), at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "type"), "hosting");
     assert_eq!(cell(&saved, 1, "matched_kind"), "company");
-    assert_eq!(cell(&saved, 1, "matched_name"), "Rockstar");
-    assert_eq!(cell(&saved, 1, "matched_network"), "46555");
+    assert_eq!(cell(&saved, 1, "matched_name"), "Valve");
+    assert_eq!(cell(&saved, 1, "matched_network"), "32590");
     assert_eq!(cell(&saved, 1, "is_type_stale"), "true");
     assert_eq!(cell(&saved, 1, "is_provisional"), "false");
 
@@ -762,17 +776,17 @@ fn names_each_match_and_its_network() {
 }
 
 #[test]
-fn names_every_match_kind_and_every_session_word() {
+fn names_every_match_kind() {
     let matches = [
         (Matched::List("Valve"), "list", Some("Valve"), None),
         (
             Matched::Company {
-                name: "Rockstar".into(),
-                network: AsNumber(46_555),
+                name: "Valve".into(),
+                network: AsNumber(32_590),
             },
             "company",
-            Some("Rockstar"),
-            Some(46_555),
+            Some("Valve"),
+            Some(32_590),
         ),
         (
             Matched::Network {
@@ -788,7 +802,7 @@ fn names_every_match_kind_and_every_session_word() {
         (Matched::Nothing, "nothing", None, None),
     ];
     for (matched, kind, name, network) in matches {
-        assert_eq!(matched_kind(&matched), kind);
+        assert_eq!(matched_kind(&matched), kind, "{kind}");
         assert_eq!(matched_name(&matched), name, "{kind}");
         assert_eq!(
             matched_network(&matched).map(AsNumber::number),
@@ -796,6 +810,10 @@ fn names_every_match_kind_and_every_session_word() {
             "{kind}"
         );
     }
+}
+
+#[test]
+fn names_every_session_word() {
     assert_eq!(
         Kind::VARIANTS
             .iter()

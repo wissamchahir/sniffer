@@ -13,7 +13,7 @@ use sniffer_engine::{VariantArray as _, lists};
 
 use super::general::{
     AUTOMATIC, HTTP_STACK_NOT_OPENED, JSON_ONLY, JSON_OPTION, ago, counted, folder_error,
-    http_stack_failure, shown, unreached,
+    http_stack_failure, said, shown, unreached,
 };
 use super::lookups::as_number;
 use crate::command::{
@@ -24,7 +24,7 @@ const DOWNLOAD_UNFINISHED: &str = "the download didn't finish";
 
 pub(crate) const LISTS_COMMAND: CommandText = CommandText {
     usage: "sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]",
-    summary: "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing",
+    summary: "Refreshes the lists that are due, and prints each one's age, records and last error",
     options: &[
         CommandOption::new(
             FOR_FLAG,
@@ -64,7 +64,7 @@ pub(crate) const TYPE_COMMAND: CommandText = CommandText {
 };
 pub(crate) const TYPES_COMMAND: CommandText = CommandText {
     usage: "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...] [--json]",
-    summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization, type, country or port",
+    summary: "Captures for N seconds, then prints each peer's IP type and whose list matched, hiding peers by your rules",
     options: &[
         CommandOption::new(
             ADAPTER_FLAG,
@@ -77,7 +77,7 @@ pub(crate) const TYPES_COMMAND: CommandText = CommandText {
             FOR_FLAG,
             Some("N"),
             None,
-            "Captures this many whole seconds, and is needed",
+            "Captures for this many whole seconds, and types can't run without it",
         ),
         CommandOption::new(
             CONFIRM_FLAG,
@@ -132,7 +132,7 @@ pub(crate) const TYPES_COMMAND: CommandText = CommandText {
     examples: &[
         "sniffer types --for 60",
         "sniffer types --for 60 --hide-country FI --hide-port 3074/udp",
-        "sniffer types --for 60 --hide-network AS46555 --confirm network:AS46555",
+        "sniffer types --for 60 --hide-network AS32590 --confirm network:AS32590",
         "sniffer types --for 60 --json",
     ],
 };
@@ -144,7 +144,7 @@ pub(crate) const RULES_COMMAND: CommandText = CommandText {
 };
 pub(crate) const UNHIDE_COMMAND: CommandText = CommandText {
     usage: "sniffer unhide KIND RULE [--json]",
-    summary: "Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it",
+    summary: "Removes one kept hide rule, as a hidden peer's rule names it",
     options: JSON_ONLY,
     examples: &[
         "sniffer unhide organization \"Google LLC\"",
@@ -155,28 +155,37 @@ pub(crate) const UNHIDE_COMMAND: CommandText = CommandText {
 pub(crate) const NO_RULES_KEPT: &str = "No hide rules are kept.";
 pub(crate) const LIST_HEADINGS: [&str; 5] = ["List", "Owner", "Age", "Records", "Last error"];
 pub(crate) const CREDITS_HEADING: &str = "Credits";
-pub(crate) const NO_ADDRESS_GIVEN: &str = "Give at least one IPv4 or IPv6 address.";
+pub(crate) const NO_ADDRESS_GIVEN: &str = "type takes at least one IPv4 or IPv6 address.";
 pub(crate) const UNHIDE_ARGUMENTS: &str =
     "unhide takes a kind and its rule, as a hidden peer's rule names them.";
 
 pub(crate) fn not_an_https_source(from: &str) -> String {
-    format!("{FROM_FLAG} takes an HTTPS address, not {from}.")
+    format!("{FROM_FLAG} takes an HTTPS address, not {}.", shown(from))
 }
 
 pub(crate) fn try_without_from() -> String {
-    format!("{TRY_FLAG} and {FROM_FLAG} go together.")
+    format!("{TRY_FLAG} needs {FROM_FLAG}, and {FROM_FLAG} needs {TRY_FLAG}.")
 }
 
 pub(crate) fn not_an_ip_address(argument: &str) -> String {
-    format!("{argument} is no IPv4 or IPv6 address.")
+    format!("{} is not an IPv4 or IPv6 address.", shown(argument))
 }
 
 pub(crate) fn no_duration() -> String {
-    format!("{FOR_FLAG} is needed, in seconds.")
+    format!("types needs {FOR_FLAG} N, the seconds to capture.")
 }
 
 pub(crate) fn not_a_rule_kind(kind: &str) -> String {
-    format!("{kind} is no kind of rule: address, block, network, organization or type.")
+    let names: Vec<&str> = RuleKind::VARIANTS
+        .iter()
+        .map(|rule_kind| rule_kind.name())
+        .collect();
+    let (last, rest) = names.split_last().unwrap_or((&"", &[]));
+    format!(
+        "{} is no kind of rule: {} or {last}.",
+        shown(kind),
+        rest.join(", ")
+    )
 }
 
 pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
@@ -240,7 +249,7 @@ pub(crate) fn rule_expects(kind: RuleKind) -> String {
     match kind {
         RuleKind::Address => "an IP address".to_owned(),
         RuleKind::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
-        RuleKind::Network => "an AS number like AS46555".to_owned(),
+        RuleKind::Network => "an AS number like AS64496".to_owned(),
         RuleKind::Organization => "an organization's name".to_owned(),
         RuleKind::Country => "a two-letter country code like FI".to_owned(),
         RuleKind::Port => {
@@ -283,11 +292,11 @@ pub(crate) fn rule_target(target: &Target) -> String {
 }
 
 pub(crate) fn not_a_rule(named: impl Display, expects: &str, given: &str) -> String {
-    format!("{named} takes {expects}, not {given}.")
+    format!("{named} takes {expects}, not {}.", shown(given))
 }
 
 pub(crate) fn not_an_unhide_rule(kind: impl Display, expects: &str, given: &str) -> String {
-    format!("unhide {kind} takes {expects}, not {given}.")
+    format!("unhide {kind} takes {expects}, not {}.", shown(given))
 }
 
 pub(crate) fn no_rule_hides(target: &Target) -> String {
@@ -295,7 +304,10 @@ pub(crate) fn no_rule_hides(target: &Target) -> String {
 }
 
 pub(crate) fn stray_confirmation(given: &str) -> String {
-    format!("{CONFIRM_FLAG} {given} confirms no rule that warns.")
+    format!(
+        "{CONFIRM_FLAG} {} confirms no rule that warns.",
+        shown(given)
+    )
 }
 
 pub(crate) fn unconfirmed(named: &str, networks: &[CompanyNetwork], target: &Target) -> String {
@@ -366,19 +378,19 @@ pub(crate) fn list_age(status: &ListStatus, now: SystemTime) -> String {
 fn geoip_error(error: &GeoIpError) -> String {
     match error {
         GeoIpError::Unreadable(reason) => {
-            format!("the file isn't a GeoIP database: {}", reason.text())
+            format!("the file isn't a GeoIP database: {}", said(reason))
         }
         GeoIpError::Loops => "the file isn't a GeoIP database: its search tree loops".to_owned(),
         GeoIpError::BuiltInUnreadable => "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind".to_owned(),
         GeoIpError::WrongDatabase { found, expected } => {
-            format!("the database is {}, not {}", found.text(), expected.text())
+            format!("the database is {}, not {}", said(found), said(expected))
         }
     }
 }
 
 fn parse_error(error: &ParseError) -> String {
     match error {
-        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {}", reason.text()),
+        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {}", said(reason)),
         ParseError::NotJson { offset } => format!("not JSON at byte {offset}"),
         ParseError::TooDeep { offset, deepest } => {
             format!("nested deeper than {deepest} levels at byte {offset}")
@@ -432,7 +444,7 @@ fn failure_kind(kind: FailureKind) -> &'static str {
         FailureKind::Unhashed => "Sniffer couldn't hash the download to check it",
         FailureKind::UnknownList => "no list has that name",
         FailureKind::NoTrial => {
-            "the list takes no other address, since it is built in or checked against its own files"
+            "the list takes no other address because it is built in or checked against its own files"
         }
         FailureKind::NotPublished => "the month's file isn't published yet",
         FailureKind::Unpacked => "the download doesn't unpack",
@@ -459,7 +471,7 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             format!("the download passed its ceiling of {} bytes", ceiling.0)
         }
         Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
-        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", reason.text()),
+        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", said(reason)),
         Failure::Fetch(FetchError::Short { promised, sent }) => {
             format!("{DOWNLOAD_UNFINISHED}: the server promised {promised} bytes and sent {sent}")
         }
@@ -471,11 +483,11 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         }
         Failure::UnknownList(key) => format!("no list is named {key}"),
         Failure::Unstarted(reason) => {
-            format!("Sniffer couldn't start the download: {}", reason.text())
+            format!("Sniffer couldn't start the download: {}", said(reason))
         }
         Failure::Saved { list, reason } => {
             let reason_text = match reason {
-                SavedFailure::File(file_reason) => file_reason.text().to_owned(),
+                SavedFailure::File(file_reason) => said(file_reason),
                 SavedFailure::Unparsed(error) => parse_error(error),
                 SavedFailure::Empty => "it holds no records".to_owned(),
             };
@@ -483,9 +495,9 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         }
         Failure::NotPublished(month) => format!("the file for {month} isn't published yet"),
         Failure::NoTrial(key) => format!(
-            "{key} takes no other address, since it is built in or checked against its own files"
+            "{key} takes no other address because it is built in or checked against its own files"
         ),
-        Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", reason.text()),
+        Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", said(reason)),
         Failure::Fetch(
             FetchError::RefusedRedirect
             | FetchError::LeftHttps(_)
@@ -523,7 +535,7 @@ pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
 
 fn unread_ledger(reason: &UnreadLedger) -> String {
     match reason {
-        UnreadLedger::File(file_reason) => shown(file_reason.text()),
+        UnreadLedger::File(file_reason) => shown(&said(file_reason)),
         UnreadLedger::UnknownVersion(version) => {
             format!("version {version} is one this Sniffer doesn't know")
         }
@@ -542,7 +554,7 @@ fn ledger_problem(problem: &LedgerProblem) -> String {
         LedgerProblem::Save(reason) => {
             format!(
                 "Sniffer couldn't save its list ledger: {}",
-                shown(reason.text())
+                shown(&said(reason))
             )
         }
         LedgerProblem::Unreadable(reason) => format!(

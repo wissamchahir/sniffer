@@ -3,7 +3,7 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, adapter_choice, chosen_adapter, chosen_format, options, print,
+    CommandFailure, Host, Shortfall, adapter_choice, chosen_adapter, chosen_format, options, print,
     with_engine,
 };
 use crate::display;
@@ -30,7 +30,7 @@ pub(super) fn status(
         if snapshot.can_start() {
             Ok(())
         } else {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::refused(&snapshot)))
         }
     })
 }

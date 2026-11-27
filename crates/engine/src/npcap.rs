@@ -98,7 +98,7 @@ impl NpcapInstall {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{CaptureAccess, Defect, Npcap, NpcapInstall, Version};

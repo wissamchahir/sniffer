@@ -16,17 +16,17 @@ use crate::VariantArray as _;
 use crate::adapter::{Absence, Adapter};
 use crate::capture::{Conclusion, Fault, Observation, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
+use crate::devices::DeviceChoice;
 use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::Defect;
 use crate::service::{
-    Cause, Changes, Handle, MAILBOX_CEILING, Mailbox, Moment, RUN_LETTER_RESERVE, Reply, Service,
-    Sink, start,
+    Cause, Changes, DATAGRAM_CEILING, Handle, MAILBOX_CEILING, Mailbox, Moment, RUN_LETTER_RESERVE,
+    Reply, Service, Sink, start,
 };
 use crate::special::Registry;
-use crate::test_support::{Opening, TestCapture, settle, until};
-use crate::watching::DeviceChoice;
+use crate::testing::{Opening, TestCapture, settle, until};
 
 use super::{CaptureService, Command, PauseAnswer, Subscription};
 use crate::capturing::fixture::{
@@ -701,30 +701,35 @@ fn subscribed(bench: &Bench) -> Receiver<Feed> {
 #[test]
 fn the_same_hotspot_loss_announces_the_same_in_either_order() {
     let mut feeds = Vec::new();
-    for is_failure_first in [false, true] {
+    for (order, is_failure_first) in [("address change first", false), ("failure first", true)] {
         let bench = Bench::start(working());
         let heard = subscribed(&bench);
-        assert!(bench.handle.has_sent(Command::start()));
-        assert!(bench.has_opened(1));
+        assert!(bench.handle.has_sent(Command::start()), "{order}");
+        assert!(bench.has_opened(1), "{order}");
         if is_failure_first {
-            assert!(bench.has_captured(
-                0,
-                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
-                    Message::new("read error")
-                ))))
-            ));
+            assert!(
+                bench.has_captured(
+                    0,
+                    Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
+                        Message::new("read error")
+                    ))))
+                ),
+                "{order}"
+            );
             assert!(
                 bench.has_settled(|capturing| matches!(
                     capturing.state(),
                     CaptureState::Failed { .. }
-                ))
+                )),
+                "{order}"
             );
             bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
         } else {
             bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
         }
         assert!(
-            bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+            bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })),
+            "{order}"
         );
         feeds.push(
             (0_i32..2_i32)
@@ -755,48 +760,64 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
         dropped: 1,
     };
     let mut feeds = Vec::new();
-    for is_failure_first in [false, true] {
+    for (order, is_failure_first) in [("address change first", false), ("failure first", true)] {
         let bench = Bench::start(working());
         let heard = subscribed(&bench);
-        assert!(bench.handle.has_sent(Command::start()));
-        assert!(bench.has_opened(1));
-        assert!(bench.has_captured(0, Observation::Statistics(statistics)));
-        assert!(bench.has_settled(|capturing| matches!(
-            capturing.state(),
-            CaptureState::Capturing {
-                statistics: Some(latest),
-                ..
-            } if *latest == statistics
-        )));
+        assert!(bench.handle.has_sent(Command::start()), "{order}");
+        assert!(bench.has_opened(1), "{order}");
+        assert!(
+            bench.has_captured(0, Observation::Statistics(statistics)),
+            "{order}"
+        );
+        assert!(
+            bench.has_settled(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing {
+                    statistics: Some(latest),
+                    ..
+                } if *latest == statistics
+            )),
+            "{order}"
+        );
         if is_failure_first {
-            assert!(bench.has_captured(
-                0,
-                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
-                    Message::new("read error")
-                ))))
-            ));
+            assert!(
+                bench.has_captured(
+                    0,
+                    Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
+                        Message::new("read error")
+                    ))))
+                ),
+                "{order}"
+            );
             assert!(
                 bench.has_settled(|capturing| matches!(
                     capturing.state(),
                     CaptureState::Failed { .. }
-                ))
+                )),
+                "{order}"
             );
             bench.change_addresses(computer_adapters(HOME, IDLE, SHARED));
         } else {
             bench
                 .capture
                 .set_adapters(computer_adapters(HOME, IDLE, SHARED));
-            assert!(bench.has_captured(
-                0,
-                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
-                    Message::new("read error")
-                ))))
-            ));
+            assert!(
+                bench.has_captured(
+                    0,
+                    Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
+                        Message::new("read error")
+                    ))))
+                ),
+                "{order}"
+            );
         }
-        assert!(bench.has_opened(2));
-        assert!(bench.has_settled(|capturing| {
-            matches!(capturing.state(), CaptureState::Capturing { .. })
-        }));
+        assert!(bench.has_opened(2), "{order}");
+        assert!(
+            bench.has_settled(|capturing| {
+                matches!(capturing.state(), CaptureState::Capturing { .. })
+            }),
+            "{order}"
+        );
         feeds.push(
             (0_i32..3_i32)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
@@ -876,6 +897,25 @@ fn stops_listing_adapters_once_npcap_breaks() {
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Failed { .. }))
     );
     assert_eq!(bench.capture.listing_count(), listings);
+}
+
+#[test]
+fn resumes_a_paused_run_after_npcap_breaks() {
+    let bench = Bench::start(working());
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.handle.has_sent(Command::pause()));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+    );
+    bench.capture.change_detection(Err(Defect::Broken));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(Defect::Broken))));
+    assert!(bench.handle.has_sent(Command::resume()));
+    assert!(bench.has_opened(2));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Capturing { .. }))
+    );
 }
 
 #[test]
@@ -1015,6 +1055,58 @@ fn feed_datagram() -> Feed {
         | Observation::Idle
         | Observation::Ended(_) => panic!("the fixture gives a datagram"),
     }
+}
+
+#[test]
+fn takes_the_observations_of_one_letter_in_order_up_to_the_end_inside_it() {
+    let bench = Bench::start(working());
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.capture.has_delivered_together(
+        0,
+        vec![
+            datagram(Direction::Sent),
+            Observation::Idle,
+            datagram(Direction::Received),
+            Observation::Ended(Conclusion::Failed(Fault::Vanished)),
+        ]
+    ));
+    assert!(bench.has_settled(|capturing| capturing.state().live_run().is_none()));
+    let feeds = heard.try_iter().collect::<Vec<_>>();
+    let directions = feeds
+        .iter()
+        .filter_map(|feed| match feed {
+            Feed::Datagram(packet) => Some(packet.direction),
+            Feed::Started(_) | Feed::Resumed(_) | Feed::Paused(_) | Feed::Closed(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(directions, [Direction::Sent, Direction::Received]);
+    assert!(
+        matches!(feeds.last(), Some(Feed::Paused(_) | Feed::Closed(_))),
+        "{feeds:?}"
+    );
+}
+
+#[test]
+fn leaves_behind_a_letter_by_the_datagrams_it_carries() {
+    let bench = Bench::start(working());
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    let past = usize::try_from(DATAGRAM_CEILING + 1).expect("the ceiling fits a usize");
+    assert!(
+        bench
+            .capture
+            .has_delivered_together(0, vec![datagram(Direction::Sent); past])
+    );
+    assert_eq!(bench.handle.left_behind(), DATAGRAM_CEILING + 1);
+    assert!(
+        bench
+            .capture
+            .has_delivered_together(0, vec![datagram(Direction::Sent); 2])
+    );
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    assert_eq!(bench.handle.left_behind(), DATAGRAM_CEILING + 1);
 }
 
 #[test]

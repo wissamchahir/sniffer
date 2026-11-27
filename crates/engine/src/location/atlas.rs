@@ -157,7 +157,7 @@ impl Locations {
     }
 
     pub(crate) fn networks_within(&self, block: Subnet) -> Vec<AsNumber> {
-        let cidr = match block.first_address() {
+        let ip_network = match block.first_address() {
             IpAddr::V4(first) => Ipv4Network::new(first, block.prefix_length())
                 .ok()
                 .map(IpNetwork::V4),
@@ -167,8 +167,8 @@ impl Locations {
         };
         self.networks
             .as_ref()
-            .zip(cidr)
-            .map_or_default(|(database, zipped_cidr)| database.within(zipped_cidr))
+            .zip(ip_network)
+            .map_or_default(|(database, zipped_ip_network)| database.within(zipped_ip_network))
     }
 
     pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {

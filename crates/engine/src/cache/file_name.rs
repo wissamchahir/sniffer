@@ -56,7 +56,7 @@ pub(super) fn partial_file_name(name: &str, process: u32, stage: u64) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::FileName;
+    use super::{FileName, LONGEST_FILE_NAME, PARTIAL};
 
     #[test]
     fn accepts_one_plain_file_name_only() {
@@ -100,8 +100,13 @@ mod tests {
 
     #[test]
     fn refuses_a_name_whose_partial_file_name_would_be_too_long() {
-        let longest = 255 - ".4294967295-18446744073709551615.partial".len();
-        for too_long in [longest + 1, 248, 255] {
+        let longest = LONGEST_FILE_NAME - ".4294967295-18446744073709551615.partial".len();
+        let longest_without_process_and_stage = LONGEST_FILE_NAME - PARTIAL.len();
+        for too_long in [
+            longest + 1,
+            longest_without_process_and_stage + 1,
+            LONGEST_FILE_NAME,
+        ] {
             assert_eq!(FileName::new(&"a".repeat(too_long)), None, "{too_long}");
         }
         FileName::new(&"a".repeat(longest)).expect("the longest name fits");

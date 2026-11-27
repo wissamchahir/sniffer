@@ -1,0 +1,5 @@
+{
+  "networks": [
+    {"table": "party-host", "company": "Microsoft", "network": 8075, "holder": "Microsoft Corporation", "source": "https://rdap.arin.net/registry/autnum/8075", "checked": "2026-11-16"}
+  ]
+}

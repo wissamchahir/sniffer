@@ -3,12 +3,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::{
-    DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT, Ending, Hop, INTERVAL, NotOneHost,
-    PROBES_PER_HOP, Prober, Request, Step, Tally, TraceRequest,
+    DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT, Delays, Ending, Hop, INTERVAL,
+    NotOneHost, PROBES_PER_HOP, Prober, Request, Step, Tally, TraceRequest,
 };
 use crate::line::{Reply, Unreachable};
-use crate::test_support;
-use crate::test_support::{Asked, ManualClock, ScriptedPinger};
+use crate::testing;
+use crate::testing::{Asked, ManualClock, ScriptedPinger};
 
 const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
 const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -109,8 +109,13 @@ fn counts_what_was_sent_answered_and_lost_with_the_times_of_the_answers() {
     let clock = ManualClock::stepped_by_waits();
     let (_, tally) = all(&engine(&pinger, &clock), request(5));
     assert_eq!((tally.sent, tally.answered, tally.lost()), (5, 2, 3));
-    assert_eq!(tally.smallest, Some(milliseconds(10)));
-    assert_eq!(tally.largest, Some(milliseconds(30)));
+    assert_eq!(
+        tally.delays,
+        Some(Delays {
+            smallest: milliseconds(10),
+            largest: milliseconds(30),
+        })
+    );
     assert_eq!(tally.average(), Some(milliseconds(20)));
     assert!(!tally.is_interrupted);
 }
@@ -121,8 +126,7 @@ fn a_run_with_no_answer_has_no_times() {
     let clock = ManualClock::stepped_by_waits();
     let (_, tally) = all(&engine(&pinger, &clock), request(2));
     assert_eq!((tally.sent, tally.answered, tally.lost()), (2, 0, 2));
-    assert_eq!(tally.smallest, None);
-    assert_eq!(tally.largest, None);
+    assert_eq!(tally.delays, None);
     assert_eq!(tally.average(), None);
 }
 
@@ -490,15 +494,15 @@ fn sends_no_probe_toward_an_address_that_is_not_one_host() {
 #[test]
 fn measurements_names_the_hops_the_probes_and_the_timeout_of_a_trace() {
     assert_eq!(
-        test_support::measurement("Hops `sniffer traceroute` tries"),
+        testing::measurement("Hops `sniffer traceroute` tries"),
         Some(u64::from(DEFAULT_MAXIMUM_HOPS))
     );
     assert_eq!(
-        test_support::measurement("Probes `sniffer traceroute` sends for each hop"),
+        testing::measurement("Probes `sniffer traceroute` sends for each hop"),
         u64::try_from(PROBES_PER_HOP).ok()
     );
     assert_eq!(
-        test_support::measurement("How long `sniffer traceroute` waits for an answer"),
+        testing::measurement("How long `sniffer traceroute` waits for an answer"),
         u64::try_from(DEFAULT_TIMEOUT.as_millis()).ok()
     );
 }
@@ -506,15 +510,15 @@ fn measurements_names_the_hops_the_probes_and_the_timeout_of_a_trace() {
 #[test]
 fn measurements_names_the_count_the_timeout_and_the_interval() {
     assert_eq!(
-        test_support::measurement("Echoes `sniffer ping` sends"),
+        testing::measurement("Echoes `sniffer ping` sends"),
         Some(u64::from(DEFAULT_COUNT))
     );
     assert_eq!(
-        test_support::measurement("How long `sniffer ping` waits for an answer"),
+        testing::measurement("How long `sniffer ping` waits for an answer"),
         u64::try_from(DEFAULT_TIMEOUT.as_millis()).ok()
     );
     assert_eq!(
-        test_support::measurement("Time between `sniffer ping` echoes"),
+        testing::measurement("Time between `sniffer ping` echoes"),
         Some(INTERVAL.as_secs())
     );
 }

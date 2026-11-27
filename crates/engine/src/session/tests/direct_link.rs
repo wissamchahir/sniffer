@@ -4,7 +4,7 @@ use std::time::Instant;
 use super::super::numbers::tests::REPORT;
 use super::super::{Kind, Numbers, Owner, Session, State};
 use crate::datagram::{Datagram, Direction, Ports};
-use crate::test_support::at;
+use crate::testing::at;
 
 const GAME_PORT: u16 = 6672;
 const ONE_WAY_PACKETS: u64 = 18;
@@ -12,6 +12,24 @@ const ONE_WAY_LASTS: u64 = 4_200;
 const CADENCE: u64 = 500;
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 const STRANGER: [u8; 4] = [5, 90, 92, 225];
+const PLAYING_SIZE: u16 = 297;
+const GOODBYE: u16 = 67;
+const SWITCH_LOBBY_FROM: u64 = 926_840;
+const SWITCH_FIRST_PROBE: (u64, u64) = (927_240, 931_380);
+const SWITCH_SECOND_PROBE: (u64, u64) = (1_032_470, 1_036_540);
+const SWITCH_LAST_ANSWER: u64 = 1_017_950;
+const SWITCH_LAST_SEND: u64 = 1_033_950;
+const SWITCH_GOODBYE: u64 = 1_049_200;
+const SWITCH_PROBE_SENDS: u64 = 20;
+const SWITCH_END: u64 = 1_060_000;
+
+#[derive(Clone, Copy, Debug)]
+struct Heard {
+    moment: u64,
+    remote: [u8; 4],
+    direction: Direction,
+    bytes: u16,
+}
 
 fn session() -> Session {
     let mut session = Session::new(Numbers::read(REPORT).expect("the report reads"));
@@ -20,6 +38,24 @@ fn session() -> Session {
 }
 
 fn hear(session: &mut Session, remote: [u8; 4], direction: Direction, milliseconds: u64) {
+    hear_sized(
+        session,
+        Heard {
+            moment: milliseconds,
+            remote,
+            direction,
+            bytes: PLAYING_SIZE,
+        },
+    );
+}
+
+fn hear_sized(session: &mut Session, heard: Heard) {
+    let Heard {
+        moment,
+        remote,
+        direction,
+        bytes,
+    } = heard;
     session.hear(
         Datagram {
             local: Ipv4Addr::new(192, 168, 137, 151).into(),
@@ -28,8 +64,8 @@ fn hear(session: &mut Session, remote: [u8; 4], direction: Direction, millisecon
                 remote: GAME_PORT,
             },
             direction,
-            bytes: 297,
-            time: at(milliseconds),
+            bytes,
+            time: at(moment),
             ..Datagram::sample(Ipv4Addr::from(remote).into())
         },
         Owner::Unlisted,
@@ -318,5 +354,115 @@ fn a_report_without_sends_before_an_answer_never_shows_no_direct_link() {
     assert_eq!(
         state(&session, STRANGER),
         Some((Kind::Unconfirmed, State::Joined))
+    );
+}
+
+fn exchanges(heard: &mut Vec<Heard>, remote: [u8; 4], from: u64, to: u64) {
+    for moment in (from..=to).step_by(usize::try_from(CADENCE).unwrap_or(1)) {
+        for direction in [Direction::Sent, Direction::Received] {
+            heard.push(Heard {
+                moment,
+                remote,
+                direction,
+                bytes: PLAYING_SIZE,
+            });
+        }
+    }
+}
+
+fn probe(heard: &mut Vec<Heard>, remote: [u8; 4], (from, to): (u64, u64)) {
+    let spread = to.saturating_sub(from);
+    let gaps = SWITCH_PROBE_SENDS.saturating_sub(1);
+    for send in 0..SWITCH_PROBE_SENDS {
+        heard.push(Heard {
+            moment: from.saturating_add(spread.saturating_mul(send).checked_div(gaps).unwrap_or(0)),
+            remote,
+            direction: Direction::Sent,
+            bytes: PLAYING_SIZE,
+        });
+    }
+}
+
+fn session_until(heard: &[Heard], moment: u64) -> Session {
+    let mut session = session();
+    for packet in heard.iter().take_while(|packet| packet.moment <= moment) {
+        hear_sized(&mut session, *packet);
+    }
+    session
+}
+
+#[test]
+fn the_lobby_line_counts_both_peers_with_no_direct_link_of_the_lobby_switch_recording() {
+    let departed = [94, 14, 1, 46];
+    let late_stranger = [5, 90, 92, 226];
+    let mut heard = Vec::new();
+    for player in PLAYERS {
+        exchanges(&mut heard, player, SWITCH_LOBBY_FROM, SWITCH_END);
+    }
+    exchanges(&mut heard, departed, SWITCH_LOBBY_FROM, SWITCH_LAST_ANSWER);
+    for moment in (SWITCH_LAST_ANSWER.saturating_add(CADENCE)..=SWITCH_LAST_SEND)
+        .step_by(usize::try_from(CADENCE).unwrap_or(1))
+    {
+        heard.push(Heard {
+            moment,
+            remote: departed,
+            direction: Direction::Sent,
+            bytes: PLAYING_SIZE,
+        });
+    }
+    heard.push(Heard {
+        moment: SWITCH_GOODBYE,
+        remote: departed,
+        direction: Direction::Sent,
+        bytes: GOODBYE,
+    });
+    probe(&mut heard, STRANGER, SWITCH_FIRST_PROBE);
+    probe(&mut heard, late_stranger, SWITCH_SECOND_PROBE);
+    heard.sort_by_key(|packet| packet.moment);
+    let line = |session: &Session| {
+        session
+            .lobby()
+            .map(|lobby| (lobby.players, lobby.no_direct_link))
+    };
+    let players = PLAYERS.len().saturating_add(1);
+
+    let first_found = session_until(
+        &heard,
+        SWITCH_FIRST_PROBE
+            .1
+            .saturating_add(CADENCE.saturating_mul(2)),
+    );
+    assert_eq!(
+        state(&first_found, STRANGER),
+        Some((Kind::Unconfirmed, State::NoDirectLink))
+    );
+    assert_eq!(line(&first_found), Some((players, 1)));
+
+    let held_back = session_until(&heard, SWITCH_GOODBYE.saturating_sub(1));
+    assert_eq!(
+        state(&held_back, late_stranger),
+        Some((Kind::Unconfirmed, State::Joined))
+    );
+    assert_eq!(
+        state(&held_back, departed),
+        Some((Kind::Player, State::Joined))
+    );
+    assert_eq!(line(&held_back), Some((players, 1)));
+
+    let both_found = session_until(&heard, SWITCH_GOODBYE);
+    assert_eq!(
+        state(&both_found, departed),
+        Some((Kind::Player, State::Left))
+    );
+    for stranger in [STRANGER, late_stranger] {
+        assert_eq!(
+            state(&both_found, stranger),
+            Some((Kind::Unconfirmed, State::NoDirectLink))
+        );
+    }
+    assert_eq!(line(&both_found), Some((PLAYERS.len(), 2)));
+    assert_eq!(
+        line(&session_until(&heard, SWITCH_END)),
+        Some((PLAYERS.len(), 2))
     );
 }

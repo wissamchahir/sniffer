@@ -121,7 +121,9 @@ pub(super) fn confirmations<'given>(
     confirmed(options)
         .into_iter()
         .map(|given| {
-            Target::from_entry(given)
+            given
+                .split_once(':')
+                .and_then(|(kind, pattern)| parsed_target(RuleKind::named(kind)?, pattern))
                 .map(|target| Confirmation { given, target })
                 .ok_or_else(|| stray(given))
         })

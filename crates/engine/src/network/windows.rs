@@ -4,6 +4,7 @@ use super::Network;
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::http::{Exchange, WindowsExchange};
 use crate::lock::Recovered as _;
+use crate::message::Message;
 use crate::service::Sink;
 
 #[derive(Debug)]
@@ -41,7 +42,7 @@ impl WindowsConnection {
 }
 
 impl Network for WindowsConnection {
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+    fn exchange(&self) -> Result<Box<dyn Exchange>, Message> {
         WindowsExchange::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
     }
 
@@ -66,7 +67,7 @@ mod tests {
     use crate::connectivity::Reach;
     use crate::network::Network as _;
     use crate::service::Sink;
-    use crate::test_support::PATIENCE;
+    use crate::testing::PATIENCE;
 
     #[test]
     fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {

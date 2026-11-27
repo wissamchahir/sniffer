@@ -9,10 +9,12 @@ publish.workspace = true
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 sniffer-engine = { path = "../engine", version = "0.1.0", features = ["testing"] }
+unicode-width = { version = "=0.2.3", default-features = false }
 
 [target."cfg(windows)".dependencies]
 sniffer-bindings = { path = "../bindings", version = "0.1.0" }
 sniffer-engine = { path = "../engine", version = "0.1.0" }
+unicode-width = { version = "=0.2.3", default-features = false }
 
 [lints]
 workspace = true

@@ -13,6 +13,7 @@ mod platform;
 mod recording;
 mod session;
 mod settings;
+mod shortfall;
 mod sightings;
 mod storage;
 #[cfg(test)]
@@ -41,13 +42,11 @@ pub(crate) use completion::{
 };
 pub(crate) use general::{
     ABOUT_COMMAND, COMMANDS_HEADING, COPYRIGHT, HELP_COMMAND, INTERRUPTED, JSON_ONLY,
-    LICENSE_ADDRESS, REPORTED, UNKNOWN, about, addresses_text, ago, command_help, duration,
+    LICENSE_ADDRESS, LOADING, UNKNOWN, about, addresses_text, ago, command_help, duration,
     given_twice, late, no_value, not_text, not_waitable_seconds, not_whole_seconds, rate, shown,
     source, stop_error, stopped_text, too_long, traffic, unable_to_start, unknown_command,
     unknown_option, unwritable, utc, why, with_usage,
 };
-#[cfg(test)]
-pub(crate) use general::{OPTION_HEADINGS, option_cells};
 pub(crate) use history::{
     EMPTY_HISTORY, NEVER_SEEN, join_lines, peer_notes, peer_summary, seen, times_rows,
 };
@@ -62,12 +61,11 @@ pub(crate) use lists::{
 pub(crate) use lookups::{
     DETAILS_ARGUMENTS, DETAILS_COMMAND, DETAILS_LABELS, NO_HOSTNAME, NOT_REGISTERED, ZONE_LABEL,
     address_block, hostname, listed, local_time_detail, local_time_text, lookup, lookup_problem,
-    network_name, network_owner, not_public, place, place_text, zone, zone_text,
+    network_name, network_owner, not_public, place_text, zone, zone_text,
 };
 pub(crate) use ping::{
     PING_ADDRESS_OPTIONS, PING_ARGUMENTS, PING_COMMAND, echo_reply, not_a_count, not_a_listed_peer,
-    not_a_timeout, not_an_echo_address, not_one_host, peer_verdict, ping_tally, pinging,
-    pinging_peer,
+    not_a_timeout, not_one_host, peer_verdict, ping_tally, pinging, pinging_peer,
 };
 #[cfg(not(windows))]
 pub(crate) use platform::WINDOWS_ONLY;
@@ -79,32 +77,36 @@ pub(crate) use recording::{
 pub(crate) use session::{
     lobby, peer_kind, peer_state, refused_report, unreadable_report, unusable_numbers,
 };
-#[cfg(test)]
-pub(crate) use settings::setting_takes;
 pub(crate) use settings::{
     SET_ARGUMENTS, SET_COMMAND, SETTING_HEADINGS, SETTINGS_COMMAND, not_a_setting, setting_does,
     setting_set, setting_source, wrong_setting_value,
 };
+pub(crate) use shortfall::shortfall;
 pub(crate) use sightings::{
-    COLUMN_SETS, LEFT_MARK, NEW_MARK, PLAYER_HEADINGS, cut, group_heading, not_a_column_set,
-    packets_both_ways, seen_before_count, services, short_ago,
+    ADDRESS_HEADING, CITY_HEADING, COUNTRY_HEADING, LABEL_HEADING, LAST_PACKET_HEADING,
+    NETWORK_HEADING, NOTE_HEADING, ORGANIZATION_HEADING, RECEIVED_HEADING, RECEIVED_RATE_HEADING,
+    SEEN_BEFORE_HEADING, SENT_HEADING, SENT_RATE_HEADING, SESSION_HEADING, STAYED_HEADING,
+    TYPE_HEADING,
+};
+pub(crate) use sightings::{
+    COLUMN_SETS, LEFT_MARK, NEW_MARK, PLAYER_HEADINGS, PacketCounts, cut, group_heading,
+    not_a_column_set, packets_both_ways, seen_before_count, services, short_ago,
 };
 pub(crate) use sightings::{
     HOPS_LABEL, HOPS_SOURCE, LOOKUPS_HEADING, NEW_SESSION, OWNER_LABEL, OWNER_SOURCE,
     PEER_DETAIL_LABELS, PLAYERS_LABEL, PLAYERS_SOURCE, PROCESS_HEADING, PROCESS_SOURCE,
-    RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by,
-    hidden_count, hops, hops_detail, not_a_table_file, players, rate_factor, rejoins, seen_before,
+    RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, UNMEASURED, device, hidden_by, hidden_count, hops,
+    hops_detail, not_a_table_file, players, rate_factor, rejoins, seen_before,
     sighting_storage_problem, table_unsaved,
 };
 pub(crate) use storage::{
-    CHOOSE_COMMAND, EXPORT_COMMAND, HISTORY_COMMAND, IMPORT_COMMAND, LABEL_COMMAND, LIST_COMMAND,
-    LOGS_COMMAND, MORE_THAN_ONE_IMPORT_FILE, NO_EXPORT_FILE, NO_IMPORT_FILE, NOTE_COMMAND,
-    PEER_COMMAND, adapter_chosen, add_and_remove, added, added_from, address_list_refused,
-    check_without_from, create_failure, device_chosen, edit_error, export_failure, exported,
-    from_with_peer, from_without_add, imported, label_saved, log_problem, mirroring_chosen,
-    neither_add_nor_remove, no_choice, no_peer, not_a_hardware_address, not_a_peer, not_an_address,
-    not_on_or_off, note_saved, notebook_refused, read_failure, removed, shared_label,
-    storage_problem, write_failure,
+    CHOOSE_COMMAND, EXPORT_COMMAND, HISTORY_COMMAND, IMPORT_ARGUMENTS, IMPORT_COMMAND,
+    LABEL_COMMAND, LIST_COMMAND, LOGS_COMMAND, NO_EXPORT_FILE, NOTE_COMMAND, PEER_COMMAND,
+    adapter_chosen, add_and_remove, added, added_from, address_list_refused, check_without_from,
+    device_chosen, edit_error, export_failure, export_unsaved, exported, from_with_peer,
+    from_without_add, imported, label_saved, log_problem, mirroring_chosen, neither_add_nor_remove,
+    no_choice, no_peer, not_a_hardware_address, not_a_peer, not_an_address, not_on_or_off,
+    note_saved, notebook_refused, read_failure, removed, shared_label, storage_problem,
 };
 pub(crate) use traceroute::{
     TRACEROUTE_ARGUMENTS, TRACEROUTE_COMMAND, not_hops, trace_ending, trace_heading, trace_hop,

@@ -6,7 +6,7 @@ use sniffer_engine::storage::{PeerNotes, PeerSummary, SeenCounts, StoredJoin};
 use sniffer_engine::text;
 use sniffer_engine::times::Overview;
 
-use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted};
+use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted, packets_text};
 use super::sightings::NEVER;
 use super::{UNKNOWN, duration, shown, traffic, utc};
 
@@ -199,7 +199,7 @@ fn peaks(direction: &str, peaks: Peaks) -> String {
         "  Highest {direction}: {}, {}",
         peak(peaks.packets, |peak| format!(
             "{}/s at {}",
-            counted(peak.rate.packets, "packet", "packets"),
+            packets_text(peak.rate.packets),
             text::utc(peak.start)
         )),
         peak(peaks.bytes, |peak| format!(
@@ -263,7 +263,7 @@ mod tests {
     use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
     use sniffer_engine::storage::{PeerSummary, SeenCounts};
-    use sniffer_engine::test_support::Sizes;
+    use sniffer_engine::testing::Sizes;
 
     use super::{
         Peaks, gaps_line, milliseconds, peaks, peer_summary, port_trail, ports, seen, size_line,

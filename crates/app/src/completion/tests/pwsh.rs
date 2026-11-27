@@ -1,7 +1,7 @@
 use std::fs;
 use std::process::Command;
 
-use sniffer_engine::test_support::Scratch;
+use sniffer_engine::testing::Scratch;
 
 use super::powershell;
 

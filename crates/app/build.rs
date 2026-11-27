@@ -15,7 +15,7 @@ use std::error::Error;
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=build/resources.rs");
-    println!("cargo::rerun-if-changed=windows/sniffer.exe.manifest");
+    println!("cargo::rerun-if-changed=build/sniffer.exe.manifest");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
     }

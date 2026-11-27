@@ -1,8 +1,8 @@
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::test_support::after_epoch;
-use crate::test_support::fixed;
+use crate::testing::after_epoch;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
@@ -12,8 +12,8 @@ use crate::http::{EntityTag, FetchError, LastModified, Validators};
 use crate::lists::month::Month;
 use crate::lists::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::lists::{Failure, FailureKind};
-use crate::test_support::NOW;
-use crate::test_support::Scratch;
+use crate::testing::NOW;
+use crate::testing::Scratch;
 
 fn a_field_value() -> impl Strategy<Value = String> {
     prop::collection::vec(
@@ -28,7 +28,7 @@ fn a_field_value() -> impl Strategy<Value = String> {
 fn a_stamp() -> impl Strategy<Value = Option<Stamp>> {
     prop_oneof![
         Just(None),
-        (0_u32..100_000_000).prop_map(|day| Some(Stamp::Day(format!("{day:08}")))),
+        (0_u32..100_000_000).prop_map(|day| Some(Stamp::day_named(&format!("{day:08}")))),
         (0_i64..=9999, 1_u8..=12).prop_map(|(year, month)| {
             Some(Stamp::Month(
                 Month::parse(&format!("{year:04}-{month:02}")).expect("a month"),
@@ -106,7 +106,7 @@ fn remembered() -> Memory {
             Failure::Recorded(FailureKind::Status),
             Some(Retry::new(at(NOW + 60), 1, true)),
         )),
-        Some(Stamp::Day("20261107".to_owned())),
+        Some(Stamp::day_named("20261107")),
     )
 }
 
@@ -190,10 +190,7 @@ fn keeps_a_ledger_from_before_the_version_line() {
         memory.validators().entity_tag.as_ref().map(EntityTag::text),
         Some("\"seven\"")
     );
-    assert_eq!(
-        memory.stamp().cloned(),
-        Some(Stamp::Day("20261107".to_owned()))
-    );
+    assert_eq!(memory.stamp().cloned(), Some(Stamp::day_named("20261107")));
 }
 
 #[test]
@@ -207,10 +204,7 @@ fn keeps_a_line_with_an_unknown_extra_field() {
         memory.validators().entity_tag.as_ref().map(EntityTag::text),
         Some("\"tag\"")
     );
-    assert_eq!(
-        memory.stamp().cloned(),
-        Some(Stamp::Day("20261107".to_owned()))
-    );
+    assert_eq!(memory.stamp().cloned(), Some(Stamp::day_named("20261107")));
 }
 
 #[test]
@@ -229,10 +223,7 @@ fn keeps_a_lines_stamp_when_one_time_is_unreadable() {
         memory.error(),
         Some(&Failure::Recorded(FailureKind::Unknown))
     );
-    assert_eq!(
-        memory.stamp().cloned(),
-        Some(Stamp::Day("20261107".to_owned()))
-    );
+    assert_eq!(memory.stamp().cloned(), Some(Stamp::day_named("20261107")));
 }
 
 #[test]
@@ -254,7 +245,7 @@ fn keeps_a_line_whole_when_a_field_holds_a_tab_or_a_backslash() {
             Failure::Recorded(FailureKind::Unfinished),
             Some(Retry::new(at(NOW + 60), 1, false)),
         )),
-        Some(Stamp::Day("20261107".to_owned())),
+        Some(Stamp::day_named("20261107")),
     );
     let [(key, decoded)] =
         <[(String, Memory); 1]>::try_from(decode(&encode([("aws", &memory)])).expect("a ledger"))
@@ -275,10 +266,7 @@ fn keeps_a_field_with_an_escape_it_does_not_know() {
         memory.validators().entity_tag.as_ref().map(EntityTag::text),
         Some("\\q\\")
     );
-    assert_eq!(
-        memory.stamp().cloned(),
-        Some(Stamp::Day("20261107".to_owned()))
-    );
+    assert_eq!(memory.stamp().cloned(), Some(Stamp::day_named("20261107")));
 }
 
 #[test]

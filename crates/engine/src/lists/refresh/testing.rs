@@ -4,13 +4,13 @@ use super::Index;
 use super::pipeline::{Existing, Order, Refresh, Refreshed};
 use crate::cache::{FileName, Shelf};
 use crate::http::{Header, Http, Validators};
-use crate::lists::catalogue::CatalogueEntry;
+use crate::lists::catalogue;
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Hasher as _, KnownDigests};
-use crate::test_support::catalogue_entry;
-use crate::test_support::{Page, Scratch, ServedPages, clock};
+use crate::testing::catalogue_entry;
+use crate::testing::{Page, Scratch, ServedPages, clock};
 
 pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
     let scratch = Scratch::new();
@@ -24,7 +24,7 @@ pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
 }
 
 pub(super) fn day(text: &str) -> Stamp {
-    Stamp::Day(text.to_owned())
+    Stamp::day_named(text)
 }
 
 pub(super) fn month(text: &str) -> Stamp {
@@ -57,7 +57,7 @@ pub(super) fn asked_headers(pages: &ServedPages) -> Vec<Vec<Header>> {
 }
 
 pub(super) fn order<'order>(
-    entry: &'order CatalogueEntry,
+    entry: &'order catalogue::Entry,
     held_records: usize,
     stop: &'order AtomicBool,
     validators: &'order Validators,

@@ -114,12 +114,12 @@ impl FailureKind {
 }
 
 impl Failure {
-    pub(super) fn stack(reason: String) -> Self {
-        Self::Fetch(FetchError::Stack(Message::new(reason)))
+    pub(super) fn stack(reason: Message) -> Self {
+        Self::Fetch(FetchError::Stack(reason))
     }
 
     pub(super) fn unstarted(error: &io::Error) -> Self {
-        Self::Unstarted(Message::new(error.to_string()))
+        Self::Unstarted(Message::of_io(error))
     }
 
     #[must_use]

@@ -5,11 +5,11 @@ use std::num::NonZeroU8;
 use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Ending, Hop, Step, TraceRequest};
 
 use crate::command::{
-    CommandFailure, Format, HOPS_FLAG, Host, Options, Subcommand, chosen_format, options,
-    positional, print, with_pinging,
+    CommandFailure, Format, HOPS_FLAG, Host, Options, Shortfall, Subcommand, address_argument,
+    chosen_format, options, positional, print, with_pinging,
 };
 use crate::json::{Json, KIND_KEY};
-use crate::ping::{echo_address, not_one_host, reply_members, timeout, unreachable_json};
+use crate::ping::{not_one_host, reply_members, timeout, unreachable_json};
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -31,7 +31,7 @@ fn trace_request(arguments: &[String]) -> Result<(TraceRequest, Format), Command
             wording::TRACEROUTE_ARGUMENTS.to_owned(),
         ));
     };
-    let target: IpAddr = echo_address(given)?;
+    let target: IpAddr = address_argument(given)?;
     let options = options(rest, wording::TRACEROUTE_COMMAND.options)?;
     let request = TraceRequest {
         target,
@@ -94,7 +94,12 @@ fn traceroute(
         if ending == Ending::Reached {
             Ok(())
         } else {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::Untraced {
+                target,
+                ending,
+                last_hop,
+                maximum_hops,
+            }))
         }
     })
 }
@@ -143,14 +148,13 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::line::{Reply, Unreachable};
-    use sniffer_engine::test_support::{Asked, ScriptedPinger};
+    use sniffer_engine::testing::{Asked, ScriptedPinger};
 
     use super::traceroute;
     use crate::command::CommandFailure;
     use crate::command::tests::reference;
-    use crate::recording;
     use crate::table;
-    use crate::test_support::{self, ClosesAt, Outcome, run_creating_with, run_without_engine};
+    use crate::testing::{self, ClosesAt, Outcome, run_creating_with, run_without_engine};
 
     const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
     const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -175,7 +179,7 @@ mod tests {
     }
 
     fn traced(arguments: &[&str], pinger: &ScriptedPinger) -> Outcome {
-        traced_until(arguments, pinger, test_support::is_never_interrupted)
+        traced_until(arguments, pinger, testing::is_never_interrupted)
     }
 
     fn traced_until(
@@ -187,9 +191,8 @@ mod tests {
         let full_arguments: Vec<&str> = ["traceroute"].iter().chain(arguments).copied().collect();
         run_creating_with(
             &full_arguments,
-            move || test_support::pinging_parts(&cloned_pinger),
+            move || testing::pinging_parts(&cloned_pinger),
             "",
-            recording::create,
             is_interrupted,
         )
     }
@@ -481,8 +484,8 @@ mod tests {
                 answered(5),
                 answered(5),
             ]);
-            let parts = || test_support::pinging_parts(&pinger);
-            let host = test_support::host().assembling(&parts);
+            let parts = || testing::pinging_parts(&pinger);
+            let host = testing::host().assembling(&parts);
             let mut output = ClosesAt::new(at);
             let arguments = vec!["203.0.113.7".to_owned()];
             assert_eq!(

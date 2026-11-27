@@ -17,7 +17,7 @@ use crate::peers::{Peer, Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate, Rates, factors};
-use crate::session::{Kind, Lobby, Owner, State};
+use crate::session::{Kind, Lobby, Member, Owner, State};
 use crate::source::{Source, Sourced};
 use crate::storage::Problem;
 
@@ -33,6 +33,21 @@ pub struct SessionSighting {
     pub last_seen: SystemTime,
     pub last_rejoin: Option<SystemTime>,
     pub stayed: Duration,
+}
+
+impl SessionSighting {
+    pub(crate) fn of(member: Member<'_>) -> Self {
+        let times = member.times;
+        Self {
+            kind: member.kind,
+            state: member.state,
+            rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
+            first_seen: times.first_seen,
+            last_seen: times.last_seen,
+            last_rejoin: times.last_rejoin,
+            stayed: times.stayed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,14 +130,40 @@ pub struct DeviceSighting {
 pub struct Sightings {
     pub rows: Vec<Sighting>,
     pub devices: Vec<DeviceSighting>,
-    pub is_measured: bool,
-    pub lobby: Option<Lobby>,
+    pub measured: Option<Measured>,
     pub problems: Vec<Problem>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    pub lobby: Option<Lobby>,
+}
+
+impl Sightings {
+    #[must_use]
+    pub const fn is_measured(&self) -> bool {
+        self.measured.is_some()
+    }
+
+    #[must_use]
+    pub fn lobby(&self) -> Option<Lobby> {
+        let measured = self.measured?;
+        measured.lobby
+    }
 }
 
 pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
 
 impl Placings {
+    pub(crate) fn fill(&self, observed: &mut [Observed], peers: &Peers) {
+        for peer in observed {
+            peer.country = self.country_code(peer.address);
+            peer.ports = peers
+                .get(peer.address)
+                .map_or_else(Vec::new, |found| found.flow.remote_port_list());
+        }
+    }
+
     pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
         let (_, located) = self.0.get(&address)?;
         located
@@ -164,14 +205,13 @@ impl Remembered {
         }
     }
 
-    pub(crate) fn observed(
-        &mut self,
-        revision: u64,
-        lists: &Lists,
-        locations: &Locations,
-        addresses: &[IpAddr],
-        answered: &AnswerSet,
-    ) -> Vec<Observed> {
+    pub(crate) fn observed(&mut self, request: Request<'_>, answered: &AnswerSet) -> Vec<Observed> {
+        let Request {
+            revision,
+            lists,
+            locations,
+            addresses,
+        } = request;
         self.follow(revision);
         let mut kept: HashMap<IpAddr, (Option<Heard>, Observed)> =
             HashMap::with_capacity(addresses.len());
@@ -203,13 +243,13 @@ impl Remembered {
         observed
     }
 
-    pub(crate) fn located(
-        &mut self,
-        revision: u64,
-        lists: &Lists,
-        locations: &Locations,
-        addresses: &[IpAddr],
-    ) -> Placings {
+    pub(crate) fn located(&mut self, request: Request<'_>) -> Placings {
+        let Request {
+            revision,
+            lists,
+            locations,
+            addresses,
+        } = request;
         self.follow(revision);
         let mut kept = HashMap::with_capacity(addresses.len());
         let mut placings = HashMap::with_capacity(addresses.len());
@@ -242,6 +282,87 @@ pub(crate) struct RowContext<'peers> {
     pub(crate) peers: &'peers Peers,
 }
 
+impl RowContext<'_> {
+    pub(crate) fn sighting(
+        &mut self,
+        observed: Observed,
+        hidden_by: Option<&Rule>,
+        owner: Owner,
+    ) -> Sighting {
+        let address = observed.address;
+        let Located {
+            country,
+            place,
+            network,
+            is_tunnel,
+        } = self.located.take(address);
+        let registration = self.registrations.get(&address);
+        let hostname = self.hostnames.get(&address);
+        let classification_source =
+            classification_source(&observed, &self.hostnames, &self.registrations);
+        let (organization, organization_source) = organization_of(registration);
+        Sighting {
+            address,
+            traffic: self.peers.get(address).map(TrafficSighting::of),
+            country_source: country
+                .as_ref()
+                .map(|present_country| present_country.source),
+            country: country.map(|present_country| present_country.value),
+            place_source: place.as_ref().map(|present_place| present_place.source),
+            place: place.map(|present_place| present_place.value),
+            network_source: network
+                .as_ref()
+                .map(|present_network| present_network.source),
+            network: network.map(|present_network| present_network.value),
+            classification: observed.classification,
+            classification_source,
+            is_tunnel,
+            owner,
+            organization,
+            organization_source,
+            hostname: hostname.map(|present_hostname| present_hostname.value.clone()),
+            hostname_source: hostname.map(|present_hostname| present_hostname.source),
+            label: self.labels.get(&address).cloned(),
+            note: self.notes.get(&address).cloned(),
+            seen_before: None,
+            hidden_by: hidden_by.cloned(),
+            session: self
+                .session
+                .as_ref()
+                .and_then(|present_session| present_session.get(&address))
+                .copied(),
+            process: self.peers.process(address).cloned(),
+            rate_factors: None,
+        }
+    }
+}
+
+pub(crate) struct Notebook {
+    pub(crate) labels: HashMap<IpAddr, String>,
+    pub(crate) notes: HashMap<IpAddr, String>,
+    pub(crate) problems: Vec<Problem>,
+}
+
+pub(crate) struct LookedUp {
+    pub(crate) answers: AnswerSet,
+    pub(crate) hostnames: SourcedHostnames,
+    pub(crate) registrations: SourcedRegistrations,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Request<'run> {
+    pub(crate) revision: u64,
+    pub(crate) lists: &'run Lists,
+    pub(crate) locations: &'run Locations,
+    pub(crate) addresses: &'run [IpAddr],
+}
+
+pub(crate) struct Listed {
+    pub(crate) observed: Vec<Observed>,
+    pub(crate) located: Placings,
+    pub(crate) devices: Vec<DeviceSighting>,
+}
+
 pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     let mut counted: Vec<&mut Sighting> = rows
         .iter_mut()
@@ -262,10 +383,7 @@ pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     }
 }
 
-pub(crate) fn sourced_maps(
-    addresses: &[IpAddr],
-    lookups: &Lookups,
-) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+pub(crate) fn sourced_maps(addresses: &[IpAddr], lookups: &Lookups) -> LookedUp {
     let answered = lookups.answered(addresses.iter().copied());
     let mut hostnames = HashMap::new();
     let mut registrations = HashMap::new();
@@ -280,7 +398,11 @@ pub(crate) fn sourced_maps(
             registrations.insert(*address, registration);
         }
     }
-    (answered, hostnames, registrations)
+    LookedUp {
+        answers: answered,
+        hostnames,
+        registrations,
+    }
 }
 
 pub(crate) fn organization_of(
@@ -311,10 +433,16 @@ pub(crate) fn listings(
     addresses: &[IpAddr],
     answered: &AnswerSet,
     devices: &Devices,
-) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
+) -> Listed {
     let locations = lists.locations();
-    let observed = remembered.observed(revision, lists, &locations, addresses, answered);
-    let located = remembered.located(revision, lists, &locations, addresses);
+    let request = Request {
+        revision,
+        lists,
+        locations: &locations,
+        addresses,
+    };
+    let observed = remembered.observed(request, answered);
+    let located = remembered.located(request);
     let device_sightings: Vec<DeviceSighting> = devices
         .iter()
         .map(|device| DeviceSighting {
@@ -322,7 +450,11 @@ pub(crate) fn listings(
             maker: lists.sourced_maker(device.hardware),
         })
         .collect();
-    (observed, located, device_sightings)
+    Listed {
+        observed,
+        located,
+        devices: device_sightings,
+    }
 }
 
 pub(crate) fn classification_source(
@@ -352,7 +484,8 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
-        Placings, Remembered, classification_source, listings, organization_of, sourced_maps,
+        Listed, LookedUp, Placings, Remembered, Request, classification_source, listings,
+        organization_of, sourced_maps,
     };
     use crate::connectivity::Link;
     use crate::devices::Devices;
@@ -366,14 +499,19 @@ mod tests {
     };
     use crate::source::{Source, Sourced};
     use crate::special::{PublicAddress, Registry};
-    use crate::test_support::GOOGLE;
-    use crate::test_support::clock;
-    use crate::test_support::fixtures::{CITIES, COUNTRIES};
+    use crate::testing::GOOGLE;
+    use crate::testing::clock;
+    use crate::testing::fixtures::{CITIES, COUNTRIES};
 
     const HELSINKI_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
 
     fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
-        Remembered::default().located(0, lists, locations, addresses)
+        Remembered::default().located(Request {
+            revision: 0,
+            lists,
+            locations,
+            addresses,
+        })
     }
 
     fn located_lists() -> Lists {
@@ -388,7 +526,11 @@ mod tests {
         let lists = located_lists();
         let addresses = [HELSINKI_ADDRESS, IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5))];
         let snapshot_count = lists.snapshot_count();
-        let (observed, mut located, _) = listings(
+        let Listed {
+            observed,
+            mut located,
+            ..
+        } = listings(
             &lists,
             0,
             &mut Remembered::default(),
@@ -429,24 +571,49 @@ mod tests {
         let other = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5));
         let locations = lists.locations();
         let mut remembered = Remembered::default();
-        let mut first = remembered.located(7, &lists, &locations, &[address, other]);
+        let mut first = remembered.located(Request {
+            revision: 7,
+            lists: &lists,
+            locations: &locations,
+            addresses: &[address, other],
+        });
         assert_eq!(remembered.fresh, 2);
-        let mut second = remembered.located(7, &lists, &locations, &[address, other]);
+        let mut second = remembered.located(Request {
+            revision: 7,
+            lists: &lists,
+            locations: &locations,
+            addresses: &[address, other],
+        });
         assert_eq!(remembered.fresh, 2, "the same lists place no one again");
         assert_eq!(second.take(address), first.take(address));
         assert_eq!(second.take(other), first.take(other));
         assert_eq!(second.take(address), Located::default());
-        remembered.located(7, &lists, &locations, &[address]);
+        remembered.located(Request {
+            revision: 7,
+            lists: &lists,
+            locations: &locations,
+            addresses: &[address],
+        });
         assert_eq!(
             remembered.fresh, 2,
             "a peer that stayed is not placed again"
         );
-        remembered.located(7, &lists, &locations, &[address, other]);
+        remembered.located(Request {
+            revision: 7,
+            lists: &lists,
+            locations: &locations,
+            addresses: &[address, other],
+        });
         assert_eq!(
             remembered.fresh, 3,
             "a peer that left is placed again on return"
         );
-        remembered.located(8, &lists, &locations, &[address, other]);
+        remembered.located(Request {
+            revision: 8,
+            lists: &lists,
+            locations: &locations,
+            addresses: &[address, other],
+        });
         assert_eq!(remembered.fresh, 5, "changed lists place everyone again");
     }
 
@@ -465,9 +632,25 @@ mod tests {
         lookups.set_link(Link::Up);
         let waiting = lookups.answered(addresses);
         let mut remembered = Remembered::default();
-        let first = remembered.observed(3, &lists, &locations, &addresses, &waiting);
+        let first = remembered.observed(
+            Request {
+                revision: 3,
+                lists: &lists,
+                locations: &locations,
+                addresses: &addresses,
+            },
+            &waiting,
+        );
         assert_eq!(remembered.classified, 2);
-        let again = remembered.observed(3, &lists, &locations, &addresses, &waiting);
+        let again = remembered.observed(
+            Request {
+                revision: 3,
+                lists: &lists,
+                locations: &locations,
+                addresses: &addresses,
+            },
+            &waiting,
+        );
         assert_eq!(
             remembered.classified, 2,
             "the same answers classify no one again"
@@ -479,20 +662,44 @@ mod tests {
         };
         lookups.settle_registration(address, Settled::Found(registration), clock());
         let answered = lookups.answered(addresses);
-        let after = remembered.observed(3, &lists, &locations, &addresses, &answered);
+        let after = remembered.observed(
+            Request {
+                revision: 3,
+                lists: &lists,
+                locations: &locations,
+                addresses: &addresses,
+            },
+            &answered,
+        );
         assert_eq!(
             remembered.classified, 3,
             "only the peer whose answers changed is classified again"
         );
         assert_eq!(after[0].organization.as_deref(), Some("Google LLC"));
         assert_eq!(after[1], first[1]);
-        let twice = remembered.observed(3, &lists, &locations, &[address, address], &answered);
+        let twice = remembered.observed(
+            Request {
+                revision: 3,
+                lists: &lists,
+                locations: &locations,
+                addresses: &[address, address],
+            },
+            &answered,
+        );
         assert_eq!(
             remembered.classified, 3,
             "an address named twice is read once"
         );
         assert_eq!(twice[0], twice[1]);
-        remembered.observed(4, &lists, &locations, &addresses, &answered);
+        remembered.observed(
+            Request {
+                revision: 4,
+                lists: &lists,
+                locations: &locations,
+                addresses: &addresses,
+            },
+            &answered,
+        );
         assert_eq!(
             remembered.classified, 5,
             "changed lists classify everyone again"
@@ -641,7 +848,11 @@ mod tests {
             Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
             at,
         );
-        let (_, hostnames, registrations) = sourced_maps(&[address], &lookups);
+        let LookedUp {
+            hostnames,
+            registrations,
+            ..
+        } = sourced_maps(&[address], &lookups);
         assert_eq!(
             hostnames.get(&address).map(|hostname| hostname.source),
             Some(Source::reverse_dns(at))

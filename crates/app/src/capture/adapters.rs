@@ -2,7 +2,7 @@ use std::io::Write;
 
 use sniffer_engine::sniffer::Need;
 
-use crate::command::{CommandFailure, Host, chosen_format, options, print, with_engine};
+use crate::command::{CommandFailure, Host, Shortfall, chosen_format, options, print, with_engine};
 use crate::display;
 use crate::waiting;
 use crate::wording;
@@ -39,7 +39,7 @@ pub(super) fn adapters(
         if is_listed {
             Ok(())
         } else {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::refused(&snapshot)))
         }
     })
 }

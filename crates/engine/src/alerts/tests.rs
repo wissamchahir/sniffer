@@ -1,25 +1,36 @@
+use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
-use super::{Alert, AlertKind, AlertSettings, OFF_WORD, ON_WORD, Tracker, switch_of, switch_word};
+use super::{
+    Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker, switch_of, switch_word,
+};
 use crate::VariantArray as _;
 use crate::capture::Observation;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
 use crate::hiding::Target;
 use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, Quality};
+use crate::recording::{self, Entry};
+use crate::session::numbers::tests::REPORT;
+use crate::session::{EveryAddressUnlisted, Numbers};
 use crate::sniffer::{Need, Readiness, Sniffer, StorageOnly};
-use crate::storage::{Edit, SettingValue};
-use crate::test_support::after_epoch;
-use crate::test_support::{
+use crate::storage::{Edit, ListName, SettingValue};
+use crate::testing::{
     CONSOLE, FRIEND, GOOGLE, INTERNET_PEER, ManualClock, Opening, STEADY_DELAY, Scratch,
-    ScriptedNeighbours, ScriptedPinger, TestCapture, TestEngine, UnpluggedPinger, hotspot,
-    reply_after, until, wi_fi,
+    ScriptedNeighbours, ScriptedPinger, TestCapture, TestEngine, hotspot, reply_after, until,
+    wi_fi,
 };
+use crate::testing::{after_epoch, measurement};
 
 const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 31);
+const REJOIN: &str = include_str!("../../tests/recordings/rejoin.recording");
+const RECONNECT: &str = include_str!("../../tests/recordings/reconnect.recording");
+const REJOINER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 21);
+const RECONNECTER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 22);
+const GOODBYE_BYTES: u16 = 67;
 
 #[test]
 fn reads_on_and_off_in_any_case_and_nothing_else() {
@@ -35,7 +46,7 @@ fn writes_the_word_it_reads() {
     for is_on in [true, false] {
         assert_eq!(switch_of(switch_word(is_on)), Some(is_on));
     }
-    assert_eq!((switch_word(true), switch_word(false)), (ON_WORD, OFF_WORD));
+    assert_eq!((switch_word(true), switch_word(false)), ("on", "off"));
 }
 
 #[test]
@@ -43,7 +54,13 @@ fn names_each_kind_by_a_word_that_parses_back_to_it() {
     let words: Vec<&str> = AlertKind::VARIANTS.iter().map(|kind| kind.word()).collect();
     assert_eq!(
         words,
-        ["new-peer", "listed-peer", "new-device", "line-loss"]
+        [
+            "new-peer",
+            "listed-peer",
+            "listed-rejoin",
+            "new-device",
+            "line-loss"
+        ]
     );
     for &kind in AlertKind::VARIANTS {
         assert_eq!(AlertKind::parse(kind.word()), Some(kind));
@@ -57,7 +74,7 @@ fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
     let off = AlertSettings::default();
     assert!(!off.has_any());
     for &kind in AlertKind::VARIANTS {
-        assert!(!off.is_enabled(kind));
+        assert!(!off.is_enabled(kind), "{kind:?}");
     }
     let one = off.with(AlertKind::NewDevice, true);
     assert!(one.has_any());
@@ -88,7 +105,7 @@ fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr
     for &(list, peer) in listed {
         assert_eq!(
             storage.edit(Edit::AddToList {
-                list: list.to_owned(),
+                list: ListName::parse(list).expect("a list name"),
                 peer: peer.into()
             }),
             Ok(())
@@ -186,11 +203,9 @@ fn tells_nothing_of_a_peer_while_a_hide_rule_hides_it() {
         .build()
         .expect("the services start");
     ready(&sniffer);
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+        .expect("the hide rule saves");
     heard(&sniffer, &capture, &clock, GOOGLE, 1);
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
     assert_eq!(told(&sniffer), [new_peer(GOOGLE)]);
@@ -209,11 +224,9 @@ fn tells_a_hidden_peer_as_new_once_its_hide_rule_goes() {
         .build()
         .expect("the services start");
     ready(&sniffer);
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+        .expect("the hide rule saves");
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 1);
     assert_eq!(told(&sniffer), []);
     let rules = sniffer.rules().expect("the rules read");
@@ -343,7 +356,7 @@ fn tells_a_device_that_joins_the_console_network_after_the_first_look_once() {
 }
 
 #[test]
-fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
+fn reads_no_neighbours_before_a_capture_runs() {
     let scratch = Scratch::new();
     switched_on(&scratch, &[AlertKind::NewDevice], &[]);
     let clock = ManualClock::default();
@@ -358,8 +371,16 @@ fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
         Readiness::Ready
     );
     assert_eq!(told(&before), []);
-    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(neighbours.asked(), Vec::<String>::new());
     assert_eq!(before.stop(), Ok(()));
+}
+
+#[test]
+fn reads_no_neighbours_on_this_pcs_own_adapter() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewDevice], &[]);
+    let clock = ManualClock::default();
+    let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
     let own = TestCapture::with(vec![wi_fi()], Opening::Holds);
     let sniffer = engine(&scratch, &clock, &own)
         .naming(neighbours.clone())
@@ -372,7 +393,7 @@ fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
         row(PHONE_HARDWARE, PHONE),
     ]);
     assert_eq!(told(&sniffer), []);
-    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(neighbours.asked(), Vec::<String>::new());
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
@@ -398,6 +419,7 @@ fn tells_when_the_line_loses_an_echo_after_answering_and_again_after_it_recovers
         .expect("the services start");
     ready(&sniffer);
     assert!(until(&sniffer, || sniffer.line().sent == 1));
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
     assert_eq!(told(&sniffer), []);
     echoed(&sniffer, &clock, 2);
     assert_eq!(told(&sniffer), []);
@@ -455,7 +477,7 @@ fn tells_nothing_while_every_alert_is_off() {
     ]);
     echoed(&sniffer, &clock, 2);
     assert_eq!(told(&sniffer), []);
-    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(neighbours.asked(), Vec::<String>::new());
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
@@ -524,7 +546,7 @@ fn takes_the_first_look_at_the_neighbours_as_the_ones_already_there() {
         neighbours: vec![neighbour(CONSOLE_HARDWARE, CONSOLE)],
         problems: Vec::new(),
     };
-    assert!(tracker.new_devices(&first).is_empty());
+    assert_eq!(tracker.new_devices(&first), Vec::<&Neighbour>::new());
     let later = Neighbourhood {
         neighbours: vec![
             neighbour(CONSOLE_HARDWARE, CONSOLE),
@@ -538,7 +560,7 @@ fn takes_the_first_look_at_the_neighbours_as_the_ones_already_there() {
         .map(|found| found.hardware)
         .collect();
     assert_eq!(found, [PHONE_HARDWARE]);
-    assert!(tracker.new_devices(&later).is_empty());
+    assert_eq!(tracker.new_devices(&later), Vec::<&Neighbour>::new());
 }
 
 #[test]
@@ -548,14 +570,112 @@ fn counts_a_line_dead_from_the_start_as_no_loss_to_tell() {
     let clock = ManualClock::default();
     let capture = TestCapture::opened();
     let sniffer = engine(&scratch, &clock, &capture)
-        .pinging(UnpluggedPinger)
+        .pinging(ScriptedPinger::default())
         .build()
         .expect("the services start");
     ready(&sniffer);
     assert!(until(&sniffer, || sniffer.line().sent == 1));
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
     echoed(&sniffer, &clock, 2);
     echoed(&sniffer, &clock, 3);
     assert_eq!(sniffer.line().lost, 3);
     assert_eq!(told(&sniffer), []);
     assert_eq!(sniffer.stop(), Ok(()));
+}
+
+fn recorded(text: &str) -> Vec<Datagram> {
+    recording::entries(Cursor::new(text))
+        .filter_map(|entry| {
+            let Entry::Datagram(datagram) = entry.expect("the recording reads") else {
+                return None;
+            };
+            Some(Datagram {
+                remote: datagram.remote,
+                ports: datagram.ports,
+                direction: datagram.direction,
+                bytes: datagram.bytes,
+                time: datagram.time,
+                ..Datagram::sample(datagram.remote)
+            })
+        })
+        .collect()
+}
+
+fn rejoins_of(sniffer: &Sniffer, address: Ipv4Addr) -> Option<u32> {
+    sniffer
+        .sightings()
+        .rows
+        .iter()
+        .find(|row| row.address == IpAddr::from(address))
+        .and_then(|row| row.session)
+        .map(|session| session.rejoins)
+}
+
+fn replayed(text: &str, address: Ipv4Addr) -> (Vec<Alert>, Vec<Alert>) {
+    let scratch = Scratch::new();
+    switched_on(
+        &scratch,
+        &[AlertKind::ListedRejoin],
+        &[("Friends", address)],
+    );
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .with_session(
+            Numbers::read(REPORT).expect("the report reads"),
+            EveryAddressUnlisted,
+        )
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    let datagrams = recorded(text);
+    let goodbye = datagrams
+        .iter()
+        .position(|datagram| datagram.bytes == GOODBYE_BYTES)
+        .expect("the recording holds a goodbye");
+    let (before, after) = datagrams.split_at(goodbye);
+    let deliver =
+        |part: &[Datagram]| {
+            assert!(capture.has_delivered_together(
+                0,
+                part.iter().copied().map(Observation::Datagram).collect()
+            ));
+        };
+    deliver(before);
+    assert!(until(&sniffer, || rejoins_of(&sniffer, address) == Some(0)));
+    let before_leaving = told(&sniffer);
+    deliver(after);
+    assert!(until(&sniffer, || rejoins_of(&sniffer, address) == Some(1)));
+    let after_returning = told(&sniffer);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+    (before_leaving, after_returning)
+}
+
+#[test]
+fn tells_when_a_listed_player_rejoins_after_leaving_the_session() {
+    assert_eq!(
+        replayed(REJOIN, REJOINER),
+        (
+            Vec::new(),
+            vec![Alert::ListedRejoin {
+                address: REJOINER.into(),
+                lists: vec!["Friends".to_owned()],
+                away: Duration::from_micros(236_363_642),
+            }]
+        )
+    );
+}
+
+#[test]
+fn tells_nothing_when_a_listed_player_reconnects_without_leaving() {
+    assert_eq!(replayed(RECONNECT, RECONNECTER), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn measurements_names_the_time_away_before_a_rejoin_alert() {
+    assert_eq!(
+        measurement("Away before a rejoin alert"),
+        u64::try_from(SHORTEST_LEAVING_SILENCE.as_millis()).ok()
+    );
 }

@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::io::{self, Write};
 
+use super::Shortfall;
 use crate::json::{JSON_FLAG, Json};
 use crate::wording;
 
@@ -12,14 +14,14 @@ pub(crate) enum CommandFailure {
     Late(String),
     Ambiguous(String),
     Interrupted,
-    Reported,
+    Reported(Shortfall),
 }
 
 struct Facts<'failure> {
     exit_code: u8,
     name: &'static str,
     message: Option<&'failure str>,
-    json_message: &'failure str,
+    json_message: Cow<'failure, str>,
 }
 
 impl CommandFailure {
@@ -36,15 +38,15 @@ impl CommandFailure {
                     exit_code: 1,
                     name: "interrupted",
                     message: None,
-                    json_message: wording::INTERRUPTED,
+                    json_message: Cow::Borrowed(wording::INTERRUPTED),
                 };
             }
-            Self::Reported => {
+            Self::Reported(shortfall) => {
                 return Facts {
                     exit_code: 1,
                     name: "reported",
                     message: None,
-                    json_message: wording::REPORTED,
+                    json_message: Cow::Owned(wording::shortfall(shortfall)),
                 };
             }
         };
@@ -52,7 +54,7 @@ impl CommandFailure {
             exit_code,
             name,
             message: Some(message),
-            json_message: message,
+            json_message: Cow::Borrowed(message),
         }
     }
 
@@ -75,7 +77,7 @@ impl CommandFailure {
             "error",
             Json::Object(vec![
                 ("code", Json::text(facts.name)),
-                ("message", Json::text(facts.json_message)),
+                ("message", Json::text(facts.json_message.into_owned())),
             ]),
         )])
     }

@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 use super::super::numbers::tests::REPORT;
 use super::super::{Lobby, Numbers, Owner, Session};
 use crate::datagram::{Datagram, Direction, Ports};
-use crate::test_support::at;
+use crate::testing::at;
 
 const GAME_PORT: u16 = 6672;
 const COMPANY_PORT: u16 = 61_456;

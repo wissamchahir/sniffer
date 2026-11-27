@@ -1,21 +1,17 @@
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use super::report::{Evidence, MeasuredValue, Outcome, Prose, Sample, Source, Unmeasured};
-use super::timeline::{Activity, Timeline, segments};
+use super::timeline::{Activity, Timeline};
 use crate::VariantArray as _;
-use crate::analysis::{Facts, Owner, Packet, Series};
+use crate::analysis::{Facts, Owner, Packet, Series, gaps};
 use crate::datagram::Direction;
 use crate::microseconds::Microseconds;
 use crate::recording::RunStatistics;
 use crate::session::Measurement;
-use crate::session::numbers::{
-    EVIDENCE_SEPARATOR, FROM_PREFIX, HEADING, ITEM_PREFIX, NOT_MEASURED, PACKETS_SUFFIX, RECORDING,
-    SECONDS_SUFFIX, VALUE_SEPARATOR,
-};
+use crate::session::numbers::{HEADING, measured_line, recording_line, unmeasured_line};
 
 struct Longest {
-    value: Option<u64>,
+    microseconds: Option<u64>,
     count: usize,
     sources: usize,
 }
@@ -23,7 +19,7 @@ struct Longest {
 impl Longest {
     fn new() -> Self {
         Self {
-            value: None,
+            microseconds: None,
             count: 0,
             sources: 0,
         }
@@ -33,8 +29,8 @@ impl Longest {
         let before = self.count;
         for candidate in values {
             self.count = self.count.saturating_add(1);
-            self.value = Some(
-                self.value
+            self.microseconds = Some(
+                self.microseconds
                     .map_or(candidate, |longest| longest.max(candidate)),
             );
         }
@@ -47,11 +43,9 @@ impl Longest {
 impl Facts {
     #[must_use]
     pub(super) fn measure(&self) -> Vec<(Measurement, Outcome)> {
-        let timeline = Timeline {
-            segments: segments(&self.notes),
-        };
+        let timeline = Timeline::from_notes(&self.notes);
         let stream_gap = self.stream_gap(&timeline);
-        let stream_lasts = self.stream_lasts(&timeline, stream_gap.value);
+        let stream_lasts = self.stream_lasts(&timeline, stream_gap.microseconds);
         let leavers: Vec<(&Series, &Packet)> = self
             .series
             .iter()
@@ -68,12 +62,9 @@ impl Facts {
                 let outcome = match name {
                     Measurement::GoodbyeSize => goodbye_size,
                     Measurement::SendsBeforeAnswer => sends_before_answer,
-                    Measurement::StreamGap => measured(
-                        &stream_gap,
-                        MeasuredValue::Microseconds,
-                        Sample::Gaps,
-                        Source::RelayStreams,
-                    ),
+                    Measurement::StreamGap => {
+                        measured(&stream_gap, Sample::Gaps, Source::RelayStreams)
+                    }
                     Measurement::StreamLasts => stream_lasts,
                     Measurement::VoiceSmallest => voice.0,
                     Measurement::VoiceLargest => voice.1,
@@ -103,18 +94,20 @@ impl Facts {
 
     fn stream_gap(&self, timeline: &Timeline) -> Longest {
         let mut longest = Longest::new();
-        for run in timeline
+        for span in timeline
             .runs()
             .into_iter()
-            .filter(|run| run.activity == Some(Activity::Playing))
+            .filter(|span| span.activity == Some(Activity::Playing))
         {
-            if let Some(relay) = self.relay(timeline, run.number) {
-                let inside: Vec<&Packet> = relay
-                    .packets
-                    .iter()
-                    .filter(|packet| timeline.run(packet.time) == Some(run.number))
-                    .collect();
-                longest.add_all(pairs(&inside).map(|(first, second)| second.saturating_sub(first)));
+            if let Some(relay) = self.relay(timeline, span.run) {
+                let inside = gaps(&relay.packets, |packet| {
+                    timeline.run(packet.time) == Some(span.run)
+                });
+                longest.add_all(
+                    inside
+                        .into_iter()
+                        .map(|(first, second)| second.saturating_sub(first)),
+                );
             }
         }
         longest
@@ -125,6 +118,7 @@ impl Facts {
             return Outcome::NotMeasured(Unmeasured::NoStreamGap);
         };
         let mut longest = Longest::new();
+        let mut bursts = Vec::new();
         for series in self.series.iter().filter(|series| series.is_company()) {
             let at_home: Vec<&Packet> = series
                 .packets
@@ -135,7 +129,6 @@ impl Facts {
                     })
                 })
                 .collect();
-            let mut bursts = Vec::new();
             let mut start: Option<u64> = None;
             for (first, second) in at_home.iter().zip(at_home.iter().skip(1)) {
                 let is_steady = first.run == second.run
@@ -148,14 +141,9 @@ impl Facts {
                     start = None;
                 }
             }
-            longest.add_all(bursts.into_iter());
+            longest.add_all(bursts.drain(..));
         }
-        measured(
-            &longest,
-            MeasuredValue::Microseconds,
-            Sample::BurstLengths,
-            Source::CompanyAddresses,
-        )
+        measured(&longest, Sample::BurstLengths, Source::CompanyAddresses)
     }
 
     fn voice(&self, timeline: &Timeline) -> (Outcome, Outcome) {
@@ -186,7 +174,7 @@ impl Facts {
             (smallest.min(size), largest.max(size))
         });
         let outcome = |size| Outcome::Measured {
-            value: MeasuredValue::Bytes(size),
+            quantity: MeasuredValue::Bytes(size),
             count,
             evidence: Evidence::PartyChat,
         };
@@ -209,39 +197,37 @@ impl Facts {
 
     #[must_use]
     pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
-        let mut text = String::new();
         let recording_name = self
             .name
             .text()
             .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
-        writeln!(
-            text,
-            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
+        let mut lines = vec![recording_line(
+            &recording_name,
             Microseconds::of(self.observed),
-            self.packets
-        )
-        .unwrap_or_default();
+            self.packets,
+        )];
         for (measurement, outcome) in self.measure() {
-            match outcome {
+            lines.push(match outcome {
                 Outcome::Measured {
-                    value: measured,
+                    quantity: measured,
                     count,
                     evidence,
-                } => writeln!(
-                    text,
-                    "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
-                    prose(Prose::Evidence(evidence)),
-                    prose(Prose::How(measurement))
+                } => measured_line(
+                    measurement,
+                    measured,
+                    count,
+                    &prose(Prose::Evidence(evidence)),
+                    &prose(Prose::How(measurement)),
                 ),
                 Outcome::NotMeasured(why) => {
-                    writeln!(
-                        text,
-                        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
-                        prose(Prose::Unmeasured(why))
-                    )
+                    unmeasured_line(measurement, &prose(Prose::Unmeasured(why)))
                 }
-            }
-            .unwrap_or_default();
+            });
+        }
+        let mut text = format!("{HEADING}\n\n");
+        for line in lines {
+            text.push_str(&line);
+            text.push('\n');
         }
         text
     }
@@ -258,25 +244,27 @@ fn goodbye_size(leavers: &[(&Series, &Packet)]) -> Outcome {
         .find(|(_, count)| count.saturating_mul(2) > leavers.len())
         .map_or(Outcome::NotMeasured(Unmeasured::NoGoodbye), |(size, _)| {
             Outcome::Measured {
-                value: MeasuredValue::Bytes(u64::from(size)),
+                quantity: MeasuredValue::Bytes(u64::from(size)),
                 count: leavers.len(),
                 evidence: Evidence::AfterSilence,
             }
         })
 }
 
-fn sends_before_answer(series: &[Series]) -> Outcome {
-    let before: Vec<u64> = series
+fn sends_before_answer(all_series: &[Series]) -> Outcome {
+    let before: Vec<u64> = all_series
         .iter()
-        .filter(|peer| !peer.is_company())
-        .filter(|peer| {
-            peer.packets
+        .filter(|series| !series.is_company())
+        .filter(|series| {
+            series
+                .packets
                 .iter()
                 .any(|packet| packet.direction == Direction::Received)
         })
-        .map(|peer| {
+        .map(|series| {
             u64::try_from(
-                peer.packets
+                series
+                    .packets
                     .iter()
                     .take_while(|packet| packet.direction == Direction::Sent)
                     .count(),
@@ -290,7 +278,7 @@ fn sends_before_answer(series: &[Series]) -> Outcome {
         .max()
         .map_or(Outcome::NotMeasured(Unmeasured::NoAnswer), |most| {
             Outcome::Measured {
-                value: MeasuredValue::Packets(*most),
+                quantity: MeasuredValue::Packets(*most),
                 count: before.len(),
                 evidence: Evidence::Answers,
             }
@@ -321,23 +309,10 @@ fn after_longest_silence(series: &Series) -> Option<&Packet> {
     }
 }
 
-fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
-    packets
-        .iter()
-        .zip(packets.iter().skip(1))
-        .filter(|(first, second)| first.run == second.run)
-        .map(|(first, second)| (first.time, second.time))
-}
-
-fn measured(
-    longest: &Longest,
-    unit: impl Fn(u64) -> MeasuredValue,
-    sample: Sample,
-    source: Source,
-) -> Outcome {
-    match longest.value {
-        Some(longest_value) => Outcome::Measured {
-            value: unit(longest_value),
+fn measured(longest: &Longest, sample: Sample, source: Source) -> Outcome {
+    match longest.microseconds {
+        Some(longest_microseconds) => Outcome::Measured {
+            quantity: MeasuredValue::Microseconds(Microseconds::of(longest_microseconds)),
             count: longest.count,
             evidence: Evidence::Of {
                 sample,

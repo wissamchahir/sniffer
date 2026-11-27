@@ -101,12 +101,17 @@ pub struct Request {
     pub timeout: Duration,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Delays {
+    pub smallest: Duration,
+    pub largest: Duration,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub sent: u32,
     pub answered: u32,
-    pub smallest: Option<Duration>,
-    pub largest: Option<Duration>,
+    pub delays: Option<Delays>,
     pub is_interrupted: bool,
     pub total: Duration,
 }
@@ -127,8 +132,16 @@ impl Tally {
         if let Reply::Answered { delay, .. } = reply {
             self.answered = self.answered.saturating_add(1);
             self.total = self.total.saturating_add(*delay);
-            self.smallest = Some(self.smallest.map_or(*delay, |least| least.min(*delay)));
-            self.largest = Some(self.largest.map_or(*delay, |most| most.max(*delay)));
+            self.delays = Some(self.delays.map_or(
+                Delays {
+                    smallest: *delay,
+                    largest: *delay,
+                },
+                |delays| Delays {
+                    smallest: delays.smallest.min(*delay),
+                    largest: delays.largest.max(*delay),
+                },
+            ));
         }
     }
 }

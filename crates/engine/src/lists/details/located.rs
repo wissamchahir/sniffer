@@ -17,9 +17,9 @@ mod tests {
     use crate::lists::details::holding_at;
     use crate::location::{AsNumber, Country, NetworkName, Place};
     use crate::source::{Source, Sourced, built_at};
-    use crate::test_support::catalogue_entry;
-    use crate::test_support::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
-    use crate::test_support::{INTERNET_PEER, clock};
+    use crate::testing::catalogue_entry;
+    use crate::testing::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
+    use crate::testing::{INTERNET_PEER, clock};
 
     const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
         b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";

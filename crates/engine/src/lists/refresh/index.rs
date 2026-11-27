@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::super::catalogue::{CatalogueEntry, ListKind};
+use super::super::catalogue::{self, ListKind};
 use super::super::failure::{Failure, SavedFailure};
 use super::super::formats::{self, ParseError};
 use super::super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
@@ -270,15 +270,14 @@ fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseErro
 }
 
 pub(crate) fn load(
-    entry: &CatalogueEntry,
+    entry: &catalogue::Entry,
     shelf: &Shelf,
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, Failure> {
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };
-    let unread =
-        |error: io::Error| unreadable(entry, SavedFailure::File(Message::new(error.to_string())));
+    let unread = |error: io::Error| unreadable(entry, SavedFailure::File(Message::of_io(&error)));
     let index = if let Some(mapping) = entry.kind.mapping() {
         let Some(path) = shelf.found(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);

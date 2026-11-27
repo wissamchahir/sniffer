@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{Conclusion, Fault, Observation, STATISTICS_INTERVAL, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
+use crate::devices::DeviceChoice;
 use crate::log::Log;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -19,7 +20,6 @@ use crate::processes::{PortOwners, ProcessName, Reading};
 use crate::service::Cause;
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
-use crate::watching::DeviceChoice;
 
 use super::discovery::Listing;
 use super::run::{Feed, PauseAnswer, ResumeAnswer, Run, RunNumber, StartAnswer, Transition};
@@ -75,32 +75,38 @@ impl Command {
 pub enum Event {
     AddressesChanged,
     AddressWatchFailed(Cause),
-    Captured { run: RunNumber, event: Observation },
+    Captured {
+        run: RunNumber,
+        observations: Vec<Observation>,
+    },
 }
 
 pub trait CaptureSystem: Debug + Send + 'static {
-    fn detect_npcap(&self) -> Result<Npcap, Defect>;
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
+    fn detect_npcap(&self) -> Result<(Npcap, Box<dyn LoadedCapture>), Defect>;
 
     fn internet_address(&self) -> Option<IpAddr>;
 
     fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Cause>) -> Option<Box<dyn Send>>;
 
+    fn read_processes(&self) -> Result<Reading, Message>;
+}
+
+pub trait LoadedCapture: Debug + Send + 'static {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
+
     fn open(
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<Observation>,
+        events: Sink<Vec<Observation>>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened>;
-
-    fn read_processes(&self) -> Result<Reading, Message>;
 }
 
 pub struct CaptureService {
     capturing: Publisher<Capturing>,
     system: Box<dyn CaptureSystem>,
+    loaded: Option<Box<dyn LoadedCapture>>,
     mailbox: Mailbox<Self>,
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
@@ -144,6 +150,7 @@ impl CaptureService {
         Self {
             capturing,
             system,
+            loaded: None,
             mailbox,
             special,
             watch: None,
@@ -164,7 +171,10 @@ impl CaptureService {
     }
 
     fn check_npcap(&mut self) {
-        let detection = self.system.detect_npcap();
+        let detection = self.system.detect_npcap().map(|(npcap, loaded)| {
+            self.loaded = Some(loaded);
+            npcap
+        });
         self.capturing
             .update(|capturing| capturing.detected(detection));
         if detection.is_ok() && self.watch.is_none() {
@@ -183,8 +193,9 @@ impl CaptureService {
         if !matches!(self.capturing.read(Capturing::npcap), Some(Ok(_))) {
             return None;
         }
+        let loaded = self.loaded.as_ref()?;
         Some(
-            self.system
+            loaded
                 .list_adapters()
                 .map(|adapters| Listing::new(adapters, self.system.internet_address())),
         )
@@ -247,7 +258,6 @@ impl CaptureService {
 
     fn read_processes(&mut self, now: Instant) {
         self.next_reading = now.checked_add(STATISTICS_INTERVAL);
-        self.missed.clear();
         let (failure, is_running) = match self.system.read_processes() {
             Ok(reading) => {
                 self.owners = PortOwners::of(reading);
@@ -305,18 +315,33 @@ impl CaptureService {
             None
         };
         let owner = datagram.and_then(|observed_datagram| self.owner(&observed_datagram, now));
-        let admission = self.capturing.update(|capturing| {
-            let admission = capturing.captured_from(run, event, owner.as_ref());
-            if matches!(admission, Some(Admission::Kept { .. })) {
-                capturing.sent_feed();
-            }
-            admission
-        });
+        let admission = self
+            .capturing
+            .update_if(
+                |capturing| capturing.is_changed_by(run, event),
+                |capturing| {
+                    let admission = capturing.captured_from(run, event, owner.as_ref());
+                    if matches!(admission, Some(Admission::Kept { .. })) {
+                        capturing.sent_feed();
+                    }
+                    admission
+                },
+            )
+            .flatten();
         if let (Some(kept_datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
             if is_new {
                 self.subscribers.announce(kept_datagram.remote);
             }
             self.subscribers.feed(&Feed::Datagram(kept_datagram));
+        }
+    }
+
+    fn observed(&mut self, run: RunNumber, observation: Observation, now: Instant) {
+        if let Observation::Ended(end) = observation {
+            let listing = self.listing();
+            self.apply(|capturing| capturing.end(run, end, listing));
+        } else {
+            self.captured(run, &observation, now);
         }
     }
 
@@ -328,17 +353,26 @@ impl CaptureService {
                 .live_run()
                 .filter(|run| Some(run.number) != open)
                 .cloned()
-        });
-        unopened.map(|run| self.open(&run))
+        })?;
+        self.open(&unopened)
     }
 
-    fn open(&mut self, run: &Run) -> OpeningRun {
+    fn open(&mut self, run: &Run) -> Option<OpeningRun> {
+        let loaded = self.loaded.as_ref()?;
         let number = run.number;
         let (events, cancel) = self
             .mailbox
-            .sink_reserving_room(
-                move |event| Event::Captured { run: number, event },
-                |event: &Observation| matches!(event, Observation::Ended(_)),
+            .sink_weighing(
+                move |observations| Event::Captured {
+                    run: number,
+                    observations,
+                },
+                |observations: &Vec<Observation>| {
+                    observations
+                        .iter()
+                        .any(|observation| matches!(observation, Observation::Ended(_)))
+                },
+                |observations| u64::try_from(observations.len()).unwrap_or(u64::MAX),
             )
             .cancellable();
         self.open_run = Some(OpenRun {
@@ -346,20 +380,19 @@ impl CaptureService {
             _cancel: cancel,
         });
         let mirroring = self.capturing.read(Capturing::mirroring);
-        let Some(reason) = self
-            .system
+        let Some(reason) = loaded
             .open(&run.adapter, mirroring, events, Arc::clone(&self.special))
             .err()
         else {
-            return OpeningRun::Opened;
+            return Some(OpeningRun::Opened);
         };
         let listing = self.listing();
-        OpeningRun::Refused(self.capturing.update(|capturing| {
+        Some(OpeningRun::Refused(self.capturing.update(|capturing| {
             let transitions =
                 capturing.end(number, Conclusion::Failed(Fault::Unopened(reason)), listing);
             capturing.sent_runs(transitions.len());
             transitions
-        }))
+        })))
     }
 
     fn join(&mut self, subscription: Subscription) {
@@ -434,17 +467,11 @@ impl Service for CaptureService {
                 self.capturing
                     .update(|capturing| capturing.address_watch_failed(cause));
             }
-            Event::Captured {
-                run,
-                event: Observation::Ended(end),
-            } => {
-                let listing = self.listing();
-                self.apply(|capturing| capturing.end(run, end, listing));
+            Event::Captured { run, observations } => {
+                for observation in observations {
+                    self.observed(run, observation, now.instant);
+                }
             }
-            Event::Captured {
-                run,
-                event: captured_event,
-            } => self.captured(run, &captured_event, now.instant),
         }
     }
 
@@ -464,6 +491,7 @@ impl Service for CaptureService {
                 .next_reading
                 .is_none_or(|next_reading| next_reading <= now.instant)
         {
+            self.missed.clear();
             self.read_processes(now.instant);
         }
     }

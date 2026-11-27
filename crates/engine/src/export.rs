@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
@@ -25,11 +26,11 @@ const SESSION_LAST_SEEN: &str = "session_last_seen";
 const LEADING_COLUMNS: &[Column] = &[
     Column {
         name: "address",
-        cell: |sighting, _| Cell::Text(sighting.address.to_string()),
+        cell: |sighting| Cell::Text(sighting.address.to_string()),
     },
     Column {
         name: "country",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .country
                 .as_ref()
@@ -38,18 +39,18 @@ const LEADING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "country_source",
-        cell: |sighting, _| source_origin(sighting.country_source),
+        cell: |sighting| source_origin(sighting.country_source),
     },
     Column {
         name: "country_source_date",
-        cell: |sighting, _| source_date(sighting.country_source),
+        cell: |sighting| source_date(sighting.country_source),
     },
 ];
 
 const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "last_packet",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .traffic
                 .map_or(Cell::Unknown, |traffic| Cell::Time(traffic.last_packet))
@@ -57,27 +58,27 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "region",
-        cell: |sighting, _| place_text(sighting, |place| place.region.as_deref()),
+        cell: |sighting| place_text(sighting, |place| place.region.as_deref()),
     },
     Column {
         name: "city",
-        cell: |sighting, _| place_text(sighting, |place| place.city.as_deref()),
+        cell: |sighting| place_text(sighting, |place| place.city.as_deref()),
     },
     Column {
         name: "place_source",
-        cell: |sighting, _| source_origin(sighting.place_source),
+        cell: |sighting| source_origin(sighting.place_source),
     },
     Column {
         name: "place_source_date",
-        cell: |sighting, _| source_date(sighting.place_source),
+        cell: |sighting| source_date(sighting.place_source),
     },
     Column {
         name: "network_number",
-        cell: |sighting, _| network_number(sighting.network.as_ref()),
+        cell: |sighting| network_number(sighting.network.as_ref()),
     },
     Column {
         name: "network_name",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .network
                 .as_ref()
@@ -86,30 +87,30 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "network_source",
-        cell: |sighting, _| source_origin(sighting.network_source),
+        cell: |sighting| source_origin(sighting.network_source),
     },
     Column {
         name: "network_source_date",
-        cell: |sighting, _| source_date(sighting.network_source),
+        cell: |sighting| source_date(sighting.network_source),
     },
     Column {
         name: "type",
-        cell: |sighting, _| Cell::Text(sighting.classification.ip_type().key().to_owned()),
+        cell: |sighting| Cell::Text(sighting.classification.ip_type().key().to_owned()),
     },
     Column {
         name: "matched_kind",
-        cell: |sighting, _| Cell::Text(matched_kind(sighting.classification.matched()).to_owned()),
+        cell: |sighting| Cell::Text(matched_kind(sighting.classification.matched()).to_owned()),
     },
     Column {
         name: "matched_name",
-        cell: |sighting, _| {
+        cell: |sighting| {
             matched_name(sighting.classification.matched())
                 .map_or(Cell::Unknown, |name| Cell::Text(name.to_owned()))
         },
     },
     Column {
         name: "matched_network",
-        cell: |sighting, _| {
+        cell: |sighting| {
             matched_network(sighting.classification.matched()).map_or(Cell::Unknown, |network| {
                 Cell::Number(u64::from(network.number()))
             })
@@ -117,11 +118,11 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "is_type_stale",
-        cell: |sighting, _| Cell::Flag(sighting.classification.typing().is_stale),
+        cell: |sighting| Cell::Flag(sighting.classification.typing().is_stale),
     },
     Column {
         name: "is_provisional",
-        cell: |sighting, _| {
+        cell: |sighting| {
             Cell::Flag(matches!(
                 sighting.classification,
                 Classification::Provisional(_)
@@ -130,27 +131,27 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "classification_source",
-        cell: |sighting, _| source_origin(sighting.classification_source),
+        cell: |sighting| source_origin(sighting.classification_source),
     },
     Column {
         name: "classification_source_date",
-        cell: |sighting, _| source_date(sighting.classification_source),
+        cell: |sighting| source_date(sighting.classification_source),
     },
     Column {
         name: "organization",
-        cell: |sighting, _| optional_text(sighting.organization.as_deref()),
+        cell: |sighting| optional_text(sighting.organization.as_deref()),
     },
     Column {
         name: "organization_source",
-        cell: |sighting, _| source_origin(sighting.organization_source),
+        cell: |sighting| source_origin(sighting.organization_source),
     },
     Column {
         name: "organization_source_date",
-        cell: |sighting, _| source_date(sighting.organization_source),
+        cell: |sighting| source_date(sighting.organization_source),
     },
     Column {
         name: "hostname",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .hostname
                 .as_ref()
@@ -161,7 +162,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "is_hostname_verified",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .hostname
                 .as_ref()
@@ -170,23 +171,23 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "hostname_source",
-        cell: |sighting, _| source_origin(sighting.hostname_source),
+        cell: |sighting| source_origin(sighting.hostname_source),
     },
     Column {
         name: "hostname_source_date",
-        cell: |sighting, _| source_date(sighting.hostname_source),
+        cell: |sighting| source_date(sighting.hostname_source),
     },
     Column {
         name: "label",
-        cell: |sighting, _| optional_text(sighting.label.as_deref()),
+        cell: |sighting| optional_text(sighting.label.as_deref()),
     },
     Column {
         name: "owner",
-        cell: |sighting, _| Cell::Text(owner_key(sighting.owner).to_owned()),
+        cell: |sighting| Cell::Text(owner_key(sighting.owner).to_owned()),
     },
     Column {
         name: "process",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting.process.as_ref().map_or(Cell::Unknown, |process| {
                 Cell::Text(process.as_str().to_owned())
             })
@@ -194,7 +195,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_kind",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 Cell::Text(kind_key(session.kind).to_owned())
             })
@@ -202,7 +203,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_state",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 Cell::Text(state_key(session.state).to_owned())
             })
@@ -210,21 +211,19 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_rejoins",
-        cell: |sighting, _| {
-            session_cell(sighting, |session| Cell::Number(u64::from(session.rejoins)))
-        },
+        cell: |sighting| session_cell(sighting, |session| Cell::Number(u64::from(session.rejoins))),
     },
     Column {
         name: SESSION_FIRST_SEEN,
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.first_seen)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Time(session.first_seen)),
     },
     Column {
         name: SESSION_LAST_SEEN,
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.last_seen)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Time(session.last_seen)),
     },
     Column {
         name: "session_last_rejoin",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 session.last_rejoin.map_or(Cell::Unknown, Cell::Time)
             })
@@ -232,7 +231,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_stayed_seconds",
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
     },
 ];
 
@@ -284,7 +283,7 @@ const LOCAL_PORTS: PortNames = PortNames {
 
 struct Column {
     name: StaticText<'static>,
-    cell: fn(&Sighting, SystemTime) -> Cell,
+    cell: fn(&Sighting) -> Cell,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -298,20 +297,20 @@ enum Cell {
 }
 
 #[derive(Debug)]
-enum Rendered {
+enum Rendered<'cell> {
     Null,
     Bare(String),
-    Quoted(String),
+    Quoted(Cow<'cell, str>),
 }
 
 impl Cell {
-    fn rendered(&self) -> Rendered {
+    fn rendered(&self) -> Rendered<'_> {
         match self {
             Self::Unknown => Rendered::Null,
             Self::Number(number) => Rendered::Bare(number.to_string()),
             Self::Seconds(duration) => Rendered::Bare(seconds_text(*duration)),
-            Self::Text(content) => Rendered::Quoted(content.clone()),
-            Self::Time(time) => Rendered::Quoted(text::rfc3339(*time)),
+            Self::Text(content) => Rendered::Quoted(Cow::Borrowed(content)),
+            Self::Time(time) => Rendered::Quoted(Cow::Owned(text::rfc3339(*time))),
             Self::Flag(is_true) => Rendered::Bare(is_true.to_string()),
         }
     }
@@ -358,7 +357,7 @@ struct PortNames {
 }
 
 fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
-    let cell = move |column: &Column| (column.name, (column.cell)(sighting, now));
+    let cell = move |column: &Column| (column.name, (column.cell)(sighting));
     LEADING_COLUMNS
         .iter()
         .map(cell)
@@ -370,8 +369,12 @@ fn column_names() -> impl Iterator<Item = StaticText<'static>> {
     LEADING_COLUMNS
         .iter()
         .map(|column| column.name)
-        .chain(traffic_cells(None, SystemTime::UNIX_EPOCH).map(|(name, _)| name))
+        .chain(traffic_column_names())
         .chain(TRAILING_COLUMNS.iter().map(|column| column.name))
+}
+
+fn traffic_column_names() -> impl Iterator<Item = StaticText<'static>> {
+    traffic_cells(None, SystemTime::UNIX_EPOCH).map(|(name, _)| name)
 }
 
 fn traffic_cells(
@@ -491,13 +494,13 @@ fn peak_cells(names: &DirectionNames, peaks: Option<Peaks>) -> [Named; 6] {
             names.packets_peak_bytes,
             number(packets.map(|peak| peak.rate.bytes)),
         ),
-        (names.packets_peak_at, time(packets)),
+        (names.packets_peak_at, peak_start(packets)),
         (
             names.bytes_peak_packets,
             number(bytes.map(|peak| u64::from(peak.rate.packets))),
         ),
         (names.bytes_peak, number(bytes.map(|peak| peak.rate.bytes))),
-        (names.bytes_peak_at, time(bytes)),
+        (names.bytes_peak_at, peak_start(bytes)),
     ]
 }
 
@@ -514,14 +517,7 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
         (
             names.between,
             trail.map_or(Cell::Unknown, |present_trail| {
-                Cell::Text(
-                    present_trail
-                        .between
-                        .ports()
-                        .map(|port| port.to_string())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
+                Cell::Text(between_text(present_trail))
             }),
         ),
         (
@@ -535,6 +531,17 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
             number(trail.map(|present_trail| u64::from(present_trail.changes))),
         ),
     ]
+}
+
+fn between_text(trail: PortTrail) -> String {
+    let mut text = String::new();
+    for (position, port) in trail.between.ports().enumerate() {
+        if position > 0 {
+            text.push(' ');
+        }
+        write!(text, "{port}").unwrap_or_default();
+    }
+    text
 }
 
 fn gap_cells(gaps: Option<Spread>) -> [Named; 6] {
@@ -570,7 +577,7 @@ fn number(value: Option<u64>) -> Cell {
     value.map_or(Cell::Unknown, Cell::Number)
 }
 
-fn time(peak: Option<Peak>) -> Cell {
+fn peak_start(peak: Option<Peak>) -> Cell {
     peak.map_or(Cell::Unknown, |present_peak| Cell::Time(present_peak.start))
 }
 
@@ -639,7 +646,7 @@ fn shown(sightings: &Sightings) -> impl Iterator<Item = &Sighting> {
 
 fn write_record(text: &mut String, cells: impl Iterator<Item = Cell>) {
     write_separated(text, cells, |output, cell| {
-        output.push_str(&csv_field(&cell));
+        write_csv_field(&cell, output);
     });
     text.push_str("\r\n");
 }
@@ -657,23 +664,35 @@ fn write_separated<Item>(
     }
 }
 
-fn csv_field(cell: &Cell) -> String {
+fn write_csv_field(cell: &Cell, output: &mut String) {
     let raw = match cell.rendered() {
-        Rendered::Null => String::new(),
-        Rendered::Bare(text) | Rendered::Quoted(text) => text,
+        Rendered::Null => Cow::Borrowed(""),
+        Rendered::Bare(text) => Cow::Owned(text),
+        Rendered::Quoted(text) => text,
     };
-    let guards = raw
+    let should_guard = raw
         .chars()
         .next()
         .is_some_and(|first| matches!(first, '=' | '+' | '-' | '@'));
-    let guarded = if guards { format!("'{raw}") } else { raw };
-    let needs_quotes = guarded
+    let should_quote = raw
         .chars()
         .any(|character| matches!(character, ',' | '"' | '\r' | '\n'));
-    if needs_quotes {
-        format!("\"{}\"", guarded.replace('"', "\"\""))
+    if should_quote {
+        output.push('"');
+    }
+    if should_guard {
+        output.push('\'');
+    }
+    if should_quote {
+        for character in raw.chars() {
+            if character == '"' {
+                output.push('"');
+            }
+            output.push(character);
+        }
+        output.push('"');
     } else {
-        guarded
+        output.push_str(&raw);
     }
 }
 

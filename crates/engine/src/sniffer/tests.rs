@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, SystemTime};
 
 use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
 use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
@@ -13,9 +13,8 @@ use crate::capturing::{
 };
 use crate::connectivity::Reach;
 use crate::datagram::Datagram;
-use crate::devices::{NeighbourRow, NeighbourState};
+use crate::devices::{DeviceChoice, NeighbourRow, NeighbourState};
 use crate::hiding::{Outcome, Protocol, RuleId, Target};
-use crate::line::{Pinger, Reply};
 use crate::lists::Lists;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
@@ -29,21 +28,20 @@ use crate::mirroring::Mirroring;
 use crate::network::ScriptedNetwork;
 use crate::peers::Traffic;
 use crate::service::{
-    self, Cause, Changes, Clock, FinishError, Sink, StartError, StartFailure, Step, Stopped,
-    Waited, start,
+    self, Cause, Changes, FinishError, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::Owner;
+use crate::setting::Setting;
 use crate::sizes::Sizes;
 use crate::special::Registry;
 use crate::storage::{
     Command as StorageCommand, DatabaseFailure, Edit, NonEmptyText, Problem, ProblemFailure,
     SettingValue, ask,
 };
-use crate::test_support::fixtures::{self, CITIES_ZONES};
-use crate::test_support::{self, Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
-use crate::test_support::{PATIENCE, has_started, refuse_joins, settle, until};
-use crate::test_support::{Page, Scratch, ScriptedNeighbours, ServedPages};
-use crate::watching::DeviceChoice;
+use crate::testing::fixtures::{self, CITIES_ZONES};
+use crate::testing::{self, Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
+use crate::testing::{PATIENCE, has_started, refuse_joins, settle, until};
+use crate::testing::{Page, Scratch, ScriptedNeighbours, ScriptedPinger, ServedPages};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use std::fs;
@@ -57,20 +55,6 @@ const PLAYER_V6: &str = "2606:4700:4700::1111";
 const DALLAS: IpAddr = IpAddr::V4(Ipv4Addr::new(5, 6, 7, 8));
 const DENVER: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 10, 11, 12));
 const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(13, 14, 15, 16));
-
-#[derive(Debug)]
-struct HeldPinger {
-    started: mpsc::Sender<()>,
-    gate: Mutex<mpsc::Receiver<()>>,
-}
-
-impl Pinger for HeldPinger {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        self.started.send(()).unwrap_or_default();
-        self.gate.lock().recovered().recv().unwrap_or_default();
-        Reply::TimedOut
-    }
-}
 
 fn datagram(remote: Ipv4Addr) -> Datagram {
     Datagram::sample(remote.into())
@@ -89,7 +73,7 @@ fn has_found_hostname(sniffer: &Sniffer) -> bool {
 
 fn one_pc() -> TestCapture {
     TestCapture::with(
-        vec![test_support::wi_fi()],
+        vec![testing::wi_fi()],
         Opening::Delivers(vec![Observation::Datagram(datagram(GOOGLE))]),
     )
 }
@@ -100,7 +84,7 @@ fn ipv6_datagram(remote: &str) -> Datagram {
 
 fn two_pcs() -> TestCapture {
     TestCapture::with(
-        vec![test_support::wi_fi()],
+        vec![testing::wi_fi()],
         Opening::Delivers(vec![
             Observation::Datagram(datagram(GOOGLE)),
             Observation::Datagram(datagram(CLOUDFLARE)),
@@ -135,9 +119,17 @@ fn only_zoned_cities() -> ScriptedNetwork {
     ScriptedNetwork::serving(pages)
 }
 
+fn showing_zones(scratch: &Scratch) {
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens");
+    let shown = Setting::ZoneColumn.edit("on").expect("a switch");
+    assert_eq!(storage.edit(shown), Ok(()));
+    assert_eq!(storage.stop(), Ok(()));
+}
+
 #[test]
 fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_point() {
     let scratch = Scratch::new();
+    showing_zones(&scratch);
     let zones = ScriptedZoneClock::default()
         .keeping("America/Chicago", -360)
         .keeping("America/Denver", -420);
@@ -178,6 +170,7 @@ fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_
 #[test]
 fn names_a_zone_the_clock_cannot_read_without_a_time() {
     let scratch = Scratch::new();
+    showing_zones(&scratch);
     let sniffer = TestEngine::default()
         .capturing(one_pc())
         .keeping(&scratch)
@@ -232,7 +225,7 @@ fn logs_each_service_once_as_started_and_once_as_stopped_with_the_start_first() 
         let first_stop = entries
             .iter()
             .position(|entry| *entry == format!("{service} stopped"));
-        assert!(first_start < first_stop, "{log}");
+        assert!(first_start < first_stop, "{service}: {log}");
     }
 }
 
@@ -327,35 +320,55 @@ fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service
 }
 
 #[test]
-fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
+fn a_wait_for_an_answer_says_ready_with_the_answer_sent() {
     let (sender, answers) = mpsc::channel();
     sender.send(7_i32).expect("an answer");
     assert_eq!(
-        wait_for_answer(&answers, &Clock::system(), None, &|| false),
+        wait_for_answer(&answers, &ManualClock::default().clock(), None, &|| false),
         Waited::Ready(7_i32)
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_stopped_when_the_sender_is_gone() {
     let (closed_sender, closed_answers) = mpsc::channel::<u32>();
     drop(closed_sender);
     assert_eq!(
-        wait_for_answer(&closed_answers, &Clock::system(), None, &|| false),
+        wait_for_answer(
+            &closed_answers,
+            &ManualClock::default().clock(),
+            None,
+            &|| false
+        ),
         Waited::Stopped(None)
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_late_when_its_deadline_has_passed() {
     let (_late_sender, late_answers) = mpsc::channel::<u32>();
+    let clock = ManualClock::default();
     assert_eq!(
         wait_for_answer(
             &late_answers,
-            &Clock::system(),
-            Some(Instant::now()),
+            &clock.clock(),
+            Some(clock.now().instant),
             &|| false
         ),
         Waited::Late
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_interrupted_when_asked_to_stop() {
     let (_interrupted_sender, interrupted_answers) = mpsc::channel::<u32>();
     assert_eq!(
-        wait_for_answer(&interrupted_answers, &Clock::system(), None, &|| true),
+        wait_for_answer(
+            &interrupted_answers,
+            &ManualClock::default().clock(),
+            None,
+            &|| true
+        ),
         Waited::Interrupted
     );
 }
@@ -503,7 +516,7 @@ fn one_sightings_read_joins_the_peer_with_its_capture() {
         })
     );
     assert_eq!(row.hidden_by, None);
-    assert!(!sightings.is_measured);
+    assert!(!sightings.is_measured());
     assert!(matches!(
         sightings.problems.first(),
         Some(Problem::NoFolders(_))
@@ -627,7 +640,7 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     };
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
-            vec![test_support::wi_fi()],
+            vec![testing::wi_fi()],
             Opening::Delivers(vec![Observation::Datagram(datagram)]),
         ))
         .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
@@ -721,14 +734,14 @@ fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
 
 #[test]
 fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
-    let rockstar = Ipv4Addr::new(104, 255, 104, 10);
+    let valve = Ipv4Addr::new(155, 133, 224, 10);
     let microsoft = Ipv4Addr::new(51, 137, 137, 111);
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
-            vec![test_support::wi_fi()],
+            vec![testing::wi_fi()],
             Opening::Delivers(
-                [rockstar, microsoft, GOOGLE]
+                [valve, microsoft, GOOGLE]
                     .map(|address| Observation::Datagram(datagram(address)))
                     .to_vec(),
             ),
@@ -752,7 +765,7 @@ fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
         .map(|row| (row.address, row.owner))
         .collect();
     for (address, owner) in [
-        (rockstar, Owner::Company),
+        (valve, Owner::Company),
         (microsoft, Owner::PartyHost),
         (GOOGLE, Owner::Unlisted),
     ] {
@@ -794,7 +807,7 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
     let sniffer = TestEngine::default()
         .on(&clock)
         .capturing(TestCapture::with(
-            vec![test_support::wi_fi()],
+            vec![testing::wi_fi()],
             Opening::Delivers(events),
         ))
         .keeping(&scratch)
@@ -842,7 +855,8 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
     for remote in slow {
         assert_eq!(
             factor_of(remote),
-            Some((Some("0.2".to_owned()), Some("0.2".to_owned())))
+            Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+            "{remote}"
         );
     }
     assert_eq!(
@@ -987,7 +1001,7 @@ fn a_storage_only_start_lists_every_label_with_its_peer() {
             peer: peer.into(),
             text: text.and_then(NonEmptyText::parse),
         };
-        assert_eq!(storage.edit(edit), Ok(()));
+        assert_eq!(storage.edit(edit), Ok(()), "{peer}");
     }
     assert_eq!(
         storage.labels(),
@@ -1004,10 +1018,7 @@ fn a_stop_names_a_service_thread_still_running_at_its_deadline() {
     let (started, is_started) = mpsc::channel();
     let (gate, is_open) = mpsc::channel();
     let sniffer = TestEngine::default()
-        .pinging(HeldPinger {
-            started,
-            gate: Mutex::new(is_open),
-        })
+        .pinging(ScriptedPinger::default().held_telling(started, is_open))
         .build()
         .expect("the services start");
     assert!(sniffer.capture.has_sent(Command::start()));

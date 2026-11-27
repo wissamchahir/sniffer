@@ -7,6 +7,7 @@ use crate::http::{
     Accept, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     PLATFORM_PATIENCE, Request,
 };
+use crate::message::Message;
 use crate::retry;
 use crate::service::{Errand, Moment, Reply, Sink, Worker};
 use crate::time::SECONDS_PER_DAY;
@@ -104,7 +105,7 @@ pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress>
 pub(crate) fn start_courier(
     exchange: Box<dyn Exchange>,
     done: Sink<Fetch>,
-) -> Result<Courier, String> {
+) -> Result<Courier, Message> {
     let (jobs, inbox) = mpsc::channel::<(Job, Errand)>();
     let mut http = Http::new(exchange);
     Worker::spawn("lookups-fetch", None, move |stop| {
@@ -145,7 +146,7 @@ pub(crate) fn start_courier(
         }
     })
     .map(|worker| Courier { jobs, worker })
-    .map_err(|error| error.to_string())
+    .map_err(|error| Message::of_io(&error))
 }
 
 pub(crate) fn spacing(host: &HostName) -> Duration {
@@ -187,26 +188,26 @@ fn until_midnight(wall: SystemTime) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{Job, pause_after_refusal, rdap, spacing};
     use crate::http::{AddressError, Ceiling, HostName, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
-    use crate::test_support;
-    use crate::test_support::GOOGLE as GOOGLE_IPV4;
+    use crate::testing;
+    use crate::testing::GOOGLE as GOOGLE_IPV4;
 
     fn address(text: &str) -> HttpsAddress {
         HttpsAddress::parse_list(text).expect("the test base is HTTPS with no public address")
     }
 
     fn at(seconds: u64) -> Moment {
-        test_support::moment_at(after_epoch(Duration::from_secs(seconds)))
+        testing::moment_at(after_epoch(Duration::from_secs(seconds)))
     }
 
     #[test]

@@ -2,7 +2,6 @@ mod alone;
 
 use std::env;
 use std::fs;
-use std::iter;
 use std::net::Ipv4Addr;
 use std::panic;
 use std::path::PathBuf;
@@ -29,7 +28,7 @@ use crate::peers::{PEER_LIMIT, Peers, Traffic};
 use crate::recording::Entry;
 use crate::sizes::Sizes;
 use crate::special::Registry;
-use crate::test_support::{INTERNET_PEER, Scratch, fixed};
+use crate::testing::{INTERNET_PEER, Scratch, fixed};
 
 const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.txt");
 
@@ -118,16 +117,62 @@ impl Frames for Script {
         self.link_type
     }
 
-    fn next_frame(&mut self) -> Next<'_> {
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>)) {
         if self.frames.is_empty() {
-            Next::Finished
+            each(Next::Finished);
         } else {
-            self.frames.remove(0)
+            each(self.frames.remove(0));
         }
     }
 
     fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         self.statistics.clone()
+    }
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
+}
+
+struct Batching {
+    script: Script,
+    reads: usize,
+    batched_after: Vec<usize>,
+    answer: Result<(), Fault>,
+}
+
+impl Batching {
+    fn of(frames: Vec<Next<'static>>, answer: Result<(), Fault>) -> Self {
+        Self {
+            script: Script {
+                link_type: libpcap::Linktype::ETHERNET,
+                frames,
+                statistics: Ok(None),
+            },
+            reads: 0,
+            batched_after: Vec::new(),
+            answer,
+        }
+    }
+}
+
+impl Frames for Batching {
+    fn link_type(&self) -> libpcap::Linktype {
+        self.script.link_type()
+    }
+
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>)) {
+        self.reads = self.reads.saturating_add(1);
+        self.script.read_buffer(each);
+    }
+
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
+        self.script.statistics()
+    }
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault> {
+        self.batched_after.push(self.reads);
+        self.answer.clone()
     }
 }
 
@@ -146,12 +191,24 @@ fn replay(capture: &mut impl Frames) -> (Vec<Observation>, Conclusion) {
         this_computer(),
         &special(),
         Duration::MAX,
-        &mut |event| {
-            events.push(event);
+        &mut |observations| {
+            events.extend(observations);
             true
         },
     );
     (events, end)
+}
+
+fn frame_lengths(capture: &mut impl Frames) -> Vec<usize> {
+    let mut lengths = Vec::new();
+    let mut is_reading = true;
+    while is_reading {
+        capture.read_buffer(&mut |next| match next {
+            Next::Frame { bytes, .. } => lengths.push(bytes.len()),
+            Next::Idle | Next::Finished | Next::Failed(_) => is_reading = false,
+        });
+    }
+    lengths
 }
 
 fn peers(events: &[Observation]) -> Peers {
@@ -271,12 +328,7 @@ fn the_kernel_filter_counts_fragments_as_the_reader_does() {
     let recording = Recording::of(&frames, 0);
     assert_eq!(summary(&peers(&replay(&mut recording.open()).0)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let kept = iter::from_fn(|| match capture.next_frame() {
-        Next::Frame { bytes, .. } => Some(bytes.len()),
-        Next::Idle | Next::Finished | Next::Failed(_) => None,
-    })
-    .collect::<Vec<_>>();
-    assert_eq!(kept, [1514]);
+    assert_eq!(frame_lengths(&mut capture), [1514]);
 }
 
 fn counted(events: &[Observation]) -> (u64, u64) {
@@ -678,20 +730,16 @@ fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
     assert_eq!(syns(replay(&mut capture).0), read);
     let mut counting = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let kept = iter::from_fn(|| match counting.next_frame() {
-        Next::Frame { .. } => Some(()),
-        Next::Idle | Next::Finished | Next::Failed(_) => None,
-    })
-    .count();
     assert_eq!(
-        kept, 3,
+        frame_lengths(&mut counting).len(),
+        3,
         "the kernel keeps every IPv6 SYN, as it keeps every IPv6 datagram, and the reader drops the console's own"
     );
 }
 
 #[test]
 fn writes_the_packet_lines_the_recording_format_shows() {
-    const FORMAT: &str = include_str!("../../../../docs/reference/recording-format.md");
+    const FORMAT: &str = include_str!("../../../../docs/development/recording-format.md");
     let recording = Recording::write(0);
     let (events, _) = replay(&mut recording.open());
     for index in [0, 1, 9] {
@@ -711,7 +759,7 @@ fn fails_on_a_recording_that_is_cut_short() {
 }
 
 #[test]
-fn reports_statistics_when_they_are_due() {
+fn reports_statistics_when_they_are_due_in_the_letter_of_their_buffer() {
     let statistics = Statistics {
         received: 32,
         dropped: 0,
@@ -721,27 +769,88 @@ fn reports_statistics_when_they_are_due() {
         frames: vec![Next::Idle, Next::Idle],
         statistics: Ok(Some(statistics)),
     };
-    let mut events = Vec::new();
+    let mut letters = Vec::new();
     let end = run(
         &mut script,
         this_computer(),
         &special(),
         Duration::ZERO,
-        &mut |event| {
-            events.push(event);
+        &mut |observations| {
+            letters.push(observations);
             true
         },
     );
     assert_eq!(end, Conclusion::Finished);
     assert_eq!(
-        events,
+        letters,
         [
-            Observation::Idle,
-            Observation::Statistics(statistics),
-            Observation::Idle,
-            Observation::Statistics(statistics)
+            vec![Observation::Idle, Observation::Statistics(statistics)],
+            vec![Observation::Idle, Observation::Statistics(statistics)]
         ]
     );
+}
+
+#[test]
+fn sends_every_frame_of_one_read_buffer_as_one_letter_in_order() {
+    let recording = Recording::write(0);
+    let (expected, _) = replay(&mut recording.open());
+    let mut letters = Vec::new();
+    let end = run(
+        &mut recording.open(),
+        this_computer(),
+        &special(),
+        Duration::MAX,
+        &mut |observations| {
+            letters.push(observations);
+            true
+        },
+    );
+    assert_eq!(end, Conclusion::Finished);
+    assert!(expected.len() > 1, "the recording holds several frames");
+    assert_eq!(letters, [expected]);
+}
+
+#[test]
+fn copies_in_batches_once_from_the_first_frame_it_reads() {
+    let frame = || Next::Frame {
+        time: SystemTime::UNIX_EPOCH,
+        bytes: &[],
+    };
+    let mut batching = Batching::of(
+        vec![Next::Idle, Next::Idle, frame(), frame(), Next::Idle],
+        Ok(()),
+    );
+    let (events, end) = replay(&mut batching);
+    assert_eq!(end, Conclusion::Finished);
+    assert_eq!(batching.batched_after, [3]);
+    assert_eq!(
+        events,
+        [Observation::Idle, Observation::Idle, Observation::Idle]
+    );
+    let mut idle = Batching::of(vec![Next::Idle, Next::Idle], Ok(()));
+    assert_eq!(replay(&mut idle).1, Conclusion::Finished);
+    assert_eq!(idle.batched_after, [0_usize; 0]);
+}
+
+#[test]
+fn says_why_it_stops_when_it_cannot_copy_in_batches() {
+    let refusal = Fault::Npcap(NpcapError::Said(Message::new("no minimum copy")));
+    let frame = udp([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 3478), 20);
+    let mut batching = Batching::of(
+        vec![
+            Next::Frame {
+                time: SystemTime::UNIX_EPOCH,
+                bytes: frame.leak(),
+            },
+            Next::Idle,
+        ],
+        Err(refusal.clone()),
+    );
+    let (events, end) = replay(&mut batching);
+    assert_eq!(end, Conclusion::Failed(refusal));
+    assert_eq!(batching.batched_after, [1]);
+    assert_eq!(batching.reads, 1);
+    assert_eq!(events.len(), 1, "{events:?}");
 }
 
 #[test]
@@ -759,8 +868,8 @@ fn says_why_it_stops_when_the_kernel_statistics_cannot_be_read() {
         this_computer(),
         &special(),
         Duration::ZERO,
-        &mut |event| {
-            events.push(event);
+        &mut |observations| {
+            events.extend(observations);
             true
         },
     );
@@ -858,8 +967,8 @@ fn a_recording_has_no_kernel_statistics() {
         this_computer(),
         &special(),
         Duration::ZERO,
-        &mut |event| {
-            events.push(event);
+        &mut |observations| {
+            events.extend(observations);
             true
         },
     );
@@ -990,12 +1099,12 @@ fn reads_the_packets_of_an_adapter_without_ethernet() {
 #[test]
 fn says_once_how_a_capture_ended() {
     let mut events = Vec::new();
-    Reporter::new(|event| {
-        events.push(event);
+    Reporter::new(|observations| {
+        events.extend(observations);
         true
     })
     .report(|send| {
-        assert!(send(Observation::Idle));
+        assert!(send(vec![Observation::Idle]));
         Conclusion::Finished
     });
     assert_eq!(
@@ -1025,13 +1134,15 @@ fn says_a_capture_thread_panicked_without_a_reason() {
 fn says_a_capture_failed_when_its_thread_dies_without_an_end() {
     let (sender, receiver) = mpsc::channel();
     let outcome = panic::catch_unwind(move || {
-        let _reporter = Reporter::new(move |event| sender.send(event).is_ok());
+        let _reporter = Reporter::new(move |observations| sender.send(observations).is_ok());
         panic!("the capture thread dies");
     });
     outcome.expect_err("the capture thread dies");
     assert_eq!(
         receiver.try_iter().collect::<Vec<_>>(),
-        [Observation::Ended(Conclusion::Failed(Fault::Vanished))]
+        [vec![Observation::Ended(Conclusion::Failed(
+            Fault::Vanished
+        ))]]
     );
 }
 

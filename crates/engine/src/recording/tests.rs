@@ -6,8 +6,8 @@ use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::test_support::after_epoch;
-use crate::test_support::fixed;
+use crate::testing::after_epoch;
+use crate::testing::fixed;
 use etherparse::{IpDscp, IpEcn};
 use proptest::option;
 use proptest::prelude::*;
@@ -773,6 +773,7 @@ fn writes_and_reads_every_origin() {
             Origin::Console(Sharing::InternetConnectionSharing),
             "internet-connection-sharing",
         ),
+        (Origin::Console(Sharing::Forwarding), "forwarding"),
         (Origin::Chosen, "chosen"),
     ] {
         let entry = Entry::Started {
@@ -812,10 +813,10 @@ fn keeps_a_note_on_its_own_line() {
 
 #[test]
 fn cuts_a_note_at_the_longest_line() {
-    let kept = Note::new(&"a".repeat(16_351)).expect("a note");
-    assert_eq!(kept.to_string().len(), 16_351);
-    let cut = Note::new(&"a".repeat(16_352)).expect("a note");
-    assert_eq!(cut.to_string().len(), 16_351);
+    let kept = Note::new(&"a".repeat(LONGEST_NOTE)).expect("a note");
+    assert_eq!(kept.to_string().len(), LONGEST_NOTE);
+    let cut = Note::new(&"a".repeat(LONGEST_NOTE + 1)).expect("a note");
+    assert_eq!(cut.to_string().len(), LONGEST_NOTE);
     assert!(
         Entry::Note {
             time: at(1_793_999_534_000_000),
@@ -825,6 +826,18 @@ fn cuts_a_note_at_the_longest_line() {
         .len()
             <= LONGEST_LINE
     );
+}
+
+#[test]
+fn reads_back_a_note_cut_just_after_a_space() {
+    let note = Note::new(&format!("{} left", "a".repeat(LONGEST_NOTE - 1))).expect("a note");
+    assert_eq!(note.to_string(), "a".repeat(LONGEST_NOTE - 1));
+    let entry = Entry::Note {
+        time: at(1_793_999_534_000_000),
+        note,
+    };
+    let text = format!("{}\n{entry}\n", first_line());
+    assert_eq!(entries(text.as_bytes()).next(), Some(Ok(entry)));
 }
 
 #[test]
@@ -1089,6 +1102,7 @@ fn an_origin() -> impl Strategy<Value = Origin> {
         Just(Origin::ThisComputer),
         Just(Origin::Console(Sharing::MobileHotspot)),
         Just(Origin::Console(Sharing::InternetConnectionSharing)),
+        Just(Origin::Console(Sharing::Forwarding)),
         Just(Origin::Chosen),
     ]
 }

@@ -9,7 +9,7 @@ use sniffer_bindings::{
 use super::{
     adapter_list, hotspot, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
 };
-use crate::adapter::{choose, internet_address, list};
+use crate::adapter::{chosen, internet_address, list};
 use crate::devices::Hotspot;
 use crate::devices::NeighbourState;
 use crate::devices::Neighbours as _;
@@ -20,12 +20,19 @@ use crate::npcap::detect;
 fn reads_the_real_neighbour_table_once_with_npcap() {
     let loaded = detect().expect("Npcap loads");
     let adapters = list(&loaded).expect("the system lists its adapters");
-    let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
+    let internet = internet_address().expect("a route to the internet");
+    let route = adapters
+        .iter()
+        .find(|adapter| {
+            adapter
+                .addresses
+                .iter()
+                .any(|interface| IpAddr::V4(interface.address) == internet)
+        })
+        .expect("an adapter to the internet");
+    let adapter = chosen(&adapters, &route.id()).expect("the adapter to the internet");
     let reading = WindowsNeighbours.read(&adapter);
-    let rows = match reading.neighbour_table {
-        Ok(rows) => rows,
-        Err(problem) => panic!("the neighbour table reads: {}", problem.text()),
-    };
+    let rows = reading.neighbour_table.expect("the neighbour table reads");
     assert_ne!(rows, [], "the adapter has no neighbour");
     assert!(
         rows.iter().any(|row| row
@@ -38,7 +45,9 @@ fn reads_the_real_neighbour_table_once_with_npcap() {
         reading
             .own_hardware
             .iter()
-            .all(|hardware| *hardware != [0; 6])
+            .all(|hardware| *hardware != [0; 6]),
+        "an own hardware address is all zero: {:?}",
+        reading.own_hardware
     );
 }
 

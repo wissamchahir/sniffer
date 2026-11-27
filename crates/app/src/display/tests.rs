@@ -3,14 +3,14 @@ use std::net::Ipv4Addr;
 use sniffer_engine::adapter::{Absence, CaptureAdapter, Choice, Origin};
 use sniffer_engine::block::Subnet;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Run, RunNumber, Snapshot, Source};
+use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::message::Message;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
-use sniffer_engine::test_support::outdated_npcap;
-use sniffer_engine::watching::DeviceChoice;
+use sniffer_engine::testing::outdated_npcap;
 
 use super::capture;
 

@@ -5,7 +5,7 @@ use sniffer_engine::analysis::{Facts, Packet, Series, gather};
 use sniffer_engine::datagram::{Direction, Fragmentation, Header, Ports};
 use sniffer_engine::location::Location;
 use sniffer_engine::session::{Measurement, Owner};
-use sniffer_engine::test_support::recording_text::{
+use sniffer_engine::testing::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, line, locate, packet, packet_between, packet_with_header,
     recording,
 };
@@ -99,7 +99,10 @@ fn words_none_for_a_direction_without_sizes_or_gaps() {
         ),
         "{written}"
     );
-    assert!(written.contains("- Sent: 0 packets, 0 bytes; sizes none; gaps none\n"));
+    assert!(
+        written.contains("- Sent: 0 packets, 0 bytes; sizes none; gaps none\n"),
+        "{written}"
+    );
     for expected in [
         "- Sent lengths in bytes: none\n",
         "- Sent source ports: none\n",
@@ -223,27 +226,44 @@ fn words_how_often_each_length_and_port_occurs_in_each_direction() {
     }
 }
 
-#[test]
-fn words_how_the_recording_ended_and_each_peers_network() {
-    let peers = [
+fn a_relay_and_a_party_host() -> [String; 3] {
+    [
         line(0, STARTED),
         packet(1000, "sent", RELAY, 48),
         packet(1500, "sent", VOICE, 48),
-    ];
+    ]
+}
+
+#[test]
+fn words_how_the_recording_ended() {
+    let peers = a_relay_and_a_party_host();
     let written = report(&facts(&peers));
     assert!(
         written.contains(", 2 packets, stopped without its end line\n"),
         "{written}"
     );
-    assert!(
-        written.contains(
-            "### Peer 1: 185.56.65.1, unknown country, Rockstar Games (AS46555), Company\n"
-        )
-    );
-    assert!(written.contains("### Peer 2: 100.42.96.9, unknown country, Sony Interactive Entertainment (AS33353), Party host\n"));
     let mut cut = peers.to_vec();
     cut.push("1793999002.000000 sent".to_owned());
-    assert!(report(&facts(&cut)).contains(", 2 packets, cut short, its last line left out\n"));
+    let cut_report = report(&facts(&cut));
+    assert!(
+        cut_report.contains(", 2 packets, cut short, its last line left out\n"),
+        "{cut_report}"
+    );
+}
+
+#[test]
+fn words_each_peers_country_network_and_owner() {
+    let written = report(&facts(&a_relay_and_a_party_host()));
+    assert!(
+        written.contains(
+            "### Peer 1: 162.254.193.1, unknown country, Valve Corporation (AS32590), Company\n"
+        ),
+        "{written}"
+    );
+    assert!(
+        written.contains("### Peer 2: 100.42.96.9, unknown country, Sony Interactive Entertainment (AS33353), Party host\n"),
+        "{written}"
+    );
 }
 
 #[test]

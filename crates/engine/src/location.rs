@@ -15,7 +15,7 @@ use crate::lists::AS_PREFIX;
 
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
-pub(crate) use geofeed::{Geofeed, GeofeedBuilder, Stated};
+pub(crate) use geofeed::{Geofeed, GeofeedBuilder};
 pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 pub use zones::Zone;
@@ -43,7 +43,7 @@ impl AsNumber {
 
 impl fmt::Display for AsNumber {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}{}", AS_PREFIX, self.0)
+        write!(formatter, "{AS_PREFIX}{}", self.0)
     }
 }
 

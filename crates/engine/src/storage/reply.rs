@@ -1,8 +1,8 @@
 use std::sync::mpsc::{self, Receiver};
 
-use crate::database::{DatabaseError, DatabaseFailure};
 use crate::folders::FolderError;
 use crate::service::{Handle, Reply, Sink};
+use crate::storage::database::{DatabaseError, DatabaseFailure};
 
 use super::files::{FileFailure, Unopened};
 use super::notebook::EditError;
@@ -37,7 +37,7 @@ impl From<Unopened> for Problem {
                 Self::Failed(ProblemFailure::Unreadable)
             }
             Unopened::Database(error) => {
-                Self::Failed(ProblemFailure::Database(error.failure().clone()))
+                Self::Failed(ProblemFailure::Database(error.into_failure()))
             }
             Unopened::File(error) => Self::Failed(ProblemFailure::File(error)),
             Unopened::Foreign(name) => Self::Failed(ProblemFailure::Foreign(name)),

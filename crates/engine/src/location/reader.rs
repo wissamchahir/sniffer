@@ -186,10 +186,10 @@ impl MaxMindDatabase {
         layout: MaxMindLayout,
     ) -> Result<Self, GeoIpError> {
         let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
-        let found = reader.metadata().database_type.clone();
-        if found != expected {
+        let found = &reader.metadata().database_type;
+        if *found != expected {
             return Err(GeoIpError::WrongDatabase {
-                found: Message::new(found),
+                found: Message::new(found.clone()),
                 expected: Message::new(expected),
             });
         }
@@ -271,10 +271,10 @@ impl MaxMindDatabase {
         ))
     }
 
-    pub(super) fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
+    pub(super) fn within(&self, network: IpNetwork) -> Vec<AsNumber> {
         self.reader
             .opened()
-            .map_or_default(|opened| opened.within(cidr))
+            .map_or_default(|opened| opened.within(network))
     }
 }
 
@@ -329,10 +329,10 @@ impl Opened {
         }
     }
 
-    fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
+    fn within(&self, network: IpNetwork) -> Vec<AsNumber> {
         match self {
-            Self::Loaded(reader) => within(reader, cidr),
-            Self::Mapped(reader) => within(reader, cidr),
+            Self::Loaded(reader) => within(reader, network),
+            Self::Mapped(reader) => within(reader, network),
         }
     }
 }
@@ -468,11 +468,9 @@ where
     let networks = reader
         .networks(WithinOptions::default())
         .map_err(GeoIpError::unreadable)?;
-    let mut items = 0_usize;
     let mut records = 0_usize;
-    for network in networks {
-        items = items.saturating_add(1);
-        if items > limit {
+    for (seen, network) in networks.enumerate() {
+        if seen >= limit {
             return Err(GeoIpError::Loops);
         }
         if network.is_ok() {
@@ -515,17 +513,17 @@ where
         .ok()?
 }
 
-fn within<S>(reader: &Reader<S>, cidr: IpNetwork) -> Vec<AsNumber>
+fn within<S>(reader: &Reader<S>, network: IpNetwork) -> Vec<AsNumber>
 where
     S: AsRef<[u8]>,
 {
     reader
-        .within(cidr, WithinOptions::default())
+        .within(network, WithinOptions::default())
         .ok()
         .into_iter()
         .flatten()
-        .filter_map(|result| {
-            result
+        .filter_map(|lookup| {
+            lookup
                 .ok()?
                 .decode::<geoip2::Asn<'_>>()
                 .ok()??
@@ -548,8 +546,8 @@ mod tests {
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::location::{AsNumber, Country, NetworkName, Place, Zone};
-    use crate::test_support::Scratch;
-    use crate::test_support::fixtures::{
+    use crate::testing::Scratch;
+    use crate::testing::fixtures::{
         CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, CITIES_ZONES, COUNTRIES, NETWORKS,
         NETWORKS_V6,
     };

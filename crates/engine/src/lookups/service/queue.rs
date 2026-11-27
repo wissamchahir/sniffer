@@ -102,11 +102,11 @@ mod tests {
 
     use super::Queue;
     use crate::lookups::service::tests::{CONSOLE, GOOGLE};
-    use crate::test_support;
+    use crate::testing;
 
     #[test]
     fn keeps_waiting_addresses_in_the_order_they_become_due() {
-        let now = test_support::moment();
+        let now = testing::moment();
         let mut queue = Queue::default();
         assert!(queue.is_empty());
         assert_eq!(queue.next_time(), None);

@@ -7,8 +7,9 @@ use sniffer_engine::storage::SaveFailure;
 use sniffer_engine::watch::RecordingProgress;
 
 use super::general::{
-    ADAPTER_OPTION, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted, shown, start_failure,
-    still_running, stopped_text,
+    ADAPTER_OPTION, FILE_EXISTS, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted,
+    create_reason, packets_text, said, shown, shown_path, still_running, stopped_text,
+    unable_to_start,
 };
 use crate::command::{CommandOption, CommandText, SAVE_FLAG};
 
@@ -40,10 +41,10 @@ pub(crate) const ANALYSE_COMMAND: CommandText = CommandText {
         "sniffer analyse evening.recording --json",
     ],
 };
-pub(crate) const NO_RECORDING_FILE: &str = "Name a new file to record to.";
-pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "Name the recording to analyse.";
-const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";
-const FILE_EXISTS: &str = "the file already exists";
+pub(crate) const NO_RECORDING_FILE: &str = "record takes one new file to record to.";
+pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "analyse takes one recording to read.";
+const DRIVE_CANNOT_HOLD: &str =
+    "this drive can't hold it, so free space or name a file on another drive";
 
 pub(crate) fn save_failure(failure: &SaveFailure) -> String {
     match failure {
@@ -56,7 +57,7 @@ pub(crate) fn save_failure(failure: &SaveFailure) -> String {
 pub(crate) fn recording_to(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "Recording to {path}: {}, {}{}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
-        counted(recording.progress.datagrams, "packet", "packets"),
+        packets_text(recording.progress.datagrams),
         counted(recording.progress.notes, "note", "notes"),
         leaving(recording.left_behind),
         Marker::VARIANTS
@@ -70,7 +71,7 @@ pub(crate) fn recording_to(path: &str, recording: &RecordingProgress) -> String 
 pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "\nSaved {} and {} to {path}{}.",
-        counted(recording.progress.datagrams, "packet", "packets"),
+        packets_text(recording.progress.datagrams),
         counted(recording.progress.notes, "note", "notes"),
         leaving(recording.left_behind)
     )
@@ -79,7 +80,7 @@ pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
 fn leaving(left_behind: u64) -> String {
     match left_behind {
         0 => String::new(),
-        count => format!(", leaving {} behind", counted(count, "packet", "packets")),
+        count => format!(", leaving {} behind", packets_text(count)),
     }
 }
 
@@ -96,16 +97,14 @@ pub(crate) fn numbers_unsaved(saved: &str, failure: &SaveFailure) -> String {
 
 pub(crate) fn recording_error(error: &RecordingError) -> String {
     match error {
-        RecordingError::Create { path, reason } => {
-            format!("Sniffer couldn't create {path}: {}", reason.text())
-        }
-        RecordingError::Start(start_error) => {
+        RecordingError::Create { path, kind, reason } => {
             format!(
-                "Sniffer couldn't start its {} thread: {}",
-                start_error.thread,
-                start_failure(&start_error.failure)
+                "Sniffer couldn't create {}: {}",
+                shown_path(path),
+                create_reason(*kind, &said(reason))
             )
         }
+        RecordingError::Start(start_error) => unable_to_start(start_error),
         RecordingError::Stopped(stopped) => stopped_text(stopped),
         RecordingError::StillRunning(thread) => still_running(thread),
         RecordingError::Failed(failure) => recording_failure(failure),
@@ -115,7 +114,7 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
 pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
     format!(
         "Sniffer couldn't write the recording: {}",
-        failure.reason.text()
+        said(&failure.reason)
     )
 }
 
@@ -140,7 +139,7 @@ pub(crate) fn read_error(error: &ReadError) -> String {
             format!("The recording names run {named} while no run is open.")
         }
         ReadError::Failed(reason) => {
-            format!("The recording can't be read: {}", shown(reason.text()))
+            format!("The recording can't be read: {}", shown(&said(reason)))
         }
     }
 }
@@ -173,9 +172,18 @@ mod tests {
         assert_eq!(
             recording_error(&RecordingError::Create {
                 path: "full.recording".to_owned(),
+                kind: io::ErrorKind::StorageFull,
                 reason: Message::new("the disk is full"),
             }),
             "Sniffer couldn't create full.recording: the disk is full"
+        );
+        assert_eq!(
+            recording_error(&RecordingError::Create {
+                path: "taken.recording".to_owned(),
+                kind: io::ErrorKind::AlreadyExists,
+                reason: Message::new("Cannot create a file when that file already exists."),
+            }),
+            "Sniffer couldn't create taken.recording: the file already exists, so name a file that doesn't exist yet"
         );
         assert_eq!(
             recording_error(&RecordingError::Start(StartError {
@@ -248,9 +256,12 @@ mod tests {
         let failures = [
             (
                 SaveFailure::DriveCannotHold,
-                "this drive cannot hold the save",
+                "this drive can't hold it, so free space or name a file on another drive",
             ),
-            (SaveFailure::AlreadyExists, "the file already exists"),
+            (
+                SaveFailure::AlreadyExists,
+                "the file already exists, so name a file that doesn't exist yet",
+            ),
             (
                 SaveFailure::Other(io::Error::other("the disk is full")),
                 "the disk is full",

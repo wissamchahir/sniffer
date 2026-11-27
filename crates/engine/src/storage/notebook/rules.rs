@@ -1,5 +1,5 @@
-use crate::database::{Database, DatabaseError, DatabaseRefusal, Row, Value};
 use crate::hiding::{Rule, RuleBook, RuleId, RuleKind, Target};
+use crate::storage::database::{Database, DatabaseError, DatabaseRefusal, Row, Value};
 
 use super::{EditError, read};
 

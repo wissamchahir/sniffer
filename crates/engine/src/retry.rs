@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 const FIRST_RETRY_DELAY: Duration = Duration::from_mins(1);
-const LONGEST_RETRY_DELAY: Duration = Duration::from_hours(6);
+pub(crate) const LONGEST_RETRY_DELAY: Duration = Duration::from_hours(6);
 
 pub(crate) fn delay(streak: u32) -> Duration {
     FIRST_RETRY_DELAY
@@ -25,11 +25,11 @@ mod tests {
     use std::time::Duration;
 
     use super::not_before;
-    use crate::test_support;
+    use crate::testing;
 
     #[test]
     fn waits_for_the_later_of_its_own_backoff_and_the_server() {
-        let now = test_support::moment().instant;
+        let now = testing::moment().instant;
         let minute = Duration::from_mins(1);
         let hour = Duration::from_hours(1);
         assert_eq!(not_before(now, minute, None), now + minute);

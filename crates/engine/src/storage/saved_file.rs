@@ -47,6 +47,11 @@ impl SavedFile {
         self.save_on(&Disk, bytes)
     }
 
+    #[cfg(any(test, feature = "testing"))]
+    pub fn save_cut_short(&self, bytes: &[u8]) -> Result<(), SaveFailure> {
+        self.save_on(&CutShort, bytes)
+    }
+
     fn save_on(&self, disk: &impl Steps, bytes: &[u8]) -> Result<(), SaveFailure> {
         write_through(&self.path, self.policy, disk, bytes).map_err(|error| match self.policy {
             Policy::Replace => SaveFailure::Other(error),
@@ -72,6 +77,21 @@ impl Steps for Disk {
             Policy::Replace => replace(part, target),
             Policy::KeepExisting => fs::hard_link(part, target),
         }
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+struct CutShort;
+
+#[cfg(any(test, feature = "testing"))]
+impl Steps for CutShort {
+    fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+        Disk.write(file, bytes.get(..bytes.len() / 2).unwrap_or_default())?;
+        Err(io::Error::from(ErrorKind::StorageFull))
+    }
+
+    fn publish(&self, part: &Path, target: &Path, policy: Policy) -> io::Result<()> {
+        Disk.publish(part, target, policy)
     }
 }
 

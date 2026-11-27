@@ -154,10 +154,9 @@ pub(super) fn is_looked_up(lookups: &Lookups, addresses: &[IpAddr]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::net::IpAddr;
     use std::slice;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::mpsc::{self, Receiver};
+    use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -167,7 +166,6 @@ mod tests {
     use crate::capturing::{CaptureState, Capturing, Command, Source};
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
-    use crate::line::{Pinger, Reply};
     use crate::lock::Recovered as _;
     use crate::message::Message;
     use crate::service::Cause;
@@ -175,22 +173,12 @@ mod tests {
     use crate::session::{EveryAddressUnlisted, Numbers, Session};
     use crate::sniffer::Sniffer;
     use crate::storage::Problem;
-    use crate::test_support;
-    use crate::test_support::{
-        GOOGLE, ManualClock, Opening, TestCapture, TestEngine, reply_after, wi_fi,
+    use crate::testing;
+    use crate::testing::{
+        GOOGLE, ManualClock, Opening, ScriptedPinger, TestCapture, TestEngine, wi_fi,
     };
 
     const STEADY_DELAY: Duration = Duration::from_millis(14);
-
-    #[derive(Debug)]
-    struct HeldPinger(Mutex<Receiver<()>>);
-
-    impl Pinger for HeldPinger {
-        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            self.0.lock().recovered().recv().unwrap_or_default();
-            reply_after(target, Some(STEADY_DELAY))
-        }
-    }
 
     fn is_never_interrupted() -> bool {
         false
@@ -295,7 +283,7 @@ mod tests {
         let (release, held) = mpsc::channel();
         let sniffer = TestEngine::default()
             .capturing(one_pc())
-            .pinging(HeldPinger(Mutex::new(held)))
+            .pinging(ScriptedPinger::steady().held_until(held))
             .build()
             .expect("the services start");
         assert_eq!(
@@ -306,7 +294,7 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(test_support::until(&sniffer.changes, || sniffer
+        assert!(testing::until(&sniffer.changes, || sniffer
             .capture
             .read(Capturing::is_settled)));
         assert_eq!(
@@ -348,7 +336,7 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(test_support::until(&sniffer.changes, || {
+        assert!(testing::until(&sniffer.changes, || {
             sniffer.capture().peer_count == 1
         }));
         assert_eq!(
@@ -465,7 +453,7 @@ mod tests {
         assert!(sniffer.capture.has_sent(Command::Choose(missing.clone())));
         assert!(sniffer.capture.has_sent(Command::CheckNpcap));
         release.send(()).expect("the first Npcap check continues");
-        assert!(test_support::until(&sniffer, || {
+        assert!(testing::until(&sniffer, || {
             let capture = sniffer.capture();
             capture.choice == missing && !matches!(capture.source, Source::Unchecked)
         }));

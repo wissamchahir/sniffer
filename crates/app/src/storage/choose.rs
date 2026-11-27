@@ -1,9 +1,9 @@
 use std::io::Write;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{Edit, SettingValue, has_words};
-use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, DEVICE_FLAG, Host, MIRROR_FLAG, Options, chosen_format, options,

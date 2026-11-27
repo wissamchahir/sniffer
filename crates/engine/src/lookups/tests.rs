@@ -17,8 +17,8 @@ use crate::network::{Network, Unplugged};
 use crate::service::Sink;
 use crate::source::{Source, Sourced};
 use crate::special::{PublicAddress, Registry};
-use crate::test_support;
-use crate::test_support::GOOGLE;
+use crate::testing;
+use crate::testing::GOOGLE;
 
 const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
 const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
@@ -29,7 +29,7 @@ const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
 const SERVER_FAILED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 168);
 
 fn at() -> SystemTime {
-    test_support::clock()
+    testing::clock()
 }
 
 fn kept_answer<T>(answer: Settled<T>) -> SettledAnswer<T> {
@@ -354,10 +354,12 @@ fn types_and_hides_each_peer_by_what_its_lookups_answered() {
     assert_eq!(typed.organization.as_deref(), Some("Example Mobile"));
     let waiting = lists.observe(UNASKED, &answered);
     for peer in [&waiting, &lists.observe(FAILED, &answered)] {
-        assert!(matches!(
-            peer.classification,
-            Classification::Provisional(_)
-        ));
+        assert!(
+            matches!(peer.classification, Classification::Provisional(_)),
+            "{}: {:?}",
+            peer.address,
+            peer.classification
+        );
     }
     let mut book = RuleBook::default();
     let rule = RuleId(1);

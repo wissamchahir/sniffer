@@ -163,7 +163,7 @@ mod tests {
     use std::borrow::Cow;
     use std::mem;
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{Rows, is_blank, records};
