@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
+use unicode_width::UnicodeWidthStr as _;
 
 use super::{process, shown_or_empty};
 use crate::table;
@@ -160,11 +161,8 @@ fn fitted(rows: &[Row<'_>], now: SystemTime, width: Option<usize>) -> Vec<String
                     .collect()
             }),
         );
-        let is_fitting = width.is_none_or(|present_width| {
-            lines
-                .iter()
-                .all(|line| line.chars().count() <= present_width)
-        });
+        let is_fitting = width
+            .is_none_or(|present_width| lines.iter().all(|line| line.width() <= present_width));
         let next_turn = columns.iter().filter_map(|column| column.drop_turn).min();
         match next_turn {
             Some(turn) if !is_fitting => columns.retain(|column| column.drop_turn != Some(turn)),

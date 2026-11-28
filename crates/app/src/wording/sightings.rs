@@ -6,6 +6,7 @@ use sniffer_engine::hops::HopTrail;
 use sniffer_engine::rates::Factors;
 use sniffer_engine::session::State;
 use sniffer_engine::source::Sourced;
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::command::{COLUMNS_FLAG, SAVE_FLAG};
 
@@ -108,10 +109,18 @@ pub(crate) fn seen_before_count(count: Option<u64>) -> String {
 }
 
 pub(crate) fn cut(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
+    if text.width() <= width {
         return text.to_owned();
     }
-    let mut kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    let room = width.saturating_sub(ELLIPSIS.width().unwrap_or(1));
+    let mut columns = 0_usize;
+    let mut kept: String = text
+        .chars()
+        .take_while(|letter| {
+            columns = columns.saturating_add(letter.width().unwrap_or(0));
+            columns <= room
+        })
+        .collect();
     kept.push(ELLIPSIS);
     kept
 }

@@ -151,6 +151,63 @@ fn shows_eight_columns_with_both_rates_in_one_cell_a_short_age_and_cut_names() {
 }
 
 #[test]
+fn cuts_a_label_of_wide_characters_to_the_columns_of_its_heading() {
+    let mut row = player(
+        IpAddr::V4(Ipv4Addr::new(81, 2, 69, 160)),
+        "British Telecommunications Limited",
+        3,
+        2,
+    );
+    row.label = Some("\u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}".repeat(4));
+    let sightings = Sightings {
+        rows: vec![row],
+        ..Sightings::default()
+    };
+    let frame = watch_frame(&sightings, players_table(&Shown::default(), None));
+    assert_eq!(
+        table_lines(&frame)
+            .last()
+            .map(|line| line.rsplit("  ").next()),
+        Some(Some(
+            "\u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}\u{6771}\u{4eac}\u{2026}"
+        )),
+        "seven wide characters and the ellipsis fill 15 of the label's 16 columns"
+    );
+}
+
+#[test]
+fn drops_the_label_when_its_wide_characters_pass_the_terminal_width() {
+    let mut row = player(
+        IpAddr::V4(Ipv4Addr::new(81, 2, 69, 160)),
+        "British Telecommunications Limited",
+        3,
+        2,
+    );
+    row.label = Some("\u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}".to_owned());
+    let sightings = Sightings {
+        rows: vec![row],
+        ..Sightings::default()
+    };
+    let shown = Shown::default();
+    let fitting = watch_frame(&sightings, players_table(&shown, Some(104)));
+    assert_eq!(
+        table_lines(&fitting),
+        [
+            "State  Address      Country  Network                   Packets/s    Last packet  Seen before  Label",
+            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            \u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}",
+        ]
+    );
+    let one_column_short = watch_frame(&sightings, players_table(&shown, Some(103)));
+    assert_eq!(
+        table_lines(&one_column_short),
+        [
+            "State  Address      Country  Network                   Packets/s    Last packet  Seen before",
+            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4",
+        ]
+    );
+}
+
+#[test]
 fn drops_label_process_seen_before_network_and_last_packet_in_that_order_as_the_terminal_narrows() {
     let mut row = player(documentation(7), "Virgin Media Limited", 12, 11);
     row.label = Some("Friend".to_owned());
