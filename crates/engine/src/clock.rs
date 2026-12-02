@@ -90,6 +90,10 @@ impl Clock {
         }
     }
 
+    pub(crate) fn reading_at(&self, instant: Instant) -> Duration {
+        self.reading(self.time_at(instant).unwrap_or(SystemTime::UNIX_EPOCH))
+    }
+
     pub(crate) fn freeze(&mut self, reading: Duration) {
         let elapsed = self.elapsed_at_last().max(reading);
         let reference = self.reference();

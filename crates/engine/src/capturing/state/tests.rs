@@ -1,4 +1,7 @@
+mod charts;
+
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Instant;
 
 use crate::VariantArray as _;
 use crate::adapter::{CaptureAdapter, Choice, ListFailure, Origin};
@@ -559,7 +562,12 @@ fn starts_the_other_process_count_and_the_hardware_check_again_with_a_new_run() 
     capturing.start();
     assert!(capturing.is_on_this_computer());
     assert_eq!(
-        capturing.captured_from(RunNumber(1), &datagram(Direction::Sent), None),
+        capturing.captured_from(
+            RunNumber(1),
+            &datagram(Direction::Sent),
+            None,
+            Instant::now()
+        ),
         None
     );
     capturing.choose_device(DeviceChoice::Device([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]));

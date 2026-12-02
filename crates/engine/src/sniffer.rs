@@ -19,6 +19,7 @@ use crate::capturing::{
     Adapters, CaptureService, Capturing, Command, Handled, PauseAnswer, ResumeAnswer, Snapshot,
     StartAnswer, StartRefusal,
 };
+use crate::charts::{Charts, Packets, Timeline};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
@@ -193,6 +194,28 @@ impl Sniffer {
     #[must_use]
     pub fn capture(&self) -> Snapshot {
         self.capture.read(Capturing::snapshot)
+    }
+
+    #[must_use]
+    pub fn charts(&self) -> Charts {
+        let now = self.now().instant;
+        Charts {
+            packets: self.capture.read(|capturing| capturing.packet_seconds(now)),
+            players: self
+                .session
+                .as_ref()
+                .map(|handle| handle.read(|session| session.player_seconds(now))),
+        }
+    }
+
+    #[must_use]
+    pub fn peer_seconds(&self, address: IpAddr) -> Option<Timeline<Packets>> {
+        self.capture.read(|capturing| {
+            capturing
+                .peers()
+                .get(address)
+                .map(|peer| peer.seconds.kept())
+        })
     }
 
     #[must_use]

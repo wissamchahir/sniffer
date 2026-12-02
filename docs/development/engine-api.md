@@ -111,6 +111,17 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - A tie between two peak seconds keeps the earlier one.
 - Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64.
 - `HopTrail` is live only and never stored in history.
+- Each peer keeps its packets received and sent in each second of capture time for its latest `charts::PEER_SECONDS`, and `Sniffer::peer_seconds` reads them as a `Timeline`.
+- A peer's seconds move only when it sends or receives, so a peer who left keeps them as they were, and a return adds the quiet seconds between, up to the limit.
+
+## Charts
+
+`Sniffer::charts` reads the capture's packets received and sent in each second, and the session's joined players in each second, each for its latest `charts::SESSION_SECONDS`.
+Each `Timeline` ends at its clock's current second, so a quiet second counts no packets and keeps the players of the second before.
+Capture time follows the session model's clock rule: it runs from the first packet of each run and stops at a pause, so a pause adds no seconds and a resume goes on from where it stopped.
+The capture's clock and the session's clock each hear only the packets the peer table keeps.
+The players are the count `Lobby.players` gives, and `players` is `None` without session numbers.
+A new capture starts every timeline over.
 
 ## Saving the peer table
 

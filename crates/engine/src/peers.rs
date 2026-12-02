@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use foldhash::{HashMap, HashSet};
 
+use crate::charts::{PEER_SECONDS, Packets, Second, Series};
 use crate::datagram::Datagram;
 use crate::devices::Devices;
 pub use crate::gaps::{Gaps, Ring};
@@ -153,6 +154,7 @@ pub struct Peer {
     pub address: IpAddr,
     pub flow: Flow,
     pub last_packet: SystemTime,
+    pub seconds: Series<Packets, PEER_SECONDS>,
 }
 
 impl Peer {
@@ -161,6 +163,7 @@ impl Peer {
             address: datagram.remote,
             flow: Flow::starting(&datagram),
             last_packet: datagram.time,
+            seconds: Series::default(),
         };
         peer.add(datagram);
         peer
@@ -201,6 +204,15 @@ impl Peers {
             self.chunks.push(Arc::from(mem::take(&mut self.newest)));
         }
         Admission::Kept { is_new: true }
+    }
+
+    pub fn count_second(&mut self, datagram: &Datagram, second: Second) {
+        let position = self.positions.get(&datagram.remote).copied();
+        if let Some(peer) = position.and_then(|known| self.peer_mut(known)) {
+            peer.seconds.change(second, Packets::default(), |packets| {
+                packets.count(datagram.direction);
+            });
+        }
     }
 
     fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
@@ -333,6 +345,10 @@ impl Default for Roster {
 impl Roster {
     pub(crate) fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
         self.peers.name_process(address, process);
+    }
+
+    pub(crate) fn count_second(&mut self, datagram: &Datagram, second: Second) {
+        self.peers.count_second(datagram, second);
     }
 
     pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {

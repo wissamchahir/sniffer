@@ -8,6 +8,7 @@ pub mod block;
 mod cache;
 pub mod capture;
 pub mod capturing;
+pub mod charts;
 pub mod check;
 mod clock;
 mod connectivity;
