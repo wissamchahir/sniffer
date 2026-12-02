@@ -1,12 +1,13 @@
 use crate::assets::Icon;
 use crate::peers::Status;
 use crate::search::Query;
+use crate::selection::Click;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
+    Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -394,9 +395,12 @@ pub(crate) fn row(
                     other.hover(move |style| style.bg(tokens.hover))
                 })
                 .children(cells)
-                .on_click(context.listener(move |shell, _, window, shell_context| {
-                    shell.select(address, window, shell_context);
-                }))
+                .on_click(context.listener(
+                    move |shell, event: &ClickEvent, window, shell_context| {
+                        let click = Click::of(event.modifiers(), shell_context);
+                        shell.click_row(address, click, window, shell_context);
+                    },
+                ))
                 .on_mouse_down(
                     MouseButton::Right,
                     context.listener(

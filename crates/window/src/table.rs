@@ -1,13 +1,14 @@
 use crate::filters::Filters;
 use crate::peers::{self, Column, Sort, Status};
 use crate::search::Query;
+use crate::selection::Click;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Role, ScrollEvent, Stateful, Window, div, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::storage::NotebookFile;
@@ -554,9 +555,12 @@ pub(crate) fn row(
                 other.hover(move |style| style.bg(tokens.hover))
             })
             .children(band(layout, across, [left, middle]))
-            .on_click(context.listener(move |shell, _, window, shell_context| {
-                shell.select(address, window, shell_context);
-            }))
+            .on_click(
+                context.listener(move |shell, event: &ClickEvent, window, shell_context| {
+                    let click = Click::of(event.modifiers(), shell_context);
+                    shell.click_row(address, click, window, shell_context);
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 context.listener(

@@ -22,6 +22,7 @@ mod peers;
 mod picker;
 mod saved;
 mod search;
+mod selection;
 mod settings;
 mod shell;
 mod sidebar;

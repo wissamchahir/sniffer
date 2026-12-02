@@ -16,6 +16,7 @@ use crate::peers::{self, Column, Sort};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
+use crate::selection::{Click, Selection};
 use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
@@ -76,7 +77,7 @@ pub(crate) struct Shell {
     command_search: Entity<InputState>,
     list_name: Entity<InputState>,
     lists_area: Area,
-    selected: Option<IpAddr>,
+    selected: Option<Selection>,
     sort: Option<Sort>,
     pins: Pins,
     focus: FocusHandle,
@@ -330,7 +331,7 @@ impl Shell {
                 self.open_columns(context);
             }
             Command::Copy => {
-                if let Some(address) = self.selected {
+                if let Some(address) = self.selected() {
                     context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
                 }
             }
@@ -407,7 +408,7 @@ impl Shell {
     fn step(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
         let order = self.order(context);
         let place = self
-            .selected
+            .selected()
             .and_then(|selected| order.iter().position(|address| *address == selected));
         let next = match place {
             None => order.first(),
@@ -706,8 +707,32 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        self.show_selection(Selection::one(address), window, context);
+    }
+
+    pub(crate) fn click_row(
+        &mut self,
+        address: IpAddr,
+        click: Click,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let order = self.order(context);
+        match Selection::after_click(self.selected.clone(), address, click, &order) {
+            Some(selection) => self.show_selection(selection, window, context),
+            None => self.close_details(window, context),
+        }
+    }
+
+    fn show_selection(
+        &mut self,
+        selection: Selection,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
         self.save_all(context);
-        self.selected = Some(address);
+        let address = selection.focus();
+        self.selected = Some(selection);
         let notebook = self.engine.notebook().ok();
         let text = |texts: Option<&BTreeMap<IpAddr, String>>| {
             texts
@@ -730,46 +755,39 @@ impl Shell {
     }
 
     pub(crate) fn toggle_list(&self, name: &str, context: &Context<'_, Self>) {
-        let Some(peer) = self.selected else {
+        let Some(peers) = self.selected.as_ref().map(Selection::peers) else {
             return;
         };
         let Ok(list) = ListName::parse(name) else {
             return;
         };
-        let is_on = self.engine.notebook().is_ok_and(|notebook| {
-            notebook
-                .lists
-                .get(&peer)
-                .is_some_and(|lists| lists.contains(name))
-        });
-        let edit = if is_on {
-            Edit::RemoveFromList {
-                list,
-                peers: BTreeSet::from([peer]),
-            }
+        let edit = if self.are_all_on(&peers, name) {
+            Edit::RemoveFromList { list, peers }
         } else {
-            Edit::AddToList {
-                list,
-                peers: BTreeSet::from([peer]),
-            }
+            Edit::AddToList { list, peers }
         };
         self.submit(edit, context);
     }
 
+    fn are_all_on(&self, peers: &BTreeSet<IpAddr>, name: &str) -> bool {
+        self.engine.notebook().is_ok_and(|notebook| {
+            peers.iter().all(|peer| {
+                notebook
+                    .lists
+                    .get(peer)
+                    .is_some_and(|lists| lists.contains(name))
+            })
+        })
+    }
+
     fn add_to_new_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(peer) = self.selected else {
+        let Some(peers) = self.selected.as_ref().map(Selection::peers) else {
             return;
         };
         let name = self.fields.new_list.read(context).value();
         match ListName::parse(&name) {
             Ok(list) => {
-                self.submit(
-                    Edit::AddToList {
-                        list,
-                        peers: BTreeSet::from([peer]),
-                    },
-                    context,
-                );
+                self.submit(Edit::AddToList { list, peers }, context);
                 self.fields
                     .new_list
                     .update(context, |input, input_context| {
@@ -789,7 +807,7 @@ impl Shell {
     }
 
     fn save(&self, field: Field, context: &Context<'_, Self>) {
-        let Some(peer) = self.selected else {
+        let Some(peer) = self.selected() else {
             return;
         };
         let Ok(notebook) = self.engine.notebook() else {
@@ -842,7 +860,13 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.select(address, window, context);
+        if !self
+            .selected
+            .as_ref()
+            .is_some_and(|selection| selection.contains(address))
+        {
+            self.select(address, window, context);
+        }
         self.overlay = Some(Overlay::Row(Menu { address, position }));
         context.notify();
     }
@@ -1088,16 +1112,14 @@ impl Shell {
     }
 
     fn choices(&self, address: IpAddr) -> Vec<Choice> {
-        let joined = self
-            .engine
-            .notebook()
-            .ok()
-            .and_then(|notebook| notebook.lists.get(&address).cloned())
-            .unwrap_or_default();
+        let peers = self
+            .selected
+            .as_ref()
+            .map_or_else(|| BTreeSet::from([address]), Selection::peers);
         let lists = self.engine.lists().iter().map(|list| {
             let name = list.name.text().to_owned();
             Choice::List {
-                is_on: joined.contains(&name),
+                is_on: self.are_all_on(&peers, &name),
                 name,
             }
         });
@@ -1495,8 +1517,7 @@ impl Shell {
             .iter()
             .zip(range)
             .map(|(&row, place)| {
-                let is_selected =
-                    matches!(row, Row::Person(address) if Some(address) == self.selected);
+                let is_selected = matches!(row, Row::Person(address) if self.is_selected(address));
                 saved::row(
                     &saved,
                     (row, place),
@@ -1529,7 +1550,7 @@ impl Shell {
                     .sightings
                     .rows
                     .get(index)
-                    .is_some_and(|sighting| Some(sighting.address) == self.selected);
+                    .is_some_and(|sighting| self.is_selected(sighting.address));
                 let peer = Peer {
                     view,
                     index,
@@ -1559,16 +1580,22 @@ impl Shell {
     fn tokens(&self) -> Tokens {
         Tokens::of(self.appearance(), self.choices.accent)
     }
+
+    pub(crate) fn selected(&self) -> Option<IpAddr> {
+        self.selected.as_ref().map(Selection::focus)
+    }
+
+    fn is_selected(&self, address: IpAddr) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|selection| selection.contains(address))
+    }
 }
 
 #[cfg(test)]
 impl Shell {
     pub(crate) fn engine_mut(&mut self) -> &mut Engine {
         &mut self.engine
-    }
-
-    pub(crate) fn selected(&self) -> Option<IpAddr> {
-        self.selected
     }
 
     pub(crate) fn pinned(&self) -> usize {
@@ -1594,7 +1621,8 @@ impl Render for Shell {
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
         let current = self.engine.view();
-        let details = self.selected.map(|address| {
+        let details = self.selected.as_ref().map(|selection| {
+            let address = selection.focus();
             let in_capture = current.and_then(|known| {
                 known
                     .sightings
@@ -1615,6 +1643,7 @@ impl Render for Shell {
                     has_city: is_city_shown(&self.engine),
                     notebook: self.engine.notebook(),
                     lists: self.engine.lists(),
+                    peers: selection.peers(),
                     fields: &self.fields,
                     icon_side,
                 },

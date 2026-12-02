@@ -12,6 +12,7 @@ use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{ListColor, NotebookFile, Problem, SavedList};
 use sniffer_engine::text;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -116,6 +117,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) has_city: bool,
     pub(crate) notebook: Result<&'shell NotebookFile, Problem>,
     pub(crate) lists: &'shell [SavedList],
+    pub(crate) peers: BTreeSet<IpAddr>,
     pub(crate) fields: &'shell Fields,
     pub(crate) icon_side: f32,
 }
@@ -372,11 +374,14 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
             .child(Input::new(input).aria_label(name).appearance(false))
             .into_any_element()
     };
-    let address = shown.address;
-    let joined = notebook.lists.get(&address);
     let toggles = shown.lists.iter().zip(0..).map(|(list, place)| {
         let name = list.name.text();
-        let is_on = joined.is_some_and(|lists| lists.contains(name));
+        let is_on = shown.peers.iter().all(|peer| {
+            notebook
+                .lists
+                .get(peer)
+                .is_some_and(|lists| lists.contains(name))
+        });
         list_toggle(
             (name, list.color, place),
             is_on,
