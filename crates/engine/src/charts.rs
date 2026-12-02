@@ -54,6 +54,12 @@ impl<T: Copy> Timeline<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until {
+    Now(Second),
+    LastPacket,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Charts {
     pub packets: Timeline<Packets>,
@@ -142,6 +148,27 @@ impl<T: Copy, const LIMIT: usize> Series<T, LIMIT> {
         let excess = values.len().saturating_sub(LIMIT);
         values.drain(..excess);
         Timeline { last: end, values }
+    }
+}
+
+impl<const LIMIT: usize> Series<Packets, LIMIT> {
+    pub(crate) fn busiest_received(&self, until: Until, seconds: usize) -> u32 {
+        let Some(last) = self.last() else {
+            return 0;
+        };
+        let end = match until {
+            Until::Now(now) => now.max(last),
+            Until::LastPacket => last,
+        };
+        let span = u64::try_from(seconds.saturating_sub(1)).unwrap_or(u64::MAX);
+        let from = end.0.saturating_sub(span);
+        self.values
+            .iter()
+            .zip(self.first.0..)
+            .filter(|(_, second)| *second >= from)
+            .map(|(packets, _)| packets.received)
+            .max()
+            .unwrap_or_default()
     }
 }
 

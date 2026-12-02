@@ -1,4 +1,4 @@
-use super::{PEER_SECONDS, Packets, SESSION_SECONDS, Second, Series, Timeline};
+use super::{PEER_SECONDS, Packets, SESSION_SECONDS, Second, Series, Timeline, Until};
 use crate::datagram::Direction;
 use crate::testing;
 
@@ -123,4 +123,23 @@ fn measurements_names_the_seconds_each_chart_keeps() {
         testing::measurement("Seconds a peer's chart keeps"),
         u64::try_from(PEER_SECONDS).ok()
     );
+}
+
+#[test]
+fn finds_the_busiest_received_second_in_the_span_a_chart_shows() {
+    let mut series = Short::default();
+    for (second, received) in [(10_u64, 5_u32), (11, 2), (13, 3)] {
+        for _ in 0_u32..received {
+            count(&mut series, second, Direction::Received);
+        }
+    }
+    for _ in 0_u32..9 {
+        count(&mut series, 12, Direction::Sent);
+    }
+    assert_eq!(series.busiest_received(Until::LastPacket, 4), 5);
+    assert_eq!(series.busiest_received(Until::LastPacket, 3), 3);
+    assert_eq!(series.busiest_received(Until::Now(Second(14)), 4), 3);
+    assert_eq!(series.busiest_received(Until::Now(Second(40)), 4), 0);
+    assert_eq!(series.busiest_received(Until::Now(Second(12)), 4), 5);
+    assert_eq!(Short::default().busiest_received(Until::LastPacket, 4), 0);
 }

@@ -19,7 +19,7 @@ use crate::capturing::{
     Adapters, CaptureService, Capturing, Command, Handled, PauseAnswer, ResumeAnswer, Snapshot,
     StartAnswer, StartRefusal,
 };
-use crate::charts::{Charts, Packets, Timeline};
+use crate::charts::{Charts, Packets, Timeline, Until};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
@@ -215,6 +215,21 @@ impl Sniffer {
                 .peers()
                 .get(address)
                 .map(|peer| peer.seconds.kept())
+        })
+    }
+
+    #[must_use]
+    pub fn busiest_received(&self, rows: &[(IpAddr, Until)], seconds: usize) -> u32 {
+        self.capture.read(|capturing| {
+            let peers = capturing.peers();
+            rows.iter()
+                .filter_map(|&(address, until)| {
+                    peers
+                        .get(address)
+                        .map(|peer| peer.seconds.busiest_received(until, seconds))
+                })
+                .max()
+                .unwrap_or_default()
         })
     }
 

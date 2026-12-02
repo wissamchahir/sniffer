@@ -2,7 +2,7 @@ use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::capture::Observation;
-use crate::charts::Packets;
+use crate::charts::{PEER_SECONDS, Packets, Until};
 use crate::datagram::Datagram;
 use crate::recording::{self, Entry};
 use crate::session::numbers::tests::REPORT;
@@ -96,6 +96,22 @@ fn charts_every_kept_packet_and_the_players_of_a_replay() {
         .peer_seconds(RECONNECTER.into())
         .expect("the peer has seconds");
     assert_eq!(peer, charts.packets);
+    let busiest = peer.values.iter().map(|second| second.received).max();
+    let unknown = IpAddr::from(Ipv4Addr::new(192, 0, 2, 1));
+    assert_eq!(
+        Some(sniffer.busiest_received(
+            &[
+                (RECONNECTER.into(), Until::LastPacket),
+                (unknown, Until::LastPacket)
+            ],
+            PEER_SECONDS
+        )),
+        busiest
+    );
+    assert_eq!(
+        sniffer.busiest_received(&[(unknown, Until::LastPacket)], PEER_SECONDS),
+        0
+    );
     let players = charts.players.expect("the session counts players");
     assert_eq!(players.last, charts.packets.last);
     assert_eq!(players.values.len(), charts.packets.values.len());
