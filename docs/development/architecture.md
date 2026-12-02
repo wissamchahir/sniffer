@@ -61,11 +61,16 @@ A row's status shows only by its text color in Everyone and Hidden, where a left
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
+A Command or Ctrl click adds a row to the selection or takes it off, and a Shift click selects every row between the focused row and the clicked one, in `crates/window/src/selection.rs`.
+The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.
 While the details are open and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
-Saved lists All saved and one entry for each list in the notebook, each with the number of people in it.
+Saved lists All saved and each list from `Sniffer::saved_lists` in the user's order, each with its mark in the list's color and the number of people in it.
+The plus beside Saved and the palette's New list open a name field in `crates/window/src/lists.rs`, and Enter or Add list makes an empty list.
+Right-clicking a list in the sidebar opens Rename, Move up, Move down, the six list colors and Delete.
+Delete asks first, says how many people the list holds and says that they keep their labels, notes and other lists.
 A Saved view lists its people under Here now, for an address the open capture holds as joined, and Not here for the rest, with labelled people first.
 Without session numbers, every address in the open capture counts as here now.
 Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
@@ -83,7 +88,7 @@ A Saved view's header holds Import and Export, which use the system's Open and S
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
-The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, every view and page, and each Settings category.
+The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, New list, every view and page, and each Settings category.
 Every word typed must be in a command's name, the arrows move the choice, Enter runs it and Escape closes the palette.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows, and on a Mac the menu bar holds the same commands.
