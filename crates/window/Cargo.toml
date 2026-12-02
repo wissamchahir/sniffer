@@ -10,6 +10,7 @@ publish.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui-component = "=0.12.0"
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["font-kit", "runtime_shaders"] }
+strum = { version = "=0.28.0", features = ["derive"] }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }

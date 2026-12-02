@@ -16,6 +16,12 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 `npcap::NpcapLibrary` can only come from a successful detection, so no `wpcap.dll` call runs before Sniffer has loaded the Npcap it found.
 `CaptureSystem::detect_npcap` hands the capture service the `LoadedCapture` that lists the adapters and opens captures, so neither can run before a detection succeeds.
 
+## The window
+
+`sniffer-window` draws every control itself with GPUI and gpui-component.
+`crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
+The window follows the system's light or dark appearance.
+
 ## The engine stays one crate
 
 `lists`, `storage` and `capturing` sit in one dependency cycle with most of the engine, so none of them can move into its own crate without a redesign.

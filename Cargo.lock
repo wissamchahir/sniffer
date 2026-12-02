@@ -6063,6 +6063,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "sniffer-engine",
+ "strum",
 ]
 
 [[package]]

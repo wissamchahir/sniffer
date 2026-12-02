@@ -7,21 +7,19 @@
 mod shell;
 #[cfg(test)]
 mod tests;
+mod tokens;
 mod wording;
 
 use gpui::{
-    App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowOptions, point, px,
-    size,
+    App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowHandle,
+    WindowOptions, point, px, size,
 };
 use gpui_component::{Root, TitleBar};
 use shell::Shell;
 
-fn prepare(app: &mut App) {
+fn open(app: &mut App) -> Result<WindowHandle<Root>> {
     gpui_component::init(app);
-}
-
-fn open(app: &mut App) -> Result<()> {
-    prepare(app);
+    app.text_system().add_fonts(tokens::fonts())?;
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
@@ -33,12 +31,12 @@ fn open(app: &mut App) -> Result<()> {
         window_min_size: Some(size(px(1080.0), px(680.0))),
         ..TitleBar::window_options()
     };
-    app.open_window(options, |window, application| {
-        let shell = application.new(|_| Shell);
+    let handle = app.open_window(options, |window, application| {
+        let shell = application.new(|context| Shell::new(window, context));
         application.new(|context| Root::new(shell, window, context))
     })?;
     app.activate(true);
-    Ok(())
+    Ok(handle)
 }
 
 fn main() {
