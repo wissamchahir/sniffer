@@ -16,6 +16,25 @@ use crate::testing::fixtures::{
 };
 use crate::testing::{INTERNET_PEER, PATIENCE};
 
+#[test]
+fn names_a_country_by_the_english_name_the_built_in_countries_give_its_code() {
+    let name = |code: &str| {
+        Country {
+            code: code.to_owned(),
+        }
+        .name()
+    };
+    assert_eq!(name("DE"), Some("Germany"));
+    assert_eq!(name("NL"), Some("The Netherlands"));
+    assert_eq!(name("BQ"), Some("Bonaire, Saint Eustatius and Saba"));
+    assert_eq!(
+        name("ZZ"),
+        None,
+        "the built-in countries' code for no country"
+    );
+    assert_eq!(name("QQ"), None, "a code no country has");
+}
+
 fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
     let location = locations.locate(Ipv4Addr::from(address));
     (

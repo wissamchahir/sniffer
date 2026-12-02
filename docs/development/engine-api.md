@@ -129,6 +129,8 @@ The engine reports a kind for every refusal and failure and never the words a pe
 
 Every value from a list or a lookup comes with a `source::Source`: an origin, which is a list's provider, RDAP or reverse DNS, and the `as_of` time the list or answer is from.
 A value no list or lookup matched is `None` and has no source.
+`Country::name` gives the English name that the built-in DB-IP Country Lite file holds for the country's code, whichever list gave the code.
+The engine reads the names from that file on the first call, and a code the file doesn't name has no name.
 `source::built_at()` is the build date written by `crates/engine/build.rs`, and it dates every built-in list.
 `Lists::zone(address)` gives the IANA zone of the GeoNames place nearest to the point DB-IP City Lite gives, and `Sniffer::local_time` reads that zone's clock through `Parts.zones`, which loads `icu.dll` on first use.
 
