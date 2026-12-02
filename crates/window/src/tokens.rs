@@ -201,8 +201,12 @@ impl Tokens {
     }
 }
 
+pub(crate) fn dot_pixels(scale: f32) -> f32 {
+    (ICON_SIDE * scale / ICON_DOTS).round().max(1.0)
+}
+
 pub(crate) fn icon_side(scale: f32) -> f32 {
-    (ICON_SIDE * scale / ICON_DOTS).round().max(1.0) * ICON_DOTS / scale
+    dot_pixels(scale) * ICON_DOTS / scale
 }
 
 pub(crate) fn tabular() -> FontFeatures {

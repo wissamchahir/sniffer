@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::flags::{self, Flag};
 use crate::parts;
 use crate::peers::Status;
 use crate::shell::Shell;
@@ -204,9 +205,10 @@ pub(crate) fn values(
     counted: Vec<(String, usize)>,
     filters: &Filters,
     tokens: Tokens,
-    icon_side: f32,
+    scale: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
+    let icon_side = tokens::icon_side(scale);
     let name = wording::field(field);
     let back = row(ElementId::Name("filter-back".into()), tokens)
         .debug_selector(|| format!("back {name}"))
@@ -242,6 +244,9 @@ pub(crate) fn values(
                 })
                 .draw(if is_on { tokens.accent } else { tokens.faint }, icon_side),
             )
+            .when(field == Field::Country, |country| {
+                country.child(flags::mark(Flag::named(&value), scale, tokens))
+            })
             .child(div().flex_1().min_w_0().truncate().child(value))
             .child(number(count.to_string(), tokens))
             .on_click(context.listener(move |shell, _, _, shell_context| {

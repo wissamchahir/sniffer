@@ -1,4 +1,5 @@
 use crate::filters::Filters;
+use crate::flags::{self, Flag};
 use crate::peers::{self, Column, Sort, Status};
 use crate::search::Query;
 use crate::selection::Click;
@@ -219,7 +220,7 @@ fn width(column: Column) -> f32 {
         Column::Network => 150.0,
         Column::Note => 200.0,
         Column::City | Column::Type => 100.0,
-        Column::Country => 120.0,
+        Column::Country => 152.0,
         Column::LastPacket | Column::SeenBefore => 94.0,
         Column::Received | Column::Sent | Column::ReceivedRate | Column::SentRate => 86.0,
         Column::Stayed => 70.0,
@@ -504,7 +505,7 @@ fn cell(column: Column, width: f32) -> Div {
 pub(crate) fn row(
     peer: &Peer<'_>,
     layout: &Layout,
-    across: f32,
+    (across, scale): (f32, f32),
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Option<Stateful<Div>> {
@@ -519,9 +520,17 @@ pub(crate) fn row(
                 let text = wording::cell(&column.value(sighting, status, peer.view.now));
                 let selector = format!("{} of {address}: {text}", wording::heading(column));
                 let color = ink(peer.place, status, column, tokens);
+                let flag = sighting
+                    .country
+                    .as_ref()
+                    .filter(|_| column == Column::Country)
+                    .map(|country| flags::mark(Flag::of(&country.code), scale, tokens));
                 cell(column, width)
                     .debug_selector(|| selector)
                     .when_some(color, Div::text_color)
+                    .when_some(flag, |marked, drawn| {
+                        marked.gap(px(tokens::GAP)).child(drawn)
+                    })
                     .child(div().min_w_0().truncate().child(text))
                     .into_any_element()
             })

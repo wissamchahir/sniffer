@@ -1465,7 +1465,12 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         match &self.place {
             Place::History => {
-                return pages::history(self.history.as_ref()?, self.engine.notebook().ok(), tokens);
+                return pages::history(
+                    self.history.as_ref()?,
+                    self.engine.notebook().ok(),
+                    window.scale_factor(),
+                    tokens,
+                );
             }
             Place::Devices => {
                 let chosen = self.engine.view()?.capture.device_choice;
@@ -1505,7 +1510,7 @@ impl Shell {
     pub(crate) fn saved_rows(
         &self,
         rows: &[Row],
-        (range, icon_side): (Range<usize>, f32),
+        (range, scale): (Range<usize>, f32),
         context: &Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let query = self.query(context);
@@ -1519,13 +1524,7 @@ impl Shell {
             .zip(range)
             .map(|(&row, place)| {
                 let is_selected = matches!(row, Row::Person(address) if self.is_selected(address));
-                saved::row(
-                    &saved,
-                    (row, place),
-                    is_selected,
-                    (tokens, icon_side),
-                    context,
-                )
+                saved::row(&saved, (row, place), is_selected, (tokens, scale), context)
             })
             .collect()
     }
@@ -1543,6 +1542,7 @@ impl Shell {
         let tokens = self.tokens();
         let layout = self.layout(window);
         let across = self.pins.across(&layout);
+        let scale = window.scale_factor();
         rows.get(range)
             .unwrap_or_default()
             .iter()
@@ -1558,7 +1558,7 @@ impl Shell {
                     place: &self.place,
                     is_selected,
                 };
-                table::row(&peer, &layout, across, tokens, context)
+                table::row(&peer, &layout, (across, scale), tokens, context)
             })
             .collect()
     }
@@ -1646,7 +1646,7 @@ impl Render for Shell {
                     lists: self.engine.lists(),
                     peers: selection.peers(),
                     fields: &self.fields,
-                    icon_side,
+                    scale: window.scale_factor(),
                 },
                 tokens,
                 context,
@@ -1827,7 +1827,7 @@ impl Render for Shell {
                         }),
                         &self.filters,
                         tokens,
-                        icon_side,
+                        window.scale_factor(),
                         context,
                     ),
                     None => filters::fields(&self.filters, tokens, icon_side, context),

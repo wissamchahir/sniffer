@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::flags::{self, Flag};
 use crate::peers::Status;
 use crate::search::Query;
 use crate::selection::Click;
@@ -268,8 +269,7 @@ pub(crate) fn table(
         count,
         context.processor(
             move |shell: &mut Shell, range: Range<usize>, window: &mut Window, row_context| {
-                let icon_side = tokens::icon_side(window.scale_factor());
-                shell.saved_rows(&rows, (range, icon_side), row_context)
+                shell.saved_rows(&rows, (range, window.scale_factor()), row_context)
             },
         ),
     )
@@ -303,7 +303,7 @@ pub(crate) fn row(
     saved: &Saved<'_>,
     (row, place): (Row, usize),
     is_selected: bool,
-    (tokens, icon_side): (Tokens, f32),
+    (tokens, scale): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let frame = div()
@@ -345,7 +345,7 @@ pub(crate) fn row(
                                 list.color.word()
                             );
                             Icon::List
-                                .draw(tokens.list(list.color), icon_side)
+                                .draw(tokens.list(list.color), tokens::icon_side(scale))
                                 .debug_selector(|| selector)
                         })
                         .collect(),
@@ -357,9 +357,16 @@ pub(crate) fn row(
                     | Column::Note => Vec::new(),
                 };
                 let selector = format!("{} of {address}: {text}", wording::saved_heading(column));
+                let flag = (column == Column::Country)
+                    .then(|| saved.sighting(address)?.country.as_ref())
+                    .flatten()
+                    .map(|country| flags::mark(Flag::of(&country.code), scale, tokens));
                 column
                     .sized(cell())
                     .debug_selector(|| selector)
+                    .when_some(flag, |marked, drawn| {
+                        marked.gap(px(tokens::GAP)).child(drawn)
+                    })
                     .when(column == Column::Address, |mono| {
                         mono.font_family(tokens::MONO)
                     })

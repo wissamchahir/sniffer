@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::flags::{self, Flag};
 use crate::picker::{self, Pick};
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
@@ -58,6 +59,7 @@ fn line(tokens: Tokens) -> Div {
 pub(crate) fn history(
     history: &History,
     notebook: Option<&NotebookFile>,
+    scale: f32,
     tokens: Tokens,
 ) -> Option<Stateful<Div>> {
     let again = history.met_again();
@@ -71,11 +73,11 @@ pub(crate) fn history(
             .rows
             .iter()
             .find(|sighting| sighting.address == address);
-        let country = sighting
-            .and_then(|found| found.country.as_ref())
-            .map_or_else(String::new, |country| {
-                country.name().unwrap_or(&country.code).to_owned()
-            });
+        let found_country = sighting.and_then(|found| found.country.as_ref());
+        let country = found_country.map_or_else(String::new, |country| {
+            country.name().unwrap_or(&country.code).to_owned()
+        });
+        let flag = found_country.map(|known| flags::mark(Flag::of(&known.code), scale, tokens));
         let title = notebook
             .and_then(|known| known.labels.get(&address))
             .map(|label| text::shown(label))
@@ -91,11 +93,14 @@ pub(crate) fn history(
             .debug_selector(|| selector)
             .child(
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap(px(tokens::GAP))
                     .w(px(COUNTRY_WIDTH))
-                    .truncate()
                     .text_color(tokens.muted)
-                    .child(country),
+                    .children(flag)
+                    .child(div().min_w_0().truncate().child(country)),
             )
             .child(
                 div()

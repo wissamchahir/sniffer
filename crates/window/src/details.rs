@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::flags::{self, Flag};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
@@ -119,7 +120,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) lists: &'shell [SavedList],
     pub(crate) peers: BTreeSet<IpAddr>,
     pub(crate) fields: &'shell Fields,
-    pub(crate) icon_side: f32,
+    pub(crate) scale: f32,
 }
 
 pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec<FactRow> {
@@ -219,7 +220,14 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
             let members: Vec<AnyElement> = rows
                 .iter()
                 .filter(|row| row.fact.section() == section)
-                .map(|row| fact(row, tokens))
+                .map(|row| {
+                    let flag = shown
+                        .sighting
+                        .and_then(|sighting| sighting.country.as_ref())
+                        .filter(|_| row.fact == Fact::Country)
+                        .map(|country| flags::mark(Flag::of(&country.code), shown.scale, tokens));
+                    fact(row, flag, tokens)
+                })
                 .collect();
             (!members.is_empty()).then(|| block(section, members, tokens))
         });
@@ -254,7 +262,7 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
             parts::icon_button(
                 wording::CLOSE_DETAILS,
                 Icon::WindowClose,
-                shown.icon_side,
+                tokens::icon_side(shown.scale),
                 tokens,
             )
             .on_click(context.listener(|shell, _, window, shell_context| {
@@ -314,7 +322,7 @@ fn block(section: Section, rows: Vec<AnyElement>, tokens: Tokens) -> Div {
         .children(rows)
 }
 
-fn fact(row: &FactRow, tokens: Tokens) -> AnyElement {
+fn fact(row: &FactRow, flag: Option<AnyElement>, tokens: Tokens) -> AnyElement {
     let name = wording::fact(row.fact);
     let value = row.value.clone();
     let selector = format!("Details {name}: {value}");
@@ -335,7 +343,14 @@ fn fact(row: &FactRow, tokens: Tokens) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().debug_selector(|| selector).child(value))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::GAP))
+                        .children(flag)
+                        .child(div().debug_selector(|| selector).child(value)),
+                )
                 .children(source.map(|text| {
                     let source_selector = format!("Source {name}: {text}");
                     div()
@@ -385,7 +400,7 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
         list_toggle(
             (name, list.color, place),
             is_on,
-            shown.icon_side,
+            tokens::icon_side(shown.scale),
             tokens,
             context,
         )

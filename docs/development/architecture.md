@@ -60,6 +60,11 @@ The limit of 3, the 240 pixels and the column widths are the maintainer's choice
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
+A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
+The window embeds one flag for each of the 250 codes DB-IP Country Lite answers, from the Sniffer Pixel set made from flag-icons, and its MIT License sits beside them in `crates/window/assets/flags`.
+A flag is 16 by 12 dots, as tall as an icon, and the window draws each dot on whole screen pixels at every display scale.
+A country with no flag shows the globe icon instead, and a peer with no country shows neither.
+The Country column is 152 pixels wide, the prototype's 120 plus the flag and its gap at 200 percent, so the name keeps the prototype's room.
 Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
 A Command or Ctrl click adds a row to the selection or takes it off, and a Shift click selects every row between the focused row and the clicked one, in `crates/window/src/selection.rs`.
 The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.

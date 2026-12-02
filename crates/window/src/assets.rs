@@ -1,3 +1,4 @@
+use crate::flags;
 use gpui::{AssetSource, Hsla, Result, SharedString, Svg, prelude::*, px, svg};
 use std::borrow::Cow;
 use strum::VariantArray;
@@ -31,6 +32,7 @@ pub(crate) enum Icon {
     ChevronRight,
     Close,
     Filter,
+    Globe,
     Unchecked,
     WindowClose,
     WindowMaximize,
@@ -74,6 +76,7 @@ impl Icon {
             Self::ChevronRight => "icons/solid/chevron-right.svg",
             Self::Close => "icons/solid/close.svg",
             Self::Filter => "icons/solid/filter.svg",
+            Self::Globe => "icons/solid/globe.svg",
             Self::Unchecked => "icons/solid/unchecked.svg",
             Self::WindowClose => "icons/window-close.svg",
             Self::WindowMaximize => "icons/window-maximize.svg",
@@ -109,6 +112,7 @@ impl Icon {
             Self::ChevronRight => include_bytes!("../assets/icons/solid/chevron-right.svg"),
             Self::Close => include_bytes!("../assets/icons/solid/close.svg"),
             Self::Filter => include_bytes!("../assets/icons/solid/filter.svg"),
+            Self::Globe => include_bytes!("../assets/icons/solid/globe.svg"),
             Self::Unchecked => include_bytes!("../assets/icons/solid/unchecked.svg"),
             Self::WindowClose => include_bytes!("../assets/icons/window-close.svg"),
             Self::WindowMaximize => include_bytes!("../assets/icons/window-maximize.svg"),
@@ -126,7 +130,8 @@ impl AssetSource for Assets {
         Ok(Icon::VARIANTS
             .iter()
             .find(|icon| icon.path() == path)
-            .map(|icon| Cow::Borrowed(icon.bytes())))
+            .map(|icon| Cow::Borrowed(icon.bytes()))
+            .or_else(|| flags::drawing(path).map(Cow::Owned)))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
