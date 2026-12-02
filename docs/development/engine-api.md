@@ -191,6 +191,7 @@ The engine stores each pair under its name and never reads its meaning, and `sni
 - `Sniffer::saved_lists` reads the saved lists in the user's order, and a list stays saved when it holds nobody.
   `Edit::MakeList` adds an empty list at the end, and `Edit::MoveList` moves a list to a new place.
 - Each saved list has a `ListColor`, a new list takes the next of the six in turn, and `Edit::ColorList` changes it.
+- `Edit::RenameList` renames a list and keeps its people, place and color.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.

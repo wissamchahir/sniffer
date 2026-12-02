@@ -208,6 +208,10 @@ pub enum Edit {
         list: ListName,
         color: ListColor,
     },
+    RenameList {
+        list: ListName,
+        to: ListName,
+    },
     Set(Vec<SettingValue>),
 }
 
@@ -347,6 +351,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         }
         Edit::ColorList { list, color } => {
             peer_lists::color(transaction_database, list, *color).map(Change::List)
+        }
+        Edit::RenameList { list, to } => {
+            peer_lists::rename(transaction_database, list, to).map(Change::List)
         }
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     })

@@ -683,6 +683,56 @@ fn gives_each_new_list_the_next_color_and_keeps_a_chosen_one_after_a_restart() {
     );
 }
 
+fn rename(sniffer: &Sniffer, from: &str, to: &str) -> Result<(), Problem> {
+    sniffer
+        .edit(Edit::RenameList {
+            list: list(from),
+            to: list(to),
+        })
+        .wait()
+}
+
+fn listed(sniffer: &Sniffer) -> Option<BTreeSet<String>> {
+    sniffer
+        .notebook_file()
+        .expect("the notebook reads")
+        .lists
+        .get(&FRIEND.into())
+        .cloned()
+}
+
+#[test]
+fn a_renamed_list_keeps_its_people_place_and_color_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::AddToList {
+            list: list("Friends"),
+            peer: FRIEND.into(),
+        },
+        Edit::MakeList(list("Crew")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(rename(&first, "Friends", "Mates"), Ok(()));
+    assert_eq!(list_names(&first), ["Mates", "Crew"]);
+    assert_eq!(listed(&first), Some(BTreeSet::from(["Mates".to_owned()])));
+    assert_eq!(rename(&first, "Mates", "Mates"), Ok(()));
+    assert_eq!(
+        rename(&first, "Mates", "Crew"),
+        Err(Problem::Edit(EditError::ListExists))
+    );
+    assert_eq!(
+        rename(&first, "Ghost", "Spirit"),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Mates", "Crew"]);
+    assert_eq!(list_colors(&second), [ListColor::Blue, ListColor::Amber]);
+    assert_eq!(listed(&second), Some(BTreeSet::from(["Mates".to_owned()])));
+}
+
 #[test]
 fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
     const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);

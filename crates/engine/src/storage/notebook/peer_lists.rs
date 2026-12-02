@@ -215,6 +215,44 @@ pub(crate) fn color(
     arranged(database)
 }
 
+pub(crate) fn rename(
+    database: &Database,
+    list: &ListName,
+    to: &ListName,
+) -> Result<Change, EditError> {
+    let old = Value::Text(list.text());
+    let new = Value::Text(to.text());
+    let is_saved = !read(
+        database,
+        "SELECT 1 FROM lists WHERE name = ?",
+        &[old],
+        |_row| Ok(()),
+    )?
+    .rows
+    .is_empty();
+    if !is_saved {
+        return Err(EditError::NoSuchList);
+    }
+    if list == to {
+        return arranged(database);
+    }
+    let copied = database
+        .prepare(
+            "INSERT OR IGNORE INTO lists(name, place, color) SELECT ?, place, color FROM lists WHERE name = ?",
+        )?
+        .run(&[new, old])?;
+    if copied == 0 {
+        return Err(EditError::ListExists);
+    }
+    database
+        .prepare("UPDATE members SET list = ? WHERE list = ?")?
+        .run(&[new, old])?;
+    database
+        .prepare("DELETE FROM lists WHERE name = ?")?
+        .run(&[old])?;
+    arranged(database)
+}
+
 fn insert(database: &Database, list: &ListName) -> Result<bool, EditError> {
     let held = read(database, "SELECT count(*) FROM lists", &[], |row| {
         row.required_integer(0)
