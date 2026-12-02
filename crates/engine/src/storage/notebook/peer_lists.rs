@@ -4,11 +4,53 @@ use std::net::IpAddr;
 use crate::storage::columns::address;
 use crate::storage::database::{Database, DatabaseError, DatabaseRefusal, Value};
 
+use crate::VariantArray;
+
 use super::{EditError, ListName, read};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub enum ListColor {
+    Blue,
+    Amber,
+    Violet,
+    Red,
+    Green,
+    Pink,
+}
+
+impl ListColor {
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Amber => "amber",
+            Self::Violet => "violet",
+            Self::Red => "red",
+            Self::Green => "green",
+            Self::Pink => "pink",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|color| color.word() == word)
+    }
+
+    fn after(count: usize) -> Self {
+        Self::VARIANTS
+            .get(count.checked_rem(Self::VARIANTS.len()).unwrap_or_default())
+            .copied()
+            .unwrap_or(Self::Blue)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedList {
     pub name: ListName,
+    pub color: ListColor,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,13 +70,15 @@ impl PeerLists {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let saved = read(
             database,
-            "SELECT name FROM lists ORDER BY place, name",
+            "SELECT name, color FROM lists ORDER BY place, name",
             &[],
             |row| {
                 let name = ListName::parse(&row.required_text(0)?)
                     .ok()
                     .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
-                Ok(SavedList { name })
+                let color = ListColor::parse(&row.required_text(1)?)
+                    .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::OtherType))?;
+                Ok(SavedList { name, color })
             },
         )?;
         let members = read(database, "SELECT list, address FROM members", &[], |row| {
@@ -57,9 +101,6 @@ impl PeerLists {
                     .entry(peer)
                     .or_default()
                     .insert(list.text().to_owned());
-                if !self.saved.iter().any(|saved| saved.name == list) {
-                    self.saved.push(SavedList { name: list });
-                }
             }
             Change::Removed { list, peer } => {
                 let is_empty = self.members.get_mut(&peer).is_some_and(|lists| {
@@ -104,14 +145,18 @@ impl PeerLists {
 }
 
 pub(crate) fn add(database: &Database, list: &ListName, peer: IpAddr) -> Result<Change, EditError> {
-    insert(database, list)?;
+    let is_new = insert(database, list)?;
     database
         .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
         .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
-    Ok(Change::Added {
-        list: list.clone(),
-        peer,
-    })
+    if is_new {
+        arranged(database)
+    } else {
+        Ok(Change::Added {
+            list: list.clone(),
+            peer,
+        })
+    }
 }
 
 pub(crate) fn remove(
@@ -156,13 +201,38 @@ pub(crate) fn place(database: &Database, list: &ListName, to: usize) -> Result<C
     arranged(database)
 }
 
-fn insert(database: &Database, list: &ListName) -> Result<bool, EditError> {
+pub(crate) fn color(
+    database: &Database,
+    list: &ListName,
+    color: ListColor,
+) -> Result<Change, EditError> {
     let count = database
+        .prepare("UPDATE lists SET color = ? WHERE name = ?")?
+        .run(&[Value::Text(color.word()), Value::Text(list.text())])?;
+    if count == 0 {
+        return Err(EditError::NoSuchList);
+    }
+    arranged(database)
+}
+
+fn insert(database: &Database, list: &ListName) -> Result<bool, EditError> {
+    let held = read(database, "SELECT count(*) FROM lists", &[], |row| {
+        row.required_integer(0)
+    })?;
+    let count = held
+        .rows
+        .first()
+        .and_then(|count| usize::try_from(*count).ok())
+        .unwrap_or_default();
+    let inserted = database
         .prepare(
-            "INSERT OR IGNORE INTO lists(name, place) SELECT ?, COALESCE(MAX(place) + 1, 0) FROM lists",
+            "INSERT OR IGNORE INTO lists(name, place, color) SELECT ?, COALESCE(MAX(place) + 1, 0), ? FROM lists",
         )?
-        .run(&[Value::Text(list.text())])?;
-    Ok(count > 0)
+        .run(&[
+            Value::Text(list.text()),
+            Value::Text(ListColor::after(count).word()),
+        ])?;
+    Ok(inserted > 0)
 }
 
 fn arranged(database: &Database) -> Result<Change, EditError> {

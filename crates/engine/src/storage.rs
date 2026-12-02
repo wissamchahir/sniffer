@@ -32,8 +32,8 @@ use files::Unopened;
 pub use history::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
-    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
-    PeerNotes, SavedList, SettingValue, TextKind, has_words,
+    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, ListName,
+    NonEmptyText, PeerNotes, SavedList, SettingValue, TextKind, has_words,
 };
 pub use notebook_file::{
     Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,

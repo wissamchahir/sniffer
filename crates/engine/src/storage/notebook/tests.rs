@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule,
-    hide, load, remove_rule,
+    Edit, EditError, ListColor, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply,
+    change_rule, hide, load, remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::Subnet;
@@ -515,7 +515,7 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
 }
 
 #[test]
-fn places_the_lists_of_a_layout_five_notebook_in_name_order_before_a_new_one() {
+fn places_and_colors_the_lists_of_a_layout_five_notebook_in_name_order_before_a_new_one() {
     let scratch = Scratch::new();
     let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
     for layout in &super::LAYOUTS[..5] {
@@ -538,9 +538,20 @@ fn places_the_lists_of_a_layout_five_notebook_in_name_order_before_a_new_one() {
         ),
         Ok(())
     );
+    let colored: Vec<(String, ListColor)> = opened(&upgraded)
+        .lists
+        .saved()
+        .iter()
+        .map(|saved| (saved.name.text().to_owned(), saved.color))
+        .collect();
     assert_eq!(
-        opened(&upgraded).lists.names().collect::<Vec<_>>(),
-        ["Crew", "Friends", "Watch", "Avoid"]
+        colored,
+        [
+            ("Crew".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Amber),
+            ("Watch".to_owned(), ListColor::Violet),
+            ("Avoid".to_owned(), ListColor::Red),
+        ]
     );
 }
 
@@ -554,15 +565,17 @@ fn skips_and_counts_a_bad_row_in_every_table() {
              INSERT INTO peers(address, label) VALUES ('not an address', 'Bad'); \
              INSERT INTO lists(name) VALUES ('Friends'); \
              INSERT INTO lists(name) VALUES (CAST(x'FF' AS TEXT)); \
+             INSERT INTO lists(name) VALUES (' '); \
+             INSERT INTO lists(name, color) VALUES ('Painted', 'plaid'); \
              INSERT INTO members(list, address) VALUES ('Friends', '203.0.113.7'); \
              INSERT INTO members(list, address) VALUES ('Friends', '-1'); \
              INSERT INTO rules(id, kind, value, note, is_on) VALUES (1, 'address', '203.0.113.7', NULL, 1); \
              INSERT INTO rules(id, kind, value, note, is_on) VALUES (2, 'colour', 'red', NULL, 1); \
              INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'FF' AS TEXT));",
         )
-        .expect("one bad row in each of the five tables");
+        .expect("bad rows in each of the five tables");
     let loaded = load(&database).expect("it reads the good rows");
-    assert_eq!(loaded.skipped, 5);
+    assert_eq!(loaded.skipped, 7);
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {

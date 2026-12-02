@@ -15,8 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, ImportMode, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
-    LastSave, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue,
-    StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
+    LastSave, ListColor, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure,
+    SettingValue, StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Choice};
@@ -627,6 +627,59 @@ fn makes_and_moves_lists_that_keep_their_order_after_a_restart() {
             .lists
             .get(&FRIEND.into()),
         Some(&BTreeSet::from(["Friends".to_owned()]))
+    );
+}
+
+fn list_colors(sniffer: &Sniffer) -> Vec<ListColor> {
+    sniffer
+        .saved_lists()
+        .expect("the lists read")
+        .into_iter()
+        .map(|saved| saved.color)
+        .collect()
+}
+
+#[test]
+fn gives_each_new_list_the_next_color_and_keeps_a_chosen_one_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::MakeList(list("Friends")),
+        Edit::AddToList {
+            list: list("Crew"),
+            peer: FRIEND.into(),
+        },
+        Edit::MakeList(list("Avoid")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(
+        list_colors(&first),
+        [ListColor::Blue, ListColor::Amber, ListColor::Violet]
+    );
+    assert_eq!(
+        first
+            .edit(Edit::ColorList {
+                list: list("Crew"),
+                color: ListColor::Green
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(
+        first
+            .edit(Edit::ColorList {
+                list: list("Ghost"),
+                color: ListColor::Red
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(
+        list_colors(&second),
+        [ListColor::Blue, ListColor::Green, ListColor::Violet]
     );
 }
 
