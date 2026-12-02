@@ -84,11 +84,11 @@ fn keeps_every_kind_of_change_across_a_reopen() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::AddToList {
             list: ListName::parse("Watch").expect("a list name"),
-            peer: STRANGER,
+            peers: BTreeSet::from([STRANGER]),
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "\\Device\\NPF_{D2C4A6E8-1B3D}",
@@ -168,7 +168,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::Label {
             peer: FRIEND.into(),
@@ -196,7 +196,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             &database,
             &Edit::RemoveFromList {
                 list: ListName::parse("Friends").expect("a list name"),
-                peer: FRIEND.into()
+                peers: BTreeSet::from([FRIEND.into()])
             }
         ),
         Ok(())
@@ -314,7 +314,7 @@ fn refuses_to_remove_a_peer_that_is_not_on_the_list() {
             &database,
             &Edit::RemoveFromList {
                 list: ListName::parse("Never").expect("a list name"),
-                peer: FRIEND.into()
+                peers: BTreeSet::from([FRIEND.into()])
             }
         ),
         Err(EditError::NotOnList)

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::env;
 use std::io::{self, Write as _};
 use std::net::IpAddr;
@@ -30,7 +31,7 @@ fn writes_and_waits_to_be_killed() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: IpAddr::from(FRIEND),
+            peers: BTreeSet::from([IpAddr::from(FRIEND)]),
         },
     ] {
         apply(&notebook, &edit).expect("the edit saves");

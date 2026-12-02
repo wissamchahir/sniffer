@@ -61,8 +61,14 @@ pub(crate) struct PeerLists {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
-    Added { list: ListName, peer: IpAddr },
-    Removed { list: ListName, peer: IpAddr },
+    Added {
+        list: ListName,
+        peers: BTreeSet<IpAddr>,
+    },
+    Removed {
+        list: ListName,
+        peers: BTreeSet<IpAddr>,
+    },
     Arranged(PeerLists),
 }
 
@@ -96,19 +102,23 @@ impl PeerLists {
 
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
-            Change::Added { list, peer } => {
-                self.members
-                    .entry(peer)
-                    .or_default()
-                    .insert(list.text().to_owned());
+            Change::Added { list, peers } => {
+                for peer in peers {
+                    self.members
+                        .entry(peer)
+                        .or_default()
+                        .insert(list.text().to_owned());
+                }
             }
-            Change::Removed { list, peer } => {
-                let is_empty = self.members.get_mut(&peer).is_some_and(|lists| {
-                    lists.remove(list.text());
-                    lists.is_empty()
-                });
-                if is_empty {
-                    self.members.remove(&peer);
+            Change::Removed { list, peers } => {
+                for peer in peers {
+                    let is_empty = self.members.get_mut(&peer).is_some_and(|lists| {
+                        lists.remove(list.text());
+                        lists.is_empty()
+                    });
+                    if is_empty {
+                        self.members.remove(&peer);
+                    }
                 }
             }
             Change::Arranged(lists) => *self = lists,
@@ -144,17 +154,23 @@ impl PeerLists {
     }
 }
 
-pub(crate) fn add(database: &Database, list: &ListName, peer: IpAddr) -> Result<Change, EditError> {
+pub(crate) fn add(
+    database: &Database,
+    list: &ListName,
+    peers: &BTreeSet<IpAddr>,
+) -> Result<Change, EditError> {
     let is_new = insert(database, list)?;
-    database
-        .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
-        .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
+    let mut statement =
+        database.prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?;
+    for peer in peers {
+        statement.run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
+    }
     if is_new {
         arranged(database)
     } else {
         Ok(Change::Added {
             list: list.clone(),
-            peer,
+            peers: peers.clone(),
         })
     }
 }
@@ -162,19 +178,19 @@ pub(crate) fn add(database: &Database, list: &ListName, peer: IpAddr) -> Result<
 pub(crate) fn remove(
     database: &Database,
     list: &ListName,
-    peer: IpAddr,
+    peers: &BTreeSet<IpAddr>,
 ) -> Result<Change, EditError> {
-    let count = database
-        .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
-        .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
-    if count == 0 {
-        Err(EditError::NotOnList)
-    } else {
-        Ok(Change::Removed {
-            list: list.clone(),
-            peer,
-        })
+    let mut statement = database.prepare("DELETE FROM members WHERE list = ? AND address = ?")?;
+    for peer in peers {
+        let count = statement.run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
+        if count == 0 {
+            return Err(EditError::NotOnList);
+        }
     }
+    Ok(Change::Removed {
+        list: list.clone(),
+        peers: peers.clone(),
+    })
 }
 
 pub(crate) fn make(database: &Database, list: &ListName) -> Result<Change, EditError> {

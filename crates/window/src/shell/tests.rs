@@ -10,6 +10,7 @@ use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::{self, FRIEND, Scratch, TestCapture};
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -167,7 +168,7 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
         window,
         vec![Edit::RemoveFromList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         }],
     );
     assert!(is_drawn(window, "Friends is empty"));

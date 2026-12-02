@@ -547,7 +547,7 @@ fn the_storage_service_refuses_to_take_a_peer_off_a_list_it_is_not_on() {
         Command::Edit(
             Edit::RemoveFromList {
                 list: ListName::parse("Never").expect("a list name"),
-                peer: FRIEND.into(),
+                peers: BTreeSet::from([FRIEND.into()]),
             },
             edit_reply,
         )
@@ -576,7 +576,7 @@ fn makes_and_moves_lists_that_keep_their_order_after_a_restart() {
     for edit in [
         Edit::AddToList {
             list: list("Friends"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::MakeList(list("Crew")),
         Edit::MakeList(list("Avoid")),
@@ -647,7 +647,7 @@ fn gives_each_new_list_the_next_color_and_keeps_a_chosen_one_after_a_restart() {
         Edit::MakeList(list("Friends")),
         Edit::AddToList {
             list: list("Crew"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::MakeList(list("Avoid")),
     ] {
@@ -708,7 +708,7 @@ fn a_renamed_list_keeps_its_people_place_and_color_after_a_restart() {
     for edit in [
         Edit::AddToList {
             list: list("Friends"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::MakeList(list("Crew")),
     ] {
@@ -741,11 +741,11 @@ fn a_deleted_list_is_gone_after_a_restart_and_its_people_keep_their_label_and_ot
         label("Friend"),
         Edit::AddToList {
             list: list("Friends"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::AddToList {
             list: list("Crew"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
     ] {
         assert_eq!(first.edit(edit).wait(), Ok(()));
@@ -769,6 +769,60 @@ fn a_deleted_list_is_gone_after_a_restart_and_its_people_keep_their_label_and_ot
             .as_deref(),
         Some("Friend")
     );
+}
+
+fn crew(sniffer: &Sniffer) -> Vec<IpAddr> {
+    sniffer
+        .notebook_file()
+        .expect("the notebook reads")
+        .lists
+        .into_iter()
+        .filter(|(_, names)| names.contains("Crew"))
+        .map(|(peer, _)| peer)
+        .collect()
+}
+
+#[test]
+fn adds_and_removes_several_peers_in_one_edit_or_none_of_them() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let other = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+    let stranger = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
+    let both = BTreeSet::from([FRIEND.into(), other]);
+    assert_eq!(
+        first
+            .edit(Edit::AddToList {
+                list: list("Crew"),
+                peers: both.clone(),
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(crew(&first), [FRIEND.into(), other]);
+    assert_eq!(
+        first
+            .edit(Edit::RemoveFromList {
+                list: list("Crew"),
+                peers: BTreeSet::from([FRIEND.into(), stranger]),
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NotOnList))
+    );
+    assert_eq!(crew(&first), [FRIEND.into(), other]);
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(crew(&second), [FRIEND.into(), other]);
+    assert_eq!(
+        second
+            .edit(Edit::RemoveFromList {
+                list: list("Crew"),
+                peers: both,
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(crew(&second), Vec::<IpAddr>::new());
+    assert_eq!(list_names(&second), ["Crew"]);
 }
 
 #[test]
@@ -889,11 +943,11 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::AddToList {
             list: ListName::parse("Watch").expect("a list name"),
-            peer: IpAddr::V6(FRIEND6),
+            peers: BTreeSet::from([IpAddr::V6(FRIEND6)]),
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "{D2C4A6E8-1B3D}",
@@ -981,7 +1035,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
     ] {
         storage.edit(edit).expect("the edit is saved");
@@ -1133,7 +1187,7 @@ fn a_check_reports_the_counts_its_import_then_makes() {
             },
             Edit::AddToList {
                 list: ListName::parse("Friends").expect("a list name"),
-                peer: FRIEND.into(),
+                peers: BTreeSet::from([FRIEND.into()]),
             },
         ] {
             storage.edit(edit).expect("the edit is saved");
@@ -1166,7 +1220,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
     storage
         .edit(Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         })
         .expect("the peer is on the list");
     let before = read_back(&storage);
@@ -1239,7 +1293,7 @@ fn adds_every_address_to_a_list_once_and_keeps_one_already_on_it() {
     storage
         .edit(Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         })
         .expect("the edit is saved");
     let friends = ListName::parse("Friends").expect("a list name");

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
@@ -106,7 +107,7 @@ fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr
         assert_eq!(
             storage.edit(Edit::AddToList {
                 list: ListName::parse(list).expect("a list name"),
-                peer: peer.into()
+                peers: BTreeSet::from([peer.into()])
             }),
             Ok(())
         );

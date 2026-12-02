@@ -6,6 +6,7 @@ use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::storage::{Edit, ListName, NonEmptyText};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 pub(crate) fn engine(capture: TestCapture) -> Engine {
@@ -115,7 +116,7 @@ pub(crate) fn note(peer: IpAddr, text: &str) -> Edit {
 pub(crate) fn listed(peer: IpAddr, name: &str) -> Edit {
     Edit::AddToList {
         list: ListName::parse(name).expect("a list name"),
-        peer,
+        peers: BTreeSet::from([peer]),
     }
 }
 

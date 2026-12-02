@@ -47,7 +47,7 @@ impl<Report> Merge<'_, Report> {
                     write_noted(database, noted, peer, Some(text))
                 }
                 Write::Join { peer, list } => {
-                    peer_lists::add(database, &list, peer).map(Change::List)
+                    peer_lists::add(database, &list, &BTreeSet::from([peer])).map(Change::List)
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;

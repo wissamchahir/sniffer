@@ -36,7 +36,7 @@ use sniffer_engine::storage::{
     Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, Problem, SavedFile, SettingValue,
 };
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
@@ -716,9 +716,15 @@ impl Shell {
                 .is_some_and(|lists| lists.contains(name))
         });
         let edit = if is_on {
-            Edit::RemoveFromList { list, peer }
+            Edit::RemoveFromList {
+                list,
+                peers: BTreeSet::from([peer]),
+            }
         } else {
-            Edit::AddToList { list, peer }
+            Edit::AddToList {
+                list,
+                peers: BTreeSet::from([peer]),
+            }
         };
         self.submit(edit, context);
     }
@@ -730,7 +736,13 @@ impl Shell {
         let name = self.fields.new_list.read(context).value();
         match ListName::parse(&name) {
             Ok(list) => {
-                self.submit(Edit::AddToList { list, peer }, context);
+                self.submit(
+                    Edit::AddToList {
+                        list,
+                        peers: BTreeSet::from([peer]),
+                    },
+                    context,
+                );
                 self.fields
                     .new_list
                     .update(context, |input, input_context| {

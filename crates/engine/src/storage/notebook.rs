@@ -193,11 +193,11 @@ pub enum Edit {
     },
     AddToList {
         list: ListName,
-        peer: IpAddr,
+        peers: BTreeSet<IpAddr>,
     },
     RemoveFromList {
         list: ListName,
-        peer: IpAddr,
+        peers: BTreeSet<IpAddr>,
     },
     MakeList(ListName),
     MoveList {
@@ -340,11 +340,11 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             *peer,
             text.as_ref().map(NonEmptyText::text),
         ),
-        Edit::AddToList { list, peer } => {
-            peer_lists::add(transaction_database, list, *peer).map(Change::List)
+        Edit::AddToList { list, peers } => {
+            peer_lists::add(transaction_database, list, peers).map(Change::List)
         }
-        Edit::RemoveFromList { list, peer } => {
-            peer_lists::remove(transaction_database, list, *peer).map(Change::List)
+        Edit::RemoveFromList { list, peers } => {
+            peer_lists::remove(transaction_database, list, peers).map(Change::List)
         }
         Edit::MakeList(list) => peer_lists::make(transaction_database, list).map(Change::List),
         Edit::MoveList { list, to } => {
