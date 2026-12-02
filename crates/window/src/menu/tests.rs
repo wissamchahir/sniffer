@@ -2,6 +2,7 @@ use crate::tests::{
     capturing, click, engine, engine_keeping, hearing, is_drawn, label, listed, refresh, save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use sniffer_engine::storage::{Edit, ListColor, ListName};
 use sniffer_engine::testing::Scratch;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -82,6 +83,25 @@ fn a_list_in_the_menu_adds_the_peer_then_removes_it(app: &mut TestAppContext) {
     click(window, "Menu Remove from Friends");
     refresh(&shell, window);
     assert_eq!(lists_of(&shell, window, RESOLVER), BTreeSet::new());
+}
+
+#[gpui::test]
+fn a_list_in_the_menu_shows_the_color_of_the_list(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(
+        &shell,
+        window,
+        vec![
+            listed(AWAY, "Friends"),
+            Edit::ColorList {
+                list: ListName::parse("Friends").expect("a list name"),
+                color: ListColor::Pink,
+            },
+        ],
+    );
+    right_click(window, ROW);
+    assert!(is_drawn(window, "Mark Friends pink"));
 }
 
 #[gpui::test]

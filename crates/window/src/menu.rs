@@ -1,10 +1,12 @@
+use crate::assets::Icon;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
+    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful, Svg,
     anchored, deferred, div, prelude::*, px,
 };
+use sniffer_engine::storage::ListColor;
 use std::net::IpAddr;
 
 #[cfg(test)]
@@ -16,7 +18,11 @@ const MENU_WIDTH: f32 = 240.0;
 pub(crate) enum Choice {
     Copy,
     Label,
-    List { name: String, is_on: bool },
+    List {
+        name: String,
+        color: ListColor,
+        is_on: bool,
+    },
     NewList,
     Hide,
 }
@@ -30,12 +36,23 @@ pub(crate) struct Menu {
 pub(crate) fn layer(
     menu: Menu,
     choices: Vec<Choice>,
-    tokens: Tokens,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let entries = choices.into_iter().zip(0_u64..).map(|(choice, order)| {
         let text = wording::choice(&choice);
-        entry(text, order, tokens).on_click(context.listener(
+        let mark = match &choice {
+            Choice::List { name, color, .. } => {
+                let selector = format!("Mark {name} {}", color.word());
+                Some(
+                    Icon::List
+                        .draw(tokens.list(*color), icon_side)
+                        .debug_selector(|| selector),
+                )
+            }
+            Choice::Copy | Choice::Label | Choice::NewList | Choice::Hide => None,
+        };
+        marked_entry(text, mark, order, tokens).on_click(context.listener(
             move |shell, _, window, shell_context| {
                 shell.choose_from_menu(menu.address, &choice, window, shell_context);
             },
@@ -100,6 +117,10 @@ pub(crate) fn popover(
 }
 
 pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
+    marked_entry(text, None, order, tokens)
+}
+
+fn marked_entry(text: String, mark: Option<Svg>, order: u64, tokens: Tokens) -> Stateful<Div> {
     let selector = format!("Menu {text}");
     div()
         .id(ElementId::NamedInteger("menu-entry".into(), order))
@@ -110,9 +131,11 @@ pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
         .flex()
         .items_center()
         .h(px(tokens::ITEM_HEIGHT))
+        .gap(px(tokens::GAP))
         .px(px(tokens::HEADER_INSET))
         .cursor_pointer()
         .hover(move |style| style.bg(tokens.hover))
         .focus_visible(move |style| style.bg(tokens.selected))
+        .children(mark)
         .child(div().min_w_0().truncate().child(text))
 }

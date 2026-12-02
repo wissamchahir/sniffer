@@ -1121,6 +1121,7 @@ impl Shell {
             Choice::List {
                 is_on: self.are_all_on(&peers, &name),
                 name,
+                color: list.color,
             }
         });
         let is_hidden = self.engine.view().is_some_and(|view| {
@@ -1777,9 +1778,12 @@ impl Render for Shell {
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
         let menu_layer = self.overlay.as_ref().map(|overlay| match overlay {
-            Overlay::Row(shown) => {
-                menu::layer(*shown, self.choices(shown.address), tokens, context)
-            }
+            Overlay::Row(shown) => menu::layer(
+                *shown,
+                self.choices(shown.address),
+                (tokens, icon_side),
+                context,
+            ),
             Overlay::Naming(naming, position) => {
                 lists::naming_layer((naming, *position), &self.list_name, tokens, context)
             }

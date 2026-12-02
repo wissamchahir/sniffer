@@ -411,8 +411,12 @@ pub(crate) fn choice(choice: &Choice) -> String {
     match choice {
         Choice::Copy => COPY_ADDRESS.to_owned(),
         Choice::Label => "Label".to_owned(),
-        Choice::List { name, is_on: false } => format!("Add to {}", text::shown(name)),
-        Choice::List { name, is_on: true } => format!("Remove from {}", text::shown(name)),
+        Choice::List {
+            name, is_on: false, ..
+        } => format!("Add to {}", text::shown(name)),
+        Choice::List {
+            name, is_on: true, ..
+        } => format!("Remove from {}", text::shown(name)),
         Choice::NewList => "Add to a new list".to_owned(),
         Choice::Hide => "Hide".to_owned(),
     }
