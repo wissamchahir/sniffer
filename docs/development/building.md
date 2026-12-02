@@ -11,6 +11,7 @@ On Windows it also needs the Visual C++ build tools for the linker, for x64 and 
 | Build for ARM64 Windows | `cargo build --release --target aarch64-pc-windows-msvc`    |
 | Build and sign both     | `.\crates\app\build-both.ps1`                               |
 | Run the tests           | `cargo test`                                                |
+| Run the window          | `cargo run -p sniffer-window --release`                     |
 | Build for profiling     | `cargo build --profile profiling --target x86_64-pc-windows-msvc` |
 
 `build-both.ps1` adds each Rust target with `rustup target add`, because Rust stops with "can't find crate for `core`" without it, then builds a locked release for each and runs `crates/app/sign.ps1` on each exe.
@@ -23,6 +24,7 @@ The `profiling` profile inherits `release` with full debug information, no strip
   Without it the exe imports `VCRUNTIME140.dll`, which Windows doesn't ship, so Sniffer would need the Visual C++ Redistributable.
 - `.cargo/config.toml` sets `registry.global-min-publish-age` to `3 days`, so Cargo skips a version that is newer.
   `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update CRATE --precise VERSION` overrides it for one crate.
+  On 2026-12-02, `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p gpui-pre --precise 0.3.15` locked `gpui-pre` 0.3.15 and `gpui-component` 0.12.0, which were two days old.
 
 ## What the build does
 
@@ -72,6 +74,9 @@ Keep the PFX and its password out of the repository.
 | <https://crates.io/crates/windows-collections> | The collection types the Windows bindings use, on Windows only |
 | <https://crates.io/crates/windows-bindgen> | Writing the Windows bindings, in their test and example only |
 | <https://crates.io/crates/proptest>        | Property tests of the parsers, in the tests only            |
+| <https://crates.io/crates/gpui-pre>        | Drawing the window on the GPU, with the GPUI that Zed is built on |
+| <https://crates.io/crates/gpui-pre-platform> | Starting GPUI on Windows or macOS without `cfg` of its own |
+| <https://crates.io/crates/gpui-component>  | The title bar, its window buttons and the theme that GPUI controls read |
 
 On 2026-11-19, with rustc 1.100.0 on the Windows 11 PC, five challengers for four jobs were measured and none replaced a crate.
 
@@ -95,4 +100,7 @@ The crate gets all 13 widths right, and it adds 20,880 bytes to a release binary
 ## On a Mac or Linux
 
 Every test that isn't Windows-only runs, and `sniffer` only prints that it runs on Windows 11 and exits with an error.
+`sniffer-window` builds and opens its window on a Mac, for development.
 Clippy checks the Windows-only code for the `x86_64-pc-windows-msvc` target, which needs no linker.
+It needs `llvm-rc` on the `PATH`, because GPUI's build script compiles the window's Windows manifest with it.
+Homebrew's `llvm` puts it in `/opt/homebrew/opt/llvm/bin`.

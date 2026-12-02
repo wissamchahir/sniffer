@@ -1,0 +1,56 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#![expect(
+    clippy::multiple_crate_versions,
+    reason = "gpui-pre and its own dependencies ask for several versions of the same crates"
+)]
+
+mod shell;
+#[cfg(test)]
+mod tests;
+mod wording;
+
+use gpui::{
+    App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
+};
+use gpui_component::{Root, TitleBar};
+use shell::Shell;
+
+fn prepare(app: &mut App) {
+    gpui_component::init(app);
+}
+
+fn open(app: &mut App) -> Result<()> {
+    prepare(app);
+    let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(wording::NAME.into()),
+            traffic_light_position: Some(point(px(14.0), px(15.0))),
+            ..TitleBar::title_bar_options()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(1080.0), px(680.0))),
+        ..TitleBar::window_options()
+    };
+    app.open_window(options, |window, application| {
+        let shell = application.new(|_| Shell);
+        application.new(|context| Root::new(shell, window, context))
+    })?;
+    app.activate(true);
+    Ok(())
+}
+
+fn main() {
+    gpui_platform::application().run(|app: &mut App| {
+        app.on_window_closed(|application, _| {
+            if application.windows().is_empty() {
+                application.quit();
+            }
+        })
+        .detach();
+        if open(app).is_err() {
+            app.quit();
+        }
+    });
+}

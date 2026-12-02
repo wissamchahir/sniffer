@@ -14,6 +14,7 @@ The `capture::tests` that replay a recording, the `libpcap::bindings` tests and 
 | A test names the error kind or the value it expects     | An `is_err()` alone passes on the wrong error                                                      |
 | No test checks only something trivial                   | A test fails when behavior a user sees breaks                                                      |
 | Every sentence the program shows comes from `wording/`  | `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal elsewhere            |
+| Every sentence the window shows comes from `wording.rs` | `every_sentence_the_window_shows_comes_from_wording` finds a sentence literal elsewhere in `crates/window` |
 | The engine builds no sentence a user reads              | `displays_only_the_values_a_file_or_a_format_holds`, `builds_no_error_or_message_from_words_of_its_own` and `keeps_the_code_of_every_io_error_instead_of_its_sentence` |
 | An engine failure holds values and never bare text      | `holds_text_in_a_failure_only_where_it_names_a_value` and `fails_with_a_type_and_never_with_bare_text` |
 | A relative link in the docs names a file that exists    | `every_relative_link_in_the_docs_names_a_file_that_exists` reads the docs, the README, `SECURITY.md` and `AGENTS.md` |
@@ -95,6 +96,7 @@ The lints themselves are in `Cargo.toml` under `[workspace.lints]` and in `clipp
 It can't ban Npcap's own send functions, which Windows loads by name, so a test reads the capture's source for them.
 `.cargo/config.toml` sets `CLIPPY_CONF_DIR` to the repository's root, so Clippy reads this `clippy.toml` even when a caller points elsewhere.
 `multiple_crate_versions` allows `syn` twice, because `strum_macros` asks for `syn` 2 while `serde_derive` and `thiserror-impl` ask for `syn` 3.
+`sniffer-window` expects `multiple_crate_versions`, because GPUI and its dependencies ask for several versions of the same crates.
 
 ## Fuzzing
 
