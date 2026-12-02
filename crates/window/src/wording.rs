@@ -123,6 +123,19 @@ pub(crate) fn heading(column: Column) -> &'static str {
     }
 }
 
+pub(crate) fn sorted_heading(column: Column, is_descending: Option<bool>) -> String {
+    let name = heading(column);
+    match is_descending {
+        None => name.to_owned(),
+        Some(true) => format!("{name} \u{2193}"),
+        Some(false) => format!("{name} \u{2191}"),
+    }
+}
+
+pub(crate) fn sort_by(column: Column) -> String {
+    format!("Sort by {}", heading(column))
+}
+
 pub(crate) fn cell(value: &Value) -> String {
     match value {
         Value::Blank => String::new(),

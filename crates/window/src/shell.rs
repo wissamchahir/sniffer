@@ -1,8 +1,9 @@
 use crate::bar;
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
+use crate::peers::{Column, Sort};
 use crate::sidebar::{self, Place};
-use crate::table::{self, Layout, Peer};
+use crate::table::{self, Layout, Peer, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{
     Context, Div, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*, px,
@@ -20,6 +21,7 @@ pub(crate) struct Shell {
     place: Place,
     lists: Vec<SharedString>,
     selected: Option<IpAddr>,
+    sort: Option<Sort>,
 }
 
 impl Shell {
@@ -59,6 +61,7 @@ impl Shell {
             place: Place::Everyone,
             lists: Vec::new(),
             selected: None,
+            sort: None,
         };
         shell.tokens().apply(shell.appearance, context);
         shell
@@ -66,6 +69,11 @@ impl Shell {
 
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
         self.place = place;
+        context.notify();
+    }
+
+    pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
+        self.sort = Sort::after_click(self.sort, column);
         context.notify();
     }
 
@@ -152,7 +160,16 @@ impl Render for Shell {
                 &self.place,
                 self.engine.unstarted(),
                 self.engine.view().and_then(|view| {
-                    table::table(view, &self.place, self.engine.places(), tokens, context)
+                    table::table(
+                        view,
+                        &Shown {
+                            place: &self.place,
+                            places: self.engine.places(),
+                            sort: self.sort,
+                        },
+                        tokens,
+                        context,
+                    )
                 }),
                 tokens,
             ));

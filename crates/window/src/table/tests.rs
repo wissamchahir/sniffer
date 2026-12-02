@@ -208,3 +208,42 @@ fn clicking_a_row_selects_its_peer(app: &mut TestAppContext) {
         Some(IpAddr::V4(LATE_LEAVER))
     );
 }
+
+fn in_order(window: &mut VisualTestContext, rows: [&'static str; 4]) -> bool {
+    let tops: Vec<f32> = rows.iter().map(|row| top(window, row)).collect();
+    tops.is_sorted()
+}
+
+#[gpui::test]
+fn clicking_a_number_heading_sorts_down_then_up_then_back(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    let player = "Address of 203.0.113.10: 203.0.113.10";
+    let late = "Address of 203.0.113.21: 203.0.113.21";
+    let early = "Address of 203.0.113.20: 203.0.113.20";
+    let unanswered = "Address of 203.0.113.30: 203.0.113.30";
+    click(window, "heading Sent");
+    assert!(is_drawn(window, "heading Sent \u{2193}"));
+    assert!(in_order(window, [unanswered, player, late, early]));
+    click(window, "heading Sent \u{2193}");
+    assert!(is_drawn(window, "heading Sent \u{2191}"));
+    assert!(in_order(window, [late, early, player, unanswered]));
+    click(window, "heading Sent \u{2191}");
+    assert!(is_drawn(window, "heading Sent"));
+    assert!(in_order(window, [player, late, early, unanswered]));
+}
+
+#[gpui::test]
+fn clicking_a_text_heading_sorts_up_first(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    click(window, "heading Address");
+    assert!(is_drawn(window, "heading Address \u{2191}"));
+    assert!(in_order(
+        window,
+        [
+            "Address of 203.0.113.10: 203.0.113.10",
+            "Address of 203.0.113.20: 203.0.113.20",
+            "Address of 203.0.113.21: 203.0.113.21",
+            "Address of 203.0.113.30: 203.0.113.30",
+        ]
+    ));
+}

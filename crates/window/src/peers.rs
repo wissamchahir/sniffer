@@ -1,4 +1,5 @@
 use crate::sidebar::Place;
+use crate::wording;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
@@ -157,6 +158,65 @@ impl Value {
     fn text(text: Option<&str>) -> Self {
         Self::Text(text.map(text::shown))
     }
+
+    fn key(&self) -> Key {
+        let number = |amount: Option<u64>| {
+            amount.map_or(Key::Missing, |known| Key::Number(u128::from(known)))
+        };
+        let duration = |span: Option<Duration>| {
+            span.map_or(Key::Missing, |known| Key::Number(known.as_millis()))
+        };
+        match self {
+            Self::Blank => Key::Missing,
+            Self::Address(address) => Key::Address(*address),
+            Self::Text(text) => text
+                .as_ref()
+                .filter(|known| !known.is_empty())
+                .map_or(Key::Missing, |known| Key::Text(known.to_lowercase())),
+            Self::Type(_) => Key::Text(wording::cell(self).to_lowercase()),
+            Self::Rate(amount) | Self::Bytes(amount) | Self::SeenBefore(amount) => number(*amount),
+            Self::Stayed(span) | Self::Since(span) => duration(*span),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Missing,
+    Number(u128),
+    Text(String),
+    Address(IpAddr),
+}
+
+impl Key {
+    fn is_missing(&self) -> bool {
+        *self == Self::Missing
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Sort {
+    pub(crate) column: Column,
+    pub(crate) is_descending: bool,
+}
+
+impl Sort {
+    pub(crate) fn after_click(current: Option<Self>, column: Column) -> Option<Self> {
+        let first = column.is_number();
+        match current {
+            Some(sorted) if sorted.column == column && sorted.is_descending == first => {
+                Some(Self {
+                    column,
+                    is_descending: !first,
+                })
+            }
+            Some(sorted) if sorted.column == column => None,
+            Some(_) | None => Some(Self {
+                column,
+                is_descending: first,
+            }),
+        }
+    }
 }
 
 pub(crate) fn count(sightings: &Sightings, place: &Place) -> usize {
@@ -167,7 +227,12 @@ pub(crate) fn count(sightings: &Sightings, place: &Place) -> usize {
         .count()
 }
 
-pub(crate) fn rows(sightings: &Sightings, place: &Place) -> Vec<usize> {
+pub(crate) fn rows(
+    sightings: &Sightings,
+    place: &Place,
+    sort: Option<Sort>,
+    now: SystemTime,
+) -> Vec<usize> {
     let mut rows: Vec<(usize, Status)> = sightings
         .rows
         .iter()
@@ -191,5 +256,27 @@ pub(crate) fn rows(sightings: &Sightings, place: &Place) -> Vec<usize> {
         };
         (status.rank(), Reverse(left_at))
     });
+    if let Some(chosen) = sort {
+        let key = |(index, status): &(usize, Status)| {
+            sightings
+                .rows
+                .get(*index)
+                .map(|sighting| chosen.column.value(sighting, *status, now).key())
+        };
+        rows.sort_by(|first, second| {
+            let (first_key, second_key) = (key(first), key(second));
+            let is_missing = |found: &Option<Key>| found.as_ref().is_none_or(Key::is_missing);
+            is_missing(&first_key)
+                .cmp(&is_missing(&second_key))
+                .then_with(|| {
+                    let order = first_key.cmp(&second_key);
+                    if chosen.is_descending {
+                        order.reverse()
+                    } else {
+                        order
+                    }
+                })
+        });
+    }
     rows.into_iter().map(|(index, _)| index).collect()
 }

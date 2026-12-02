@@ -35,6 +35,8 @@ A replay starts at launch, as `sniffer watch` starts its capture, and a capture 
 
 The peer table lists the chosen Session view's rows from `View.sightings`, in `crates/window/src/peers.rs`.
 Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays, and each Session view holds only its own state.
+A click on a heading sorts the rows by that column, numbers from the largest and text from A, a second click reverses the order, and a third returns to the status order.
+An empty cell stays last in either order.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their code, because the engine holds no country names.

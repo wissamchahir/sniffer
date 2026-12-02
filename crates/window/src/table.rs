@@ -1,10 +1,11 @@
-use crate::peers::{self, Column, Status};
+use crate::peers::{self, Column, Sort, Status};
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Hsla, Role, Stateful, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, ElementId, Hsla, Role, Stateful, Window, div, prelude::*, px,
+    uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::watch::View;
@@ -40,6 +41,12 @@ pub(crate) struct Peer<'view> {
     pub(crate) is_selected: bool,
 }
 
+pub(crate) struct Shown<'shell> {
+    pub(crate) place: &'shell Place,
+    pub(crate) places: PlaceColumns,
+    pub(crate) sort: Option<Sort>,
+}
+
 fn width(column: Column) -> f32 {
     match column {
         Column::Address => 148.0,
@@ -56,20 +63,19 @@ fn width(column: Column) -> f32 {
 
 pub(crate) fn table(
     view: &View,
-    place: &Place,
-    places: PlaceColumns,
+    shown: &Shown<'_>,
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Option<Div> {
-    let rows = peers::rows(&view.sightings, place);
+    let rows = peers::rows(&view.sightings, shown.place, shown.sort, view.now);
     if rows.is_empty() {
         return None;
     }
-    let layout = Layout::of(places);
+    let layout = Layout::of(shown.places);
     let headings = layout
         .columns
         .iter()
-        .map(|&(column, width)| heading(column, width));
+        .map(|&(column, width)| heading(column, width, shown.sort, tokens, context));
     let header = div()
         .flex()
         .flex_none()
@@ -103,9 +109,31 @@ pub(crate) fn table(
     )
 }
 
-fn heading(column: Column, width: f32) -> Div {
-    let name = wording::heading(column);
-    cell(column, width).child(name)
+fn heading(
+    column: Column,
+    width: f32,
+    sort: Option<Sort>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let order = sort
+        .filter(|sorted| sorted.column == column)
+        .map(|sorted| sorted.is_descending);
+    let text = wording::sorted_heading(column, order);
+    let selector = format!("heading {text}");
+    let id = ElementId::Name(format!("heading {}", wording::heading(column)).into());
+    cell(column, width)
+        .id(id)
+        .debug_selector(|| selector)
+        .role(Role::Button)
+        .aria_label(wording::sort_by(column))
+        .cursor_pointer()
+        .when(order.is_some(), |sorted| sorted.text_color(tokens.text))
+        .hover(move |style| style.text_color(tokens.text).bg(tokens.hover))
+        .child(text)
+        .on_click(context.listener(move |shell, _, _, shell_context| {
+            shell.sort_by(column, shell_context);
+        }))
 }
 
 fn cell(column: Column, width: f32) -> Div {
