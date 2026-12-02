@@ -3,16 +3,20 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
 use crate::peers::{Column, Sort};
 use crate::sidebar::{self, Place};
-use crate::table::{self, Layout, Peer, Shown};
+use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{
-    Context, Div, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*, px,
+    Context, Div, IntoElement, MouseMoveEvent, Render, ScrollEvent, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 use std::net::IpAddr;
 use std::ops::Range;
 
 #[cfg(test)]
 mod tests;
+
+const PANEL_BORDERS: f32 = 2.0;
+const TABLE_LEFT: f32 = tokens::SIDEBAR_WIDTH + PANEL_BORDERS / 2.0;
 
 pub(crate) struct Shell {
     engine: Engine,
@@ -22,6 +26,7 @@ pub(crate) struct Shell {
     lists: Vec<SharedString>,
     selected: Option<IpAddr>,
     sort: Option<Sort>,
+    pins: Pins,
 }
 
 impl Shell {
@@ -62,6 +67,7 @@ impl Shell {
             lists: Vec::new(),
             selected: None,
             sort: None,
+            pins: Pins::default(),
         };
         shell.tokens().apply(shell.appearance, context);
         shell
@@ -82,17 +88,63 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn start_divider(&mut self, context: &mut Context<'_, Self>) {
+        self.pins.start_divider();
+        context.notify();
+    }
+
+    pub(crate) fn start_thumb(&mut self, x: f32, window: &Window, context: &mut Context<'_, Self>) {
+        let layout = self.layout(window);
+        self.pins.start_thumb(x, &layout);
+        context.notify();
+    }
+
+    pub(crate) fn drag_table(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let layout = self.layout(window);
+        let at = f32::from(event.position.x) - TABLE_LEFT;
+        if self.pins.drag(event, at, &layout) {
+            context.notify();
+        }
+    }
+
+    pub(crate) fn scroll_across(
+        &mut self,
+        event: &ScrollEvent,
+        window: &Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let layout = self.layout(window);
+        if self.pins.scroll(event, window.line_height(), &layout) {
+            context.notify();
+        }
+    }
+
+    fn layout(&self, window: &Window) -> Layout {
+        let room = f32::from(window.viewport_size().width)
+            - tokens::SIDEBAR_WIDTH
+            - tokens::GAP
+            - PANEL_BORDERS;
+        Layout::of(self.engine.places(), self.pins.pinned, room)
+    }
+
     pub(crate) fn peer_rows(
         &self,
         rows: &[usize],
         range: Range<usize>,
+        window: &Window,
         context: &Context<'_, Self>,
     ) -> Vec<Stateful<Div>> {
         let Some(view) = self.engine.view() else {
             return Vec::new();
         };
         let tokens = self.tokens();
-        let layout = Layout::of(self.engine.places());
+        let layout = self.layout(window);
+        let across = self.pins.across(&layout);
         rows.get(range)
             .unwrap_or_default()
             .iter()
@@ -108,7 +160,7 @@ impl Shell {
                     place: &self.place,
                     is_selected,
                 };
-                table::row(&peer, &layout, tokens, context)
+                table::row(&peer, &layout, across, tokens, context)
             })
             .collect()
     }
@@ -164,8 +216,9 @@ impl Render for Shell {
                         view,
                         &Shown {
                             place: &self.place,
-                            places: self.engine.places(),
+                            layout: self.layout(window),
                             sort: self.sort,
+                            pins: self.pins,
                         },
                         tokens,
                         context,
@@ -183,6 +236,11 @@ impl Render for Shell {
             .font_features(tokens::tabular())
             .text_size(px(tokens::TEXT_SIZE))
             .line_height(px(tokens::LINE_HEIGHT))
+            .on_mouse_move(context.listener(
+                |shell, event: &MouseMoveEvent, event_window, shell_context| {
+                    shell.drag_table(event, event_window, shell_context);
+                },
+            ))
             .child(bar::bar(&self.engine, tokens, context))
             .child(
                 div()

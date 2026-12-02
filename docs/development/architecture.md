@@ -37,6 +37,10 @@ The peer table lists the chosen Session view's rows from `View.sightings`, in `c
 Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays, and each Session view holds only its own state.
 A click on a heading sorts the rows by that column, numbers from the largest and text from A, a second click reverses the order, and a third returns to the status order.
 An empty cell stays last in either order.
+Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
+Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
+A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
+The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their code, because the engine holds no country names.

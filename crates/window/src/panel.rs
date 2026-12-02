@@ -2,12 +2,12 @@ use crate::engine::Unstarted;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 pub(crate) fn panel(
     place: &Place,
     unstarted: Option<&Unstarted>,
-    table: Option<Div>,
+    table: Option<Stateful<Div>>,
     tokens: Tokens,
 ) -> Div {
     let has_table = table.is_some();

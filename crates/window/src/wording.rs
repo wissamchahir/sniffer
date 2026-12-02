@@ -28,6 +28,7 @@ pub(crate) const DEVICES: &str = "Devices";
 pub(crate) const SETTINGS: &str = "Settings";
 pub(crate) const READY: &str = "Ready to capture";
 pub(crate) const CANT_CAPTURE: &str = "Sniffer can't capture";
+pub(crate) const SCROLL_COLUMNS: &str = "Scroll the columns";
 pub(crate) const READY_STEPS: &str = "Start a capture, and then join a game on your console.";
 pub(crate) const NO_ONE_SAVED: &str = "No one is saved";
 pub(crate) const HOW_TO_SAVE: &str =
@@ -129,6 +130,13 @@ pub(crate) fn sorted_heading(column: Column, is_descending: Option<bool>) -> Str
         None => name.to_owned(),
         Some(true) => format!("{name} \u{2193}"),
         Some(false) => format!("{name} \u{2191}"),
+    }
+}
+
+pub(crate) fn pinned(count: usize) -> String {
+    match count {
+        1 => "1 column is pinned. Drag the line to pin up to 3.".to_owned(),
+        _ => format!("{count} columns are pinned. Drag the line to pin up to 3."),
     }
 }
 

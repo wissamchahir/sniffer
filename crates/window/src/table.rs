@@ -4,8 +4,8 @@ use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, ElementId, Hsla, Role, Stateful, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Role, ScrollEvent, Stateful, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::watch::View;
@@ -18,19 +18,157 @@ const HEADING_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 28.0;
 const CELL_INSET: f32 = 8.0;
 const SELECTION_BAR: f32 = 2.0;
+pub(crate) const PINNED_LIMIT: usize = 3;
+const FREE_ROOM: f32 = 240.0;
+const EDGE: f32 = 4.0;
+const PULL_REACH: f32 = 12.0;
+const DIVIDER_HIT: f32 = 11.0;
+const DIVIDER_HANDLE: f32 = 20.0;
+const THUMB_TRACK: f32 = 12.0;
+const THUMB_HEIGHT: f32 = 5.0;
+const SHORTEST_THUMB: f32 = 32.0;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Drag {
+    Divider { pull: f32 },
+    Thumb { from_x: f32, from_across: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pins {
+    pub(crate) pinned: usize,
+    pub(crate) across: f32,
+    pub(crate) drag: Option<Drag>,
+}
+
+impl Default for Pins {
+    fn default() -> Self {
+        Self {
+            pinned: 1,
+            across: 0.0,
+            drag: None,
+        }
+    }
+}
+
+impl Pins {
+    pub(crate) fn start_divider(&mut self) {
+        self.across = 0.0;
+        self.drag = Some(Drag::Divider { pull: 0.0 });
+    }
+
+    pub(crate) fn start_thumb(&mut self, x: f32, layout: &Layout) {
+        self.drag = Some(Drag::Thumb {
+            from_x: x,
+            from_across: self.across(layout),
+        });
+    }
+
+    pub(crate) fn across(&self, layout: &Layout) -> f32 {
+        self.across.clamp(0.0, layout.most())
+    }
+
+    pub(crate) fn scroll(&mut self, event: &ScrollEvent, line: Pixels, layout: &Layout) -> bool {
+        let delta = event.delta.pixel_delta(line);
+        let (sideways, upward) = (f32::from(delta.x), f32::from(delta.y));
+        if sideways.abs() <= upward.abs() {
+            return false;
+        }
+        self.across = (self.across(layout) - sideways).clamp(0.0, layout.most());
+        true
+    }
+
+    pub(crate) fn drag(&mut self, event: &MouseMoveEvent, at: f32, layout: &Layout) -> bool {
+        let Some(drag) = self.drag else {
+            return false;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return true;
+        }
+        match drag {
+            Drag::Divider { .. } => {
+                let edges = layout.pin_edges();
+                let (place, edge) = edges
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .min_by(|first, second| (first.1 - at).abs().total_cmp(&(second.1 - at).abs()))
+                    .unwrap_or((0, EDGE));
+                self.pinned = place;
+                self.drag = Some(Drag::Divider {
+                    pull: capped(at - edge),
+                });
+            }
+            Drag::Thumb {
+                from_x,
+                from_across,
+            } => {
+                let (most, room) = (layout.most(), layout.view());
+                let length = layout.thumb_length();
+                let moved = (at - from_x) * most / (room - length).max(1.0);
+                self.across = (from_across + moved).clamp(0.0, most);
+            }
+        }
+        true
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Layout {
-    pub(crate) columns: Vec<(Column, f32)>,
+    pub(crate) left: Vec<(Column, f32)>,
+    pub(crate) middle: Vec<(Column, f32)>,
+    pub(crate) room: f32,
 }
 
 impl Layout {
-    pub(crate) fn of(places: PlaceColumns) -> Self {
-        Self {
-            columns: Column::shown(places)
-                .into_iter()
-                .map(|column| (column, width(column)))
-                .collect(),
+    pub(crate) fn of(places: PlaceColumns, pinned: usize, room: f32) -> Self {
+        let mut middle: Vec<(Column, f32)> = Column::shown(places)
+            .into_iter()
+            .map(|column| (column, width(column)))
+            .collect();
+        let left = middle
+            .drain(..pinned.min(PINNED_LIMIT).min(middle.len()))
+            .collect();
+        let mut layout = Self { left, middle, room };
+        while layout.view() < FREE_ROOM.min(wide(&layout.middle)) {
+            let Some(slot) = layout.left.pop() else {
+                break;
+            };
+            layout.middle.insert(0, slot);
         }
+        layout
+    }
+
+    pub(crate) fn view(&self) -> f32 {
+        (self.room - EDGE - wide(&self.left)).max(0.0)
+    }
+
+    pub(crate) fn most(&self) -> f32 {
+        (wide(&self.middle) - self.view()).max(0.0)
+    }
+
+    fn edge(&self) -> f32 {
+        EDGE + wide(&self.left)
+    }
+
+    fn thumb_length(&self) -> f32 {
+        let room = self.view();
+        (room * room / wide(&self.middle).max(1.0)).max(SHORTEST_THUMB)
+    }
+
+    fn pin_edges(&self) -> Vec<f32> {
+        let mut edges = vec![EDGE];
+        let mut reached = EDGE;
+        for &(_, width) in self.left.iter().chain(&self.middle).take(PINNED_LIMIT) {
+            let next = reached + width;
+            if next + FREE_ROOM > self.room {
+                break;
+            }
+            edges.push(next);
+            reached = next;
+        }
+        edges
     }
 }
 
@@ -43,8 +181,9 @@ pub(crate) struct Peer<'view> {
 
 pub(crate) struct Shown<'shell> {
     pub(crate) place: &'shell Place,
-    pub(crate) places: PlaceColumns,
+    pub(crate) layout: Layout,
     pub(crate) sort: Option<Sort>,
+    pub(crate) pins: Pins,
 }
 
 fn width(column: Column) -> f32 {
@@ -66,47 +205,215 @@ pub(crate) fn table(
     shown: &Shown<'_>,
     tokens: Tokens,
     context: &Context<'_, Shell>,
-) -> Option<Div> {
+) -> Option<Stateful<Div>> {
     let rows = peers::rows(&view.sightings, shown.place, shown.sort, view.now);
     if rows.is_empty() {
         return None;
     }
-    let layout = Layout::of(shown.places);
-    let headings = layout
-        .columns
-        .iter()
-        .map(|&(column, width)| heading(column, width, shown.sort, tokens, context));
+    let layout = &shown.layout;
+    let across = shown.pins.across(layout);
+    let [left, middle] = [&layout.left, &layout.middle].map(|columns| {
+        columns
+            .iter()
+            .map(|&(column, width)| {
+                heading(column, width, shown.sort, tokens, context).into_any_element()
+            })
+            .collect::<Vec<_>>()
+    });
     let header = div()
         .flex()
         .flex_none()
+        .w_full()
         .h(px(HEADING_HEIGHT))
         .border_b_1()
         .border_color(tokens.rule)
         .text_size(px(tokens::HEADING_SIZE))
         .text_color(tokens.muted)
-        .children(headings);
+        .children(band(layout, across, [left, middle]));
     let count = rows.len();
     let list = uniform_list(
         "peers",
         count,
         context.processor(
-            move |shell: &mut Shell, range: Range<usize>, _: &mut Window, row_context| {
-                shell.peer_rows(&rows, range, row_context)
+            move |shell: &mut Shell, range: Range<usize>, window: &mut Window, row_context| {
+                shell.peer_rows(&rows, range, window, row_context)
             },
         ),
     )
+    .w_full()
     .flex_1()
     .min_h_0();
+    let edge = layout.edge();
     Some(
         div()
+            .id("table")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
             .child(header)
-            .child(list),
+            .child(list)
+            .children(thumb(layout, across, shown.pins, tokens, context))
+            .when(!layout.left.is_empty(), |pinned| {
+                pinned.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(edge))
+                        .w(px(1.0))
+                        .h_full()
+                        .bg(tokens.rule),
+                )
+            })
+            .child(divider(layout, shown.pins, tokens, context))
+            .on_scroll(
+                context.listener(|shell, event: &ScrollEvent, window, shell_context| {
+                    shell.scroll_across(event, window, shell_context);
+                }),
+            ),
     )
+}
+
+pub(crate) fn band(layout: &Layout, across: f32, [left, middle]: [Vec<AnyElement>; 2]) -> [Div; 3] {
+    let side = |width: f32, cells: Vec<AnyElement>| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(px(width))
+            .h_full()
+            .children(cells)
+    };
+    let inner = side(wide(&layout.middle), middle)
+        .absolute()
+        .top_0()
+        .left(px(-across));
+    [
+        div().flex_none().w(px(EDGE)).h_full(),
+        side(wide(&layout.left), left),
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(inner),
+    ]
+}
+
+fn divider(
+    layout: &Layout,
+    pins: Pins,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let pull = match pins.drag {
+        Some(Drag::Divider { pull }) => Some(pull),
+        Some(Drag::Thumb { .. }) | None => None,
+    };
+    let x = layout.edge() + pull.unwrap_or(0.0);
+    let color = if pull.is_some() {
+        tokens.accent
+    } else {
+        tokens.muted
+    };
+    let half = (DIVIDER_HIT / 2.0).floor();
+    div()
+        .id("divider")
+        .debug_selector(|| "divider".to_owned())
+        .role(Role::Splitter)
+        .aria_label(wording::pinned(layout.left.len()))
+        .absolute()
+        .top(px(HEADING_HEIGHT))
+        .bottom_0()
+        .left(px((x - half).max(0.0)))
+        .w(px(DIVIDER_HIT))
+        .cursor_col_resize()
+        .child(
+            div()
+                .absolute()
+                .top(px(EDGE))
+                .left(px(half - 2.0))
+                .w(px(THUMB_HEIGHT))
+                .h(px(DIVIDER_HANDLE))
+                .bg(color),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(half))
+                .w(px(1.0))
+                .h_full()
+                .bg(color),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, _: &MouseDownEvent, _, shell_context| {
+                shell.start_divider(shell_context);
+                shell_context.stop_propagation();
+            }),
+        )
+}
+
+fn thumb(
+    layout: &Layout,
+    across: f32,
+    pins: Pins,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Option<Div> {
+    let most = layout.most();
+    if most <= 0.0 {
+        return None;
+    }
+    let length = layout.thumb_length();
+    let place = across / most * (layout.view() - length);
+    let is_held = matches!(pins.drag, Some(Drag::Thumb { .. }));
+    let handle = div()
+        .id("across")
+        .debug_selector(|| "across".to_owned())
+        .role(Role::ScrollBar)
+        .aria_label(wording::SCROLL_COLUMNS)
+        .absolute()
+        .left(px(place))
+        .top(px((THUMB_TRACK - THUMB_HEIGHT) / 2.0))
+        .w(px(length))
+        .h(px(THUMB_HEIGHT))
+        .bg(if is_held { tokens.muted } else { tokens.rule })
+        .hover(move |style| style.bg(tokens.muted))
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, event: &MouseDownEvent, window, shell_context| {
+                shell.start_thumb(f32::from(event.position.x), window, shell_context);
+                shell_context.stop_propagation();
+            }),
+        );
+    let track = div()
+        .relative()
+        .ml(px(layout.edge()))
+        .w(px(layout.view()))
+        .h_full()
+        .child(handle);
+    Some(
+        div()
+            .flex_none()
+            .w_full()
+            .h(px(THUMB_TRACK))
+            .border_t_1()
+            .border_color(tokens.rule)
+            .child(track),
+    )
+}
+
+fn capped(over: f32) -> f32 {
+    over / (1.5 + over.abs() / PULL_REACH)
+}
+
+fn wide(columns: &[(Column, f32)]) -> f32 {
+    columns.iter().map(|&(_, width)| width).sum()
 }
 
 fn heading(
@@ -154,6 +461,7 @@ fn cell(column: Column, width: f32) -> Div {
 pub(crate) fn row(
     peer: &Peer<'_>,
     layout: &Layout,
+    across: f32,
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Option<Stateful<Div>> {
@@ -161,15 +469,20 @@ pub(crate) fn row(
     let sighting = sightings.rows.get(peer.index)?;
     let status = Status::of(sighting, sightings);
     let address = sighting.address;
-    let cells = layout.columns.iter().map(|&(column, width)| {
-        let text = wording::cell(&column.value(sighting, status, peer.view.now));
-        let selector = format!("{} of {address}: {text}", wording::heading(column));
-        let color = ink(peer.place, status, column, tokens);
-        cell(column, width)
-            .debug_selector(|| selector)
-            .when_some(color, Div::text_color)
-            .child(div().min_w_0().truncate().child(text))
-            .into_any_element()
+    let [left, middle] = [&layout.left, &layout.middle].map(|columns| {
+        columns
+            .iter()
+            .map(|&(column, width)| {
+                let text = wording::cell(&column.value(sighting, status, peer.view.now));
+                let selector = format!("{} of {address}: {text}", wording::heading(column));
+                let color = ink(peer.place, status, column, tokens);
+                cell(column, width)
+                    .debug_selector(|| selector)
+                    .when_some(color, Div::text_color)
+                    .child(div().min_w_0().truncate().child(text))
+                    .into_any_element()
+            })
+            .collect::<Vec<AnyElement>>()
     });
     Some(
         div()
@@ -198,7 +511,7 @@ pub(crate) fn row(
             .when(!peer.is_selected, |other| {
                 other.hover(move |style| style.bg(tokens.hover))
             })
-            .children(cells.collect::<Vec<AnyElement>>())
+            .children(band(layout, across, [left, middle]))
             .on_click(context.listener(move |shell, _, _, shell_context| {
                 shell.select(address, shell_context);
             })),

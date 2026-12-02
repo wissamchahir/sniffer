@@ -1,6 +1,9 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px,
+};
 use gpui_component::Root;
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Ports};
@@ -24,6 +27,12 @@ const LATE_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 21);
 const UNANSWERED: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 30);
 const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 40);
 const GOODBYE: u16 = 67;
+const HEADINGS: [&str; 4] = [
+    "heading Address",
+    "heading Label",
+    "heading Country",
+    "heading Network",
+];
 
 fn owner(address: IpAddr) -> Owner {
     if address == IpAddr::V4(SERVICE) {
@@ -246,4 +255,75 @@ fn clicking_a_text_heading_sorts_up_first(app: &mut TestAppContext) {
             "Address of 203.0.113.30: 203.0.113.30",
         ]
     ));
+}
+
+fn left(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .left(),
+    )
+}
+
+fn scroll_sideways(window: &mut VisualTestContext, by: f32) {
+    let middle = window
+        .debug_bounds("Address of 203.0.113.10: 203.0.113.10")
+        .expect("a row is drawn")
+        .center();
+    window.simulate_event(ScrollEvent {
+        position: middle,
+        delta: ScrollDelta::Pixels(point(px(-by), px(0.0))),
+        ..ScrollEvent::default()
+    });
+    window.run_until_parked();
+}
+
+fn drag_divider(window: &mut VisualTestContext, to_x: f32) {
+    let start = window
+        .debug_bounds("divider")
+        .expect("the divider is drawn")
+        .center();
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    let end = point(px(to_x), start.y);
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, None, Modifiers::none());
+    window.run_until_parked();
+}
+
+fn moved_by_scrolling(window: &mut VisualTestContext, headings: [&'static str; 4]) -> [bool; 4] {
+    let before = headings.map(|heading| left(window, heading));
+    scroll_sideways(window, 100.0);
+    let after = headings.map(|heading| left(window, heading));
+    [0, 1, 2, 3].map(|place| before.get(place) != after.get(place))
+}
+
+#[gpui::test]
+fn the_address_stays_pinned_while_the_other_columns_scroll(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    assert_eq!(
+        moved_by_scrolling(window, HEADINGS),
+        [false, true, true, true]
+    );
+}
+
+#[gpui::test]
+fn the_divider_pins_at_most_three_columns(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    drag_divider(window, 1_400.0);
+    assert_eq!(
+        moved_by_scrolling(window, HEADINGS),
+        [false, false, false, true]
+    );
+}
+
+#[gpui::test]
+fn dragging_the_divider_to_the_start_pins_nothing(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    drag_divider(window, 0.0);
+    assert_eq!(
+        moved_by_scrolling(window, HEADINGS),
+        [true, true, true, true]
+    );
 }
