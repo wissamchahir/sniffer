@@ -734,6 +734,44 @@ fn a_renamed_list_keeps_its_people_place_and_color_after_a_restart() {
 }
 
 #[test]
+fn a_deleted_list_is_gone_after_a_restart_and_its_people_keep_their_label_and_other_lists() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        label("Friend"),
+        Edit::AddToList {
+            list: list("Friends"),
+            peer: FRIEND.into(),
+        },
+        Edit::AddToList {
+            list: list("Crew"),
+            peer: FRIEND.into(),
+        },
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(first.edit(Edit::DeleteList(list("Friends"))).wait(), Ok(()));
+    assert_eq!(list_names(&first), ["Crew"]);
+    assert_eq!(listed(&first), Some(BTreeSet::from(["Crew".to_owned()])));
+    assert_eq!(
+        first.edit(Edit::DeleteList(list("Friends"))).wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Crew"]);
+    assert_eq!(listed(&second), Some(BTreeSet::from(["Crew".to_owned()])));
+    assert_eq!(
+        second
+            .notes(FRIEND.into())
+            .expect("the notes read")
+            .label
+            .as_deref(),
+        Some("Friend")
+    );
+}
+
+#[test]
 fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
     const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
     let scratch = Scratch::new();

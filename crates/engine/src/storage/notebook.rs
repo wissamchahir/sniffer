@@ -212,6 +212,7 @@ pub enum Edit {
         list: ListName,
         to: ListName,
     },
+    DeleteList(ListName),
     Set(Vec<SettingValue>),
 }
 
@@ -355,6 +356,7 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         Edit::RenameList { list, to } => {
             peer_lists::rename(transaction_database, list, to).map(Change::List)
         }
+        Edit::DeleteList(list) => peer_lists::delete(transaction_database, list).map(Change::List),
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     })
 }

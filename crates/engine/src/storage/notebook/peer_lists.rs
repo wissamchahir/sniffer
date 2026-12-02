@@ -253,6 +253,16 @@ pub(crate) fn rename(
     arranged(database)
 }
 
+pub(crate) fn delete(database: &Database, list: &ListName) -> Result<Change, EditError> {
+    let count = database
+        .prepare("DELETE FROM lists WHERE name = ?")?
+        .run(&[Value::Text(list.text())])?;
+    if count == 0 {
+        return Err(EditError::NoSuchList);
+    }
+    arranged(database)
+}
+
 fn insert(database: &Database, list: &ListName) -> Result<bool, EditError> {
     let held = read(database, "SELECT count(*) FROM lists", &[], |row| {
         row.required_integer(0)
