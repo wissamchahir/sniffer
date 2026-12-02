@@ -4,6 +4,7 @@ use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext
 use gpui_component::Root;
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction};
+use sniffer_engine::storage::{Edit, ListName, NonEmptyText};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
 use std::net::IpAddr;
 
@@ -85,6 +86,37 @@ pub(crate) fn refresh(shell: &Entity<Shell>, window: &mut VisualTestContext) {
         view_context.notify();
     });
     window.run_until_parked();
+}
+
+pub(crate) fn save(shell: &Entity<Shell>, window: &mut VisualTestContext, edits: Vec<Edit>) {
+    shell.update(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        for edit in edits {
+            assert_eq!(sniffer.edit(edit).wait(), Ok(()), "the notebook saves");
+        }
+    });
+    refresh(shell, window);
+}
+
+pub(crate) fn label(peer: IpAddr, text: &str) -> Edit {
+    Edit::Label {
+        peer,
+        text: NonEmptyText::parse(text),
+    }
+}
+
+pub(crate) fn note(peer: IpAddr, text: &str) -> Edit {
+    Edit::Note {
+        peer,
+        text: NonEmptyText::parse(text),
+    }
+}
+
+pub(crate) fn listed(peer: IpAddr, name: &str) -> Edit {
+    Edit::AddToList {
+        list: ListName::parse(name).expect("a list name"),
+        peer,
+    }
 }
 
 pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {

@@ -1,10 +1,12 @@
 use crate::assets::Icon;
 use crate::peers::{self, Status};
+use crate::saved;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Context, Div, ElementId, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
 use sniffer_engine::sightings::{Sighting, Sightings};
+use sniffer_engine::storage::NotebookFile;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -85,16 +87,20 @@ impl Place {
 
 pub(crate) fn sidebar(
     chosen: &Place,
-    lists: &[SharedString],
+    notebook: Option<&NotebookFile>,
     sightings: Option<&Sightings>,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
+    let lists = notebook.map_or_else(Vec::new, saved::list_names);
     let session_places = Place::SESSION.into_iter().map(|place| (place, 0));
-    let saved_places = [(Place::AllSaved, 0)]
-        .into_iter()
-        .chain(lists.iter().cloned().map(Place::List).zip(0..));
+    let saved_places = [(Place::AllSaved, 0)].into_iter().chain(
+        lists
+            .iter()
+            .map(|name| Place::List(SharedString::from(name.clone())))
+            .zip(0..),
+    );
     let browse_places = Place::BROWSE.into_iter().map(|place| (place, 0));
     let mut entries = session_places
         .chain(saved_places)
@@ -102,9 +108,17 @@ pub(crate) fn sidebar(
         .zip(0_u64..)
         .map(|((place, list), order)| {
             let mark = place.mark(tokens, list);
-            let count = sightings
-                .filter(|_| Place::SESSION.contains(&place))
-                .map(|known| peers::count(known, &place));
+            let count = match &place {
+                Place::AllSaved => notebook.map(|known| saved::count(known, None)),
+                Place::List(name) => notebook.map(|known| saved::count(known, Some(name))),
+                Place::Everyone
+                | Place::Joined
+                | Place::Left
+                | Place::NoDirectLink
+                | Place::Services
+                | Place::Hidden => sightings.map(|known| peers::count(known, &place)),
+                Place::History | Place::Devices | Place::Settings => None,
+            };
             item(
                 (place, order),
                 mark,

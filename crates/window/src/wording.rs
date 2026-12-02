@@ -1,6 +1,7 @@
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::peers::{Column, Value};
+use crate::saved::{self, Group, ListsColumn};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
@@ -48,6 +49,26 @@ pub(crate) const NEW_LIST: &str = "New list";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
 pub(crate) const CLOSE_MESSAGE: &str = "Close message";
+
+pub(crate) fn group(group: Group) -> &'static str {
+    match group {
+        Group::HereNow => "Here now",
+        Group::NotHere => "Not here",
+    }
+}
+
+pub(crate) fn saved_heading(column: saved::Column) -> &'static str {
+    match column {
+        saved::Column::Label => "Label",
+        saved::Column::Address => "Address",
+        saved::Column::Country => "Country",
+        saved::Column::Network => "Network",
+        saved::Column::City => "City",
+        saved::Column::Lists(ListsColumn::Lists) => "Lists",
+        saved::Column::Lists(ListsColumn::AlsoIn) => "Also in",
+        saved::Column::Note => "Note",
+    }
+}
 
 pub(crate) fn section(section: Section) -> &'static str {
     match section {

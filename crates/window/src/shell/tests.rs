@@ -1,14 +1,16 @@
 use super::Shell;
 use crate::engine::{Engine, Unstarted};
 use crate::sidebar::Place;
-use crate::tests::engine as engine_on;
+use crate::tests::{engine as engine_on, engine_keeping, listed, save};
 use crate::tokens::Appearance;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Root, Theme, ThemeMode};
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::datagram::Datagram;
-use sniffer_engine::testing::{self, FRIEND, TestCapture};
+use sniffer_engine::storage::{Edit, ListName};
+use sniffer_engine::testing::{self, FRIEND, Scratch, TestCapture};
+use std::net::{IpAddr, Ipv4Addr};
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     open_on(app, engine_on(TestCapture::opened()))
@@ -64,12 +66,16 @@ fn the_window_writes_in_inter_and_jetbrains_mono(app: &mut TestAppContext) {
 fn the_sidebar_shows_session_saved_with_each_list_browse_and_settings_last(
     app: &mut TestAppContext,
 ) {
-    let (shell, window) = open(app);
-    shell.update(window, |view, view_context| {
-        view.lists = vec!["Friends".into(), "Avoid".into()];
-        view_context.notify();
-    });
-    window.run_until_parked();
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(FRIEND.into(), "Friends"),
+            listed(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 8)), "Avoid"),
+        ],
+    );
     let entries = [
         "Session",
         "Everyone",
@@ -80,8 +86,8 @@ fn the_sidebar_shows_session_saved_with_each_list_browse_and_settings_last(
         "Hidden",
         "Saved",
         "All saved",
-        "Friends",
         "Avoid",
+        "Friends",
         "Browse",
         "History",
         "Devices",
@@ -145,12 +151,8 @@ fn the_window_opens_on_everyone_ready_to_capture(app: &mut TestAppContext) {
 
 #[gpui::test]
 fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
-    let (shell, window) = open(app);
-    shell.update(window, |view, view_context| {
-        view.lists = vec!["Friends".into()];
-        view_context.notify();
-    });
-    window.run_until_parked();
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     choose(window, "All saved");
     assert!(is_drawn(window, "No one is saved"));
     assert!(is_drawn(
@@ -158,7 +160,16 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
         "To save someone, give them a label or a note, or add them to a list."
     ));
     assert!(!is_drawn(window, "Ready to capture"));
+    save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
     choose(window, "Friends");
+    save(
+        &shell,
+        window,
+        vec![Edit::RemoveFromList {
+            list: ListName::parse("Friends").expect("a list name"),
+            peer: FRIEND.into(),
+        }],
+    );
     assert!(is_drawn(window, "Friends is empty"));
     assert!(is_drawn(
         window,

@@ -5,13 +5,14 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort};
+use crate::saved::{self, Row, Saved};
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use crate::wording;
 use gpui::{
-    Context, Div, FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Render, ScrollEvent,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Render,
+    ScrollEvent, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use sniffer_engine::setting::PlaceColumn;
@@ -32,7 +33,6 @@ pub(crate) struct Shell {
     appearance: Appearance,
     accent: Accent,
     place: Place,
-    lists: Vec<SharedString>,
     selected: Option<IpAddr>,
     sort: Option<Sort>,
     pins: Pins,
@@ -101,7 +101,6 @@ impl Shell {
             appearance: Appearance::of(window.appearance()),
             accent: Accent::default(),
             place: Place::Everyone,
-            lists: Vec::new(),
             selected: None,
             sort: None,
             pins: Pins::default(),
@@ -312,6 +311,73 @@ impl Shell {
         Layout::of(self.engine.places(), self.pins.pinned, room)
     }
 
+    fn saved(&self) -> Option<Saved<'_>> {
+        let list = match &self.place {
+            Place::AllSaved => None,
+            Place::List(name) => Some(name.as_ref()),
+            Place::Everyone
+            | Place::Joined
+            | Place::Left
+            | Place::NoDirectLink
+            | Place::Services
+            | Place::Hidden
+            | Place::History
+            | Place::Devices
+            | Place::Settings => return None,
+        };
+        Some(Saved {
+            notebook: self.engine.notebook().ok()?,
+            sightings: self.engine.saved(),
+            view: self.engine.view(),
+            list,
+            has_city: is_city_shown(&self.engine),
+        })
+    }
+
+    fn table(
+        &self,
+        window: &Window,
+        tokens: Tokens,
+        context: &Context<'_, Self>,
+    ) -> Option<Stateful<Div>> {
+        if let Some(saved) = self.saved() {
+            return saved::table(&saved, tokens, context);
+        }
+        table::table(
+            self.engine.view()?,
+            &Shown {
+                place: &self.place,
+                layout: self.layout(window),
+                sort: self.sort,
+                pins: self.pins,
+            },
+            tokens,
+            context,
+        )
+    }
+
+    pub(crate) fn saved_rows(
+        &self,
+        rows: &[Row],
+        range: Range<usize>,
+        context: &Context<'_, Self>,
+    ) -> Vec<AnyElement> {
+        let Some(saved) = self.saved() else {
+            return Vec::new();
+        };
+        let tokens = self.tokens();
+        rows.get(range.clone())
+            .unwrap_or_default()
+            .iter()
+            .zip(range)
+            .map(|(&row, place)| {
+                let is_selected =
+                    matches!(row, Row::Person(address) if Some(address) == self.selected);
+                saved::row(&saved, (row, place), is_selected, tokens, context)
+            })
+            .collect()
+    }
+
     pub(crate) fn peer_rows(
         &self,
         rows: &[usize],
@@ -465,19 +531,7 @@ impl Render for Shell {
                     .child(panel::panel(
                         &self.place,
                         self.engine.unstarted(),
-                        self.engine.view().and_then(|view| {
-                            table::table(
-                                view,
-                                &Shown {
-                                    place: &self.place,
-                                    layout: self.layout(window),
-                                    sort: self.sort,
-                                    pins: self.pins,
-                                },
-                                tokens,
-                                context,
-                            )
-                        }),
+                        self.table(window, tokens, context),
                         tokens,
                     ))
                     .children(details),
@@ -507,7 +561,7 @@ impl Render for Shell {
                     .min_h_0()
                     .child(sidebar::sidebar(
                         &self.place,
-                        &self.lists,
+                        self.engine.notebook().ok(),
                         self.engine.view().map(|view| &view.sightings),
                         tokens,
                         icon_side,

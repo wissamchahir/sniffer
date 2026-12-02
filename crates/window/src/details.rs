@@ -278,6 +278,7 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
                 .when(!shown.is_in_capture, |away| {
                     away.child(
                         div()
+                            .debug_selector(|| wording::NOT_IN_THE_CAPTURE.to_owned())
                             .p(px(tokens::HEADER_INSET))
                             .border_b_1()
                             .border_color(tokens.rule)

@@ -48,6 +48,12 @@ Clicking a row selects its peer, and the details beside the table show the engin
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
+Saved lists All saved and one entry for each list in the notebook, each with the number of people in it.
+A Saved view lists its people under Here now, for an address the open capture holds as joined, and Not here for the rest, with labelled people first.
+Without session numbers, every address in the open capture counts as here now.
+Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
+A list's table shows Also in instead of Lists, and only while someone in the list is in another list too.
+A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 
 ## The engine stays one crate
 
