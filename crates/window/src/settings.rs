@@ -69,6 +69,7 @@ pub(crate) enum Change {
     RuleOff(RuleId),
     RemoveRule(RuleId),
     ChooseSource,
+    ChooseColumns,
     Import,
     Export,
 }
@@ -126,7 +127,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 .collect(),
         )
     };
-    let choices = facts.choices;
+    let choices = &facts.choices;
     let theme = Theme::VARIANTS
         .iter()
         .map(|&theme| {
@@ -169,6 +170,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::ROWS,
             wording::ROWS_DOES,
             segments(&rows),
+        ),
+        entry(
+            Category::Table,
+            wording::COLUMNS,
+            wording::COLUMNS_DOES,
+            Control::Button(wording::CHOOSE, Change::ChooseColumns),
         ),
     ];
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {

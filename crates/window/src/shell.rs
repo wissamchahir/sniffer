@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
-use crate::choices::{Choice as _, Choices};
+use crate::choices::{Choice as _, Choices, column_saved};
+use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
@@ -52,6 +53,8 @@ pub(crate) enum Overlay {
     Picker(Neighbourhood),
     Palette(usize),
     Filter(Option<filters::Field>),
+    Columns,
+    Heading(Column, Point<Pixels>),
 }
 
 pub(crate) struct Shell {
@@ -72,6 +75,7 @@ pub(crate) struct Shell {
     source_area: Area,
     filters: Filters,
     filter_area: Area,
+    columns_area: Area,
     search: Entity<InputState>,
     import: Option<Import>,
     message: Option<SharedString>,
@@ -208,6 +212,7 @@ impl Shell {
             source_area: Area::default(),
             filters: Filters::default(),
             filter_area: Area::default(),
+            columns_area: Area::default(),
             search,
             import: None,
             message: None,
@@ -283,6 +288,13 @@ impl Shell {
                 self.open_filter(None, context);
             }
             Command::ClearFilters => self.clear_filter(None, context),
+            Command::Columns => {
+                if !self.place.is_session() {
+                    self.place = Place::Everyone;
+                }
+                window.focus(&self.focus, context);
+                self.open_columns(context);
+            }
             Command::Copy => {
                 if let Some(address) = self.selected {
                     context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
@@ -449,13 +461,13 @@ impl Shell {
     fn facts(&self) -> Facts {
         let Some(sniffer) = self.engine.sniffer() else {
             return Facts {
-                choices: self.choices,
+                choices: self.choices.clone(),
                 shortcuts: palette::shortcuts(),
                 ..Facts::default()
             };
         };
         Facts {
-            choices: self.choices,
+            choices: self.choices.clone(),
             is_lookups_enabled: sniffer.is_lookups_enabled(),
             places: sniffer.columns(),
             alerts: sniffer.alert_settings(),
@@ -508,6 +520,10 @@ impl Shell {
             }
             Change::RemoveRule(id) => {
                 self.answer_now(self.engine.sniffer().map(|sniffer| sniffer.remove_rule(id)));
+                None
+            }
+            Change::ChooseColumns => {
+                self.open_columns(context);
                 None
             }
             Change::ChooseSource => {
@@ -776,6 +792,69 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn open_columns(&mut self, context: &mut Context<'_, Self>) {
+        self.overlay = Some(Overlay::Columns);
+        context.notify();
+    }
+
+    pub(crate) fn open_heading(
+        &mut self,
+        column: Column,
+        position: Point<Pixels>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Heading(column, position));
+        context.notify();
+    }
+
+    pub(crate) fn pin(&mut self, pin: Pin, context: &mut Context<'_, Self>) {
+        self.pins.pinned = match pin {
+            Pin::UpTo(count) => count,
+            Pin::None => 0,
+        };
+        self.overlay = None;
+        context.notify();
+    }
+
+    pub(crate) fn toggle_column(
+        &mut self,
+        column: Column,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        if column == Column::City {
+            let is_shown = self.engine.places().is_shown(PlaceColumn::City);
+            self.change_setting(Change::Place(PlaceColumn::City, !is_shown), window, context);
+            self.overlay = Some(Overlay::Columns);
+            return;
+        }
+        let is_hidden = !self.choices.hidden.remove(&column);
+        if is_hidden {
+            self.choices.hidden.insert(column);
+        }
+        if self.sort.is_some_and(|sorted| sorted.column == column) {
+            self.sort = None;
+        }
+        if let Some(value) = column_saved(column, is_hidden) {
+            self.submit(Edit::from(value), context);
+        }
+        context.notify();
+    }
+
+    pub(crate) fn show_all_columns(&mut self, context: &mut Context<'_, Self>) {
+        let values: Vec<SettingValue> = self
+            .choices
+            .hidden
+            .iter()
+            .filter_map(|&column| column_saved(column, false))
+            .collect();
+        self.choices.hidden.clear();
+        if !values.is_empty() {
+            self.submit(Edit::Set(values), context);
+        }
+        context.notify();
+    }
+
     pub(crate) fn close_overlay(&mut self, context: &mut Context<'_, Self>) {
         self.overlay = None;
         context.notify();
@@ -1040,7 +1119,7 @@ impl Shell {
             - PANEL_BORDERS
             - details;
         Layout::of(
-            self.engine.places(),
+            (self.engine.places(), &self.choices.hidden),
             self.pins.pinned,
             room,
             self.choices.rows.height(),
@@ -1075,7 +1154,22 @@ impl Shell {
     fn actions(&self, tokens: Tokens, context: &Context<'_, Self>) -> Vec<AnyElement> {
         if self.place.is_session() {
             let tracked = Rc::clone(&self.filter_area);
+            let columns_tracked = Rc::clone(&self.columns_area);
             return vec![
+                parts::button(wording::COLUMNS, tokens)
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| columns_tracked.set(Some(bounds)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(context.listener(|shell, _, _, shell_context| {
+                        shell.open_columns(shell_context);
+                    }))
+                    .into_any_element(),
                 parts::button(wording::FILTER, tokens)
                     .relative()
                     .child(
@@ -1225,12 +1319,16 @@ impl Shell {
         self.selected
     }
 
+    pub(crate) fn pinned(&self) -> usize {
+        self.pins.pinned
+    }
+
     pub(crate) fn place(&self) -> &Place {
         &self.place
     }
 
     pub(crate) fn window_choices(&self) -> Choices {
-        self.choices
+        self.choices.clone()
     }
 
     pub(crate) fn engine(&self) -> &Engine {
@@ -1407,6 +1505,32 @@ impl Render for Shell {
                     ),
                     None => filters::fields(&self.filters, tokens, icon_side, context),
                 },
+                tokens,
+                context,
+            ),
+            Overlay::Columns => menu::popover(
+                self.columns_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left()),
+                columns::chooser(
+                    self.engine.places(),
+                    &self.choices.hidden,
+                    tokens,
+                    icon_side,
+                    context,
+                ),
+                tokens,
+                context,
+            ),
+            Overlay::Heading(column, position) => menu::popover(
+                *position,
+                columns::heading_menu(
+                    *column,
+                    &self.layout(window),
+                    self.pins.pinned,
+                    tokens,
+                    context,
+                ),
                 tokens,
                 context,
             ),

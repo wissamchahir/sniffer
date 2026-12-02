@@ -44,6 +44,9 @@ A click on a heading sorts the rows by that column, numbers from the largest and
 An empty cell stays last in either order.
 Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
+Right-clicking a heading opens Pin up to that column, Unpin all and Choose columns, and a column past the third says that 3 is the limit.
+Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
+A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.

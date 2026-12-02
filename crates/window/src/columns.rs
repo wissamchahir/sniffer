@@ -1,0 +1,164 @@
+use crate::assets::Icon;
+use crate::menu;
+use crate::parts;
+use crate::peers::Column;
+use crate::shell::Shell;
+use crate::table::{Layout, PINNED_LIMIT};
+use crate::tokens::{self, Tokens};
+use crate::wording;
+use gpui::{Context, Div, ElementId, Role, Toggled, div, prelude::*, px};
+use sniffer_engine::setting::PlaceColumns;
+use std::collections::BTreeSet;
+use strum::VariantArray as _;
+
+#[cfg(test)]
+mod tests;
+
+const CHOOSER_WIDTH: f32 = 300.0;
+const HEADING_MENU_WIDTH: f32 = 260.0;
+const LOCKED_OPACITY: f32 = 0.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pin {
+    UpTo(usize),
+    None,
+}
+
+pub(crate) fn chooser(
+    places: PlaceColumns,
+    hidden: &BTreeSet<Column>,
+    tokens: Tokens,
+    icon_side: f32,
+    context: &Context<'_, Shell>,
+) -> Div {
+    let rows = Column::VARIANTS
+        .iter()
+        .zip(0_u64..)
+        .map(|(&column, order)| {
+            let name = wording::heading(column);
+            let is_shown = column.is_shown(places, hidden);
+            let is_locked = column == Column::Address;
+            let text = if is_locked {
+                wording::always_shown(name)
+            } else {
+                name.to_owned()
+            };
+            let selector = format!("Column {name} {}", wording::switch(is_shown));
+            div()
+                .id(ElementId::NamedInteger("column".into(), order))
+                .debug_selector(|| selector)
+                .role(Role::CheckBox)
+                .aria_label(name)
+                .aria_toggled(if is_shown {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .flex()
+                .items_center()
+                .gap(px(tokens::GAP))
+                .h(px(tokens::ITEM_HEIGHT))
+                .px(px(tokens::HEADER_INSET))
+                .text_color(if is_shown { tokens.text } else { tokens.muted })
+                .when(is_locked, |locked| locked.opacity(LOCKED_OPACITY))
+                .when(!is_locked, |open| {
+                    open.tab_index(0)
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(tokens.hover))
+                        .focus_visible(move |style| style.bg(tokens.selected))
+                        .on_click(context.listener(move |shell, _, window, shell_context| {
+                            shell.toggle_column(column, window, shell_context);
+                        }))
+                })
+                .child(
+                    (if is_shown {
+                        Icon::Checked
+                    } else {
+                        Icon::Unchecked
+                    })
+                    .draw(
+                        if is_shown {
+                            tokens.accent
+                        } else {
+                            tokens.faint
+                        },
+                        icon_side,
+                    ),
+                )
+                .child(text)
+        });
+    div()
+        .w(px(CHOOSER_WIDTH))
+        .child(
+            div()
+                .flex()
+                .gap(px(tokens::GAP))
+                .p(px(tokens::GAP))
+                .border_b_1()
+                .border_color(tokens.rule)
+                .child(
+                    parts::button(wording::SHOW_ALL, tokens).on_click(context.listener(
+                        |shell, _, _, shell_context| {
+                            shell.show_all_columns(shell_context);
+                        },
+                    )),
+                ),
+        )
+        .child(div().py(px(tokens::FACT_INSET)).children(rows))
+}
+
+pub(crate) fn heading_menu(
+    column: Column,
+    layout: &Layout,
+    pinned: usize,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Div {
+    let place = layout
+        .left
+        .iter()
+        .chain(&layout.middle)
+        .position(|(shown, _)| *shown == column)
+        .map(|found| found.saturating_add(1));
+    let is_far = place.is_some_and(|found| found > PINNED_LIMIT);
+    let pin = place.filter(|&found| found <= PINNED_LIMIT && found != pinned);
+    let name = wording::heading(column);
+    let mut entries = Vec::new();
+    if let Some(found) = pin {
+        entries.push((wording::pin_up_to(name), Pin::UpTo(found)));
+    }
+    if pinned > 0 {
+        entries.push((wording::UNPIN_ALL.to_owned(), Pin::None));
+    }
+    let pins = entries
+        .into_iter()
+        .zip(0_u64..)
+        .map(|((text, chosen), order)| {
+            menu::entry(text, order, tokens).on_click(context.listener(
+                move |shell, _, _, shell_context| {
+                    shell.pin(chosen, shell_context);
+                },
+            ))
+        });
+    div()
+        .w(px(HEADING_MENU_WIDTH))
+        .py(px(tokens::FACT_INSET))
+        .when(is_far, |menu| {
+            let limit = wording::PIN_LIMIT;
+            menu.child(
+                div()
+                    .debug_selector(|| limit.to_owned())
+                    .px(px(tokens::HEADER_INSET))
+                    .py(px(tokens::FACT_INSET))
+                    .text_color(tokens.muted)
+                    .child(limit),
+            )
+        })
+        .children(pins)
+        .child(div().h(px(1.0)).my(px(tokens::FACT_INSET)).bg(tokens.rule))
+        .child(
+            menu::entry(wording::CHOOSE_COLUMNS.to_owned(), u64::MAX, tokens).on_click(
+                context.listener(|shell, _, _, shell_context| shell.open_columns(shell_context)),
+            ),
+        )
+}

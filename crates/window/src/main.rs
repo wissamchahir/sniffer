@@ -7,6 +7,7 @@
 mod assets;
 mod bar;
 mod choices;
+mod columns;
 mod details;
 mod engine;
 mod filters;

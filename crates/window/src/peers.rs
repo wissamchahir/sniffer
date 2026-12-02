@@ -6,6 +6,7 @@ use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::text;
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 use strum::VariantArray;
@@ -49,7 +50,7 @@ impl Status {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub(crate) enum Column {
     Address,
     Label,
@@ -68,14 +69,52 @@ pub(crate) enum Column {
 }
 
 impl Column {
-    pub(crate) fn shown(places: PlaceColumns) -> Vec<Self> {
-        let is_place_shown =
-            places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region);
+    pub(crate) fn shown(places: PlaceColumns, hidden: &BTreeSet<Self>) -> Vec<Self> {
         Self::VARIANTS
             .iter()
             .copied()
-            .filter(|column| *column != Self::City || is_place_shown)
+            .filter(|column| column.is_shown(places, hidden))
             .collect()
+    }
+
+    pub(crate) fn is_shown(self, places: PlaceColumns, hidden: &BTreeSet<Self>) -> bool {
+        match self {
+            Self::Address => true,
+            Self::City => {
+                places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region)
+            }
+            Self::Label
+            | Self::Country
+            | Self::Network
+            | Self::Type
+            | Self::ReceivedRate
+            | Self::SentRate
+            | Self::Received
+            | Self::Sent
+            | Self::Stayed
+            | Self::LastPacket
+            | Self::SeenBefore
+            | Self::Note => !hidden.contains(&self),
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Address => "address",
+            Self::Label => "label",
+            Self::Country => "country",
+            Self::City => "city",
+            Self::Network => "network",
+            Self::Type => "type",
+            Self::ReceivedRate => "received-rate",
+            Self::SentRate => "sent-rate",
+            Self::Received => "received",
+            Self::Sent => "sent",
+            Self::Stayed => "stayed",
+            Self::LastPacket => "last-packet",
+            Self::SeenBefore => "seen-before",
+            Self::Note => "note",
+        }
     }
 
     pub(crate) fn is_number(self) -> bool {

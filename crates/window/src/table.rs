@@ -12,6 +12,7 @@ use gpui::{
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::storage::NotebookFile;
 use sniffer_engine::watch::View;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 #[cfg(test)]
@@ -125,8 +126,13 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn of(places: PlaceColumns, pinned: usize, room: f32, row_height: f32) -> Self {
-        let mut middle: Vec<(Column, f32)> = Column::shown(places)
+    pub(crate) fn of(
+        (places, hidden): (PlaceColumns, &BTreeSet<Column>),
+        pinned: usize,
+        room: f32,
+        row_height: f32,
+    ) -> Self {
+        let mut middle: Vec<(Column, f32)> = Column::shown(places, hidden)
             .into_iter()
             .map(|column| (column, width(column)))
             .collect();
@@ -462,6 +468,13 @@ fn heading(
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.sort_by(column, shell_context);
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
+                shell_context.stop_propagation();
+                shell.open_heading(column, event.position, shell_context);
+            }),
+        )
 }
 
 fn cell(column: Column, width: f32) -> Div {

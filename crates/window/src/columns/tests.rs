@@ -1,0 +1,76 @@
+use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use sniffer_engine::setting::{PlaceColumn, WindowWord};
+use sniffer_engine::testing::Scratch;
+use std::net::{IpAddr, Ipv4Addr};
+
+const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+
+fn right_click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_mouse_down(middle, MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(middle, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_chooser_hides_a_column_keeps_it_hidden_and_shows_all_again(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    assert!(is_drawn(window, "heading Note"));
+    click(window, "Columns");
+    assert!(is_drawn(window, "Column Address On"));
+    click(window, "Column Note On");
+    assert!(is_drawn(window, "Column Note Off"));
+    assert!(!is_drawn(window, "heading Note"));
+    click(window, "Column Address On");
+    assert!(is_drawn(window, "heading Address"));
+    let saved = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+    });
+    let word = |text| WindowWord::parse(text).expect("a word");
+    assert_eq!(saved.get(&word("column-note")), Some(&word("hidden")));
+    click(window, "Show all");
+    assert!(is_drawn(window, "Column Note On"));
+    assert!(is_drawn(window, "heading Note"));
+}
+
+#[gpui::test]
+fn the_city_column_turns_the_city_setting_on(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    click(window, "Columns");
+    click(window, "Column City Off");
+    let is_city_shown = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .columns()
+            .is_shown(PlaceColumn::City)
+    });
+    assert!(is_city_shown);
+}
+
+#[gpui::test]
+fn a_heading_menu_pins_up_to_its_column_unpins_all_and_opens_the_chooser(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    right_click(window, "heading Country");
+    click(window, "Menu Pin up to Country");
+    assert_eq!(shell.read_with(window, |view, _| view.pinned()), 3);
+    right_click(window, "heading Network");
+    assert!(is_drawn(window, "You can pin up to 3 columns."));
+    assert!(!is_drawn(window, "Menu Pin up to Network"));
+    click(window, "Menu Unpin all");
+    assert_eq!(shell.read_with(window, |view, _| view.pinned()), 0);
+    right_click(window, "heading Label");
+    assert!(!is_drawn(window, "Menu Unpin all"));
+    click(window, "Menu Choose columns");
+    assert!(is_drawn(window, "Column Label On"));
+}

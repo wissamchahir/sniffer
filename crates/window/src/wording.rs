@@ -143,6 +143,13 @@ pub(crate) const CLEAR_FILTERS: &str = "Clear filters";
 pub(crate) const NO_FILTER_MATCH: &str = "No one matches the filters";
 pub(crate) const HOW_TO_CLEAR_FILTERS: &str = "To see everyone in this view, select Clear filters.";
 
+pub(crate) const COLUMNS: &str = "Columns";
+pub(crate) const COLUMNS_DOES: &str = "Shows or hides the columns of the peer table.";
+pub(crate) const CHOOSE_COLUMNS: &str = "Choose columns";
+pub(crate) const SHOW_ALL: &str = "Show all";
+pub(crate) const UNPIN_ALL: &str = "Unpin all";
+pub(crate) const PIN_LIMIT: &str = "You can pin up to 3 columns.";
+
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Add => "Add",
@@ -740,6 +747,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Find => "Find a peer".to_owned(),
         Command::Filter => "Filter peers".to_owned(),
         Command::ClearFilters => CLEAR_FILTERS.to_owned(),
+        Command::Columns => CHOOSE_COLUMNS.to_owned(),
         Command::Copy => COPY_ADDRESS.to_owned(),
         Command::Source => "Choose adapter and device".to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
@@ -760,6 +768,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Find
         | Command::Filter
         | Command::ClearFilters
+        | Command::Columns
         | Command::Copy
         | Command::Source
         | Command::Import
@@ -802,4 +811,12 @@ pub(crate) fn change_filter(name: &str, values: &str) -> String {
 
 pub(crate) fn remove_filter(name: &str) -> String {
     format!("Remove the {name} filter")
+}
+
+pub(crate) fn always_shown(name: &str) -> String {
+    format!("{name}, always shown")
+}
+
+pub(crate) fn pin_up_to(name: &str) -> String {
+    format!("Pin up to {name}")
 }

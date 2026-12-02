@@ -48,6 +48,7 @@ pub(crate) enum Command {
     Find,
     Filter,
     ClearFilters,
+    Columns,
     Copy,
     Source,
     Import,
@@ -85,6 +86,7 @@ impl Command {
             Self::Copy => Some(Keys::Copy),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
+            | Self::Columns
             | Self::Source
             | Self::Import
             | Self::Export
@@ -211,6 +213,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .map(Command::Capture)
         .chain([Command::Find, Command::Filter])
         .chain(offered.has_filters.then_some(Command::ClearFilters))
+        .chain([Command::Columns])
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([Command::Source, Command::Import, Command::Export])
         .chain(places.map(Command::Show))

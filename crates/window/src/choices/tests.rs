@@ -1,8 +1,9 @@
-use super::{Choice as _, Choices, Rows, Theme};
+use super::{Choice as _, Choices, Rows, Theme, column_saved};
+use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn saved(pairs: &[(&str, &str)]) -> BTreeMap<WindowWord, WindowWord> {
     pairs
@@ -29,6 +30,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             theme: Theme::Dark,
             accent: Accent::Ember,
             rows: Rows::Comfortable,
+            hidden: BTreeSet::new(),
         }
     );
     assert_eq!(
@@ -37,6 +39,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             theme: Theme::System,
             accent: Accent::Acid,
             rows: Rows::Compact,
+            hidden: BTreeSet::new(),
         }
     );
 }
@@ -56,4 +59,25 @@ fn a_theme_other_than_system_wins_over_the_system_appearance() {
     assert_eq!(Theme::System.appearance(Appearance::Dark), Appearance::Dark);
     assert_eq!(Theme::Light.appearance(Appearance::Dark), Appearance::Light);
     assert_eq!(Theme::Dark.appearance(Appearance::Light), Appearance::Dark);
+}
+
+#[test]
+fn reads_each_hidden_column_and_saves_a_column_as_hidden_or_shown() {
+    assert_eq!(
+        Choices::read(&saved(&[
+            ("column-note", "hidden"),
+            ("column-sent", "shown"),
+            ("column-type", "hidden")
+        ]))
+        .hidden,
+        BTreeSet::from([Column::Type, Column::Note])
+    );
+    let Some(SettingValue::Window { name, value }) = column_saved(Column::ReceivedRate, true)
+    else {
+        panic!("a window choice");
+    };
+    assert_eq!(
+        (name.text(), value.text()),
+        ("column-received-rate", "hidden")
+    );
 }

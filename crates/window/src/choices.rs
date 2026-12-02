@@ -1,11 +1,15 @@
+use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use strum::VariantArray;
 
 #[cfg(test)]
 mod tests;
+
+const HIDDEN: &str = "hidden";
+const SHOWN: &str = "shown";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -103,19 +107,41 @@ impl Choice for Rows {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
     pub(crate) accent: Accent,
     pub(crate) rows: Rows,
+    pub(crate) hidden: BTreeSet<Column>,
 }
 
 impl Choices {
     pub(crate) fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        let hidden = Column::VARIANTS
+            .iter()
+            .copied()
+            .filter(|column| {
+                saved.iter().any(|(name, value)| {
+                    name.text() == column_name(*column) && value.text() == HIDDEN
+                })
+            })
+            .collect();
         Self {
             theme: Theme::read(saved),
             accent: Accent::read(saved),
             rows: Rows::read(saved),
+            hidden,
         }
     }
+}
+
+pub(crate) fn column_saved(column: Column, is_hidden: bool) -> Option<SettingValue> {
+    Some(SettingValue::Window {
+        name: WindowWord::parse(&column_name(column))?,
+        value: WindowWord::parse(if is_hidden { HIDDEN } else { SHOWN })?,
+    })
+}
+
+fn column_name(column: Column) -> String {
+    format!("column-{}", column.word())
 }
