@@ -57,6 +57,10 @@ A saved person's country and network come from `Sniffer::sightings_of`, which re
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
 Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
+A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.
+Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
+Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
+Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
 
 ## The engine stays one crate
 

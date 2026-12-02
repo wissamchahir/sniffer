@@ -3,7 +3,7 @@ use crate::search::Query;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 
 const SEARCH_WIDTH: f32 = 220.0;
@@ -13,9 +13,10 @@ pub(crate) struct Shown<'shell> {
     pub(crate) unstarted: Option<&'shell Unstarted>,
     pub(crate) search: &'shell Entity<InputState>,
     pub(crate) query: &'shell Query,
+    pub(crate) actions: Vec<AnyElement>,
 }
 
-pub(crate) fn panel(shown: &Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
+pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
     let place = shown.place;
     let has_table = table.is_some();
     let has_search = !matches!(place, Place::History | Place::Devices | Place::Settings);
@@ -53,6 +54,7 @@ pub(crate) fn panel(shown: &Shown<'_>, table: Option<Stateful<Div>>, tokens: Tok
                         .font_weight(FontWeight::MEDIUM)
                         .child(place.name()),
                 )
+                .children(shown.actions)
                 .when(has_search, |header| {
                     header.child(
                         div()

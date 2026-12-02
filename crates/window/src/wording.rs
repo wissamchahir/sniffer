@@ -4,6 +4,7 @@ use crate::menu::Choice;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
+use crate::transfer::{Entries, Outcome, Unread};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
@@ -11,7 +12,10 @@ use sniffer_engine::hiding::{HideError, Refusal};
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::source::Source;
-use sniffer_engine::storage::{EditError, Problem, TextKind};
+use sniffer_engine::storage::{
+    Contents, Counts, EditError, EntryProblem, ExportFailure, ImportFailure, ImportMode,
+    ImportReport, Problem, SaveFailure, Section as Part, TextKind,
+};
 use sniffer_engine::text;
 use std::net::IpAddr;
 use std::time::Duration;
@@ -56,6 +60,149 @@ pub(crate) const CLOSE_MESSAGE: &str = "Close message";
 pub(crate) const SEARCH: &str = "Search";
 pub(crate) const SEARCH_COVERS: &str =
     "Search looks through labels, notes, lists, addresses, countries and networks.";
+
+pub(crate) const IMPORT: &str = "Import";
+pub(crate) const EXPORT: &str = "Export";
+pub(crate) const CHOOSE: &str = "Choose";
+pub(crate) const IMPORT_TITLE: &str = "Import saved people";
+pub(crate) const DIFFERENCES: &str = "Labels and notes that differ";
+pub(crate) const NOTHING_TO_IMPORT: &str = "This file has nothing to add to your saved people.";
+pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) const CLOSE: &str = "Close";
+pub(crate) const NO_OPEN_WINDOW: &str = "The Open window didn't open.";
+pub(crate) const NO_SAVE_WINDOW: &str = "The Save window didn't open.";
+
+pub(crate) fn outcome(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Add => "Add",
+        Outcome::Keep => "Keep",
+        Outcome::Replace => "Replace",
+    }
+}
+
+pub(crate) fn entries(entries: Entries) -> &'static str {
+    match entries {
+        Entries::Labels => "Labels",
+        Entries::Notes => "Notes",
+        Entries::Lists => "List entries",
+    }
+}
+
+pub(crate) fn mode(mode: ImportMode) -> &'static str {
+    match mode {
+        ImportMode::KeepExisting => "Keep mine",
+        ImportMode::Replace => "Use the file\u{2019}s",
+    }
+}
+
+pub(crate) fn imported(name: &str, report: &ImportReport) -> String {
+    let parts = [report.labels, report.notes, report.lists];
+    let total =
+        |of: fn(&Counts) -> usize| parts.iter().map(of).fold(0_usize, usize::saturating_add);
+    format!(
+        "Imported {name}. Sniffer added {}, kept {} and replaced {}.",
+        counted(total(|counts| counts.added), "entry", "entries"),
+        total(|counts| counts.kept),
+        total(|counts| counts.replaced)
+    )
+}
+
+pub(crate) fn unread(name: &str, unread: &Unread) -> String {
+    match unread {
+        Unread::Unopened(error) => format!(
+            "Sniffer couldn't open {name}, because the system reported \u{201C}{error}\u{201D}."
+        ),
+        Unread::Refused(failure) => {
+            format!(
+                "Sniffer couldn't import {name}, because {}.",
+                import_failure(failure)
+            )
+        }
+    }
+}
+
+fn import_failure(failure: &ImportFailure) -> String {
+    match failure {
+        ImportFailure::TooBig { longest } => {
+            format!("it's larger than {} bytes", text::grouped(wide(*longest)))
+        }
+        ImportFailure::Unreadable(_) => "the system couldn't read it".to_owned(),
+        ImportFailure::NotJson => "it isn't JSON".to_owned(),
+        ImportFailure::Missing(part) => format!("it has no {}", part.name()),
+        ImportFailure::NotObject(part) => {
+            format!("its {} aren't an object keyed by address", part.name())
+        }
+        ImportFailure::WrongFormat { .. } => {
+            "it isn't a file of saved people from Sniffer".to_owned()
+        }
+        ImportFailure::WrongVersion => "its version isn't valid".to_owned(),
+        ImportFailure::Newer { .. } => "it needs a newer Sniffer".to_owned(),
+        ImportFailure::Entry { problem, .. } => {
+            format!("one of its entries {}", entry_problem(*problem))
+        }
+    }
+}
+
+fn entry_problem(problem: EntryProblem) -> &'static str {
+    match problem {
+        EntryProblem::NotAnAddress => "isn't an IPv4 or IPv6 address",
+        EntryProblem::NotText(Part::Labels) => "has a label that isn't text",
+        EntryProblem::NotText(Part::Notes) => "has a note that isn't text",
+        EntryProblem::NotText(Part::Lists) => "has a list name that isn't text",
+        EntryProblem::NotLists => "doesn't hold a list of list names",
+        EntryProblem::Empty(Part::Labels) => "has an empty label",
+        EntryProblem::Empty(Part::Notes) => "has an empty note",
+        EntryProblem::Empty(Part::Lists) => "has an empty list name",
+        EntryProblem::LabelTooLong => "has a label that's too long",
+        EntryProblem::NoteTooLong => "has a note that's too long",
+        EntryProblem::ListNameTooLong => "has a list name that's too long",
+    }
+}
+
+pub(crate) fn exported(name: &str, contents: Contents) -> String {
+    format!(
+        "Exported {}, {} and {} to {name}.",
+        counted(contents.labels, "label", "labels"),
+        counted(contents.notes, "note", "notes"),
+        counted(contents.lists, "list entry", "list entries")
+    )
+}
+
+pub(crate) fn unexported(failure: &ExportFailure) -> String {
+    match failure {
+        ExportFailure::Notebook(problem) => format!(
+            "Sniffer couldn't export your saved people. {}",
+            notebook_problem(problem)
+        ),
+        ExportFailure::Refused(refusal) => format!(
+            "Sniffer couldn't export your saved people, because {}.",
+            import_failure(refusal)
+        ),
+    }
+}
+
+pub(crate) fn unsaved_file(name: &str, failure: &SaveFailure) -> String {
+    match failure {
+        SaveFailure::DriveCannotHold => {
+            format!("Sniffer couldn't save {name}, because the drive can't hold it.")
+        }
+        SaveFailure::AlreadyExists => {
+            format!("Sniffer couldn't save {name}, because a file already has that name.")
+        }
+        SaveFailure::Other(_) => format!("Sniffer couldn't save {name}."),
+    }
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        _ => format!("{} {many}", text::grouped(wide(count))),
+    }
+}
+
+fn wide(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
 
 pub(crate) fn no_match(query: &Query) -> String {
     format!("No one matches \u{201C}{}\u{201D}", query.text())

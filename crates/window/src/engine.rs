@@ -8,7 +8,10 @@ use sniffer_engine::session::Numbers;
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::sniffer::{Need, Parts, Sniffer};
-use sniffer_engine::storage::{Edit, NotebookFile, Pending, Problem, read_bounded};
+use sniffer_engine::storage::{
+    Edit, Export, ExportFailure, ImportMode, ImportReport, NotebookFile, Pending, Problem,
+    read_bounded,
+};
 #[cfg(test)]
 use sniffer_engine::testing::{Rings, until};
 use sniffer_engine::watch::{NEW_PEER_WAIT, View, Watcher};
@@ -237,6 +240,35 @@ impl Engine {
         match self {
             Self::Running(running) => Some(running.sniffer.edit(edit)),
             Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn check_import(
+        &self,
+        file: &NotebookFile,
+        mode: ImportMode,
+    ) -> Result<ImportReport, Problem> {
+        match self {
+            Self::Running(running) => running.sniffer.check_import(file, mode),
+            Self::Unstarted(_) | Self::Stopped => Err(Problem::Stopped),
+        }
+    }
+
+    pub(crate) fn import(
+        &self,
+        file: NotebookFile,
+        mode: ImportMode,
+    ) -> Option<Pending<ImportReport>> {
+        match self {
+            Self::Running(running) => Some(running.sniffer.import(file, mode)),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn export(&self) -> Result<Export, ExportFailure> {
+        match self {
+            Self::Running(running) => running.sniffer.export(),
+            Self::Unstarted(_) | Self::Stopped => Err(ExportFailure::Notebook(Problem::Stopped)),
         }
     }
 

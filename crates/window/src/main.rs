@@ -20,6 +20,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod tokens;
+mod transfer;
 mod wording;
 
 use assets::Assets;

@@ -11,15 +11,18 @@ use crate::search::Query;
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
+use crate::transfer::{self, Import, Preview};
 use crate::wording;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    MouseMoveEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    MouseMoveEvent, PathPromptOptions, Pixels, Point, Render, ScrollEvent, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::setting::PlaceColumn;
-use sniffer_engine::storage::{Edit, ListName, NonEmptyText, Pending};
+use sniffer_engine::storage::{
+    Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, SavedFile,
+};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::ops::Range;
@@ -43,6 +46,7 @@ pub(crate) struct Shell {
     fields: Fields,
     menu: Option<Menu>,
     search: Entity<InputState>,
+    import: Option<Import>,
     message: Option<SharedString>,
 }
 
@@ -122,6 +126,7 @@ impl Shell {
             fields,
             menu: None,
             search,
+            import: None,
             message: None,
         };
         shell.tokens().apply(shell.appearance, context);
@@ -339,6 +344,151 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn choose_import(&mut self, context: &mut Context<'_, Self>) {
+        self.message = None;
+        let chosen = context.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(wording::CHOOSE.into()),
+        });
+        context
+            .spawn(async move |shell, application| {
+                let first = match chosen.await {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                    Ok(Err(_)) => {
+                        let _told = shell.update(application, |opened, shell_context| {
+                            opened.tell(wording::NO_OPEN_WINDOW.to_owned(), shell_context);
+                        });
+                        None
+                    }
+                    Ok(Ok(None)) | Err(_) => None,
+                };
+                let Some(path) = first else {
+                    return;
+                };
+                let name = transfer::name_of(&path);
+                let found = application
+                    .background_executor()
+                    .spawn(async move { transfer::read(&path) })
+                    .await;
+                let _previewed = shell.update(application, |opened, shell_context| match found {
+                    Ok(file) => {
+                        opened.menu = None;
+                        opened.import = Some(Import {
+                            name,
+                            file,
+                            mode: ImportMode::KeepExisting,
+                        });
+                        shell_context.notify();
+                    }
+                    Err(unread) => opened.tell(wording::unread(&name, &unread), shell_context),
+                });
+            })
+            .detach();
+        context.notify();
+    }
+
+    pub(crate) fn choose_mode(&mut self, mode: ImportMode, context: &mut Context<'_, Self>) {
+        if let Some(import) = &mut self.import {
+            import.mode = mode;
+        }
+        context.notify();
+    }
+
+    pub(crate) fn cancel_import(&mut self, context: &mut Context<'_, Self>) {
+        self.import = None;
+        context.notify();
+    }
+
+    pub(crate) fn finish_import(&mut self, context: &mut Context<'_, Self>) {
+        let Some(Import { name, file, mode }) = self.import.take() else {
+            return;
+        };
+        let Some(pending) = self.engine.import(file, mode) else {
+            return;
+        };
+        context
+            .spawn(async move |shell, application| {
+                let imported = application
+                    .background_executor()
+                    .spawn(async move { pending.wait() })
+                    .await;
+                let _told = shell.update(application, |opened, shell_context| {
+                    opened.engine.refresh();
+                    let text = match imported {
+                        Ok(report) => wording::imported(&name, &report),
+                        Err(problem) => wording::unsaved(&problem),
+                    };
+                    opened.tell(text, shell_context);
+                });
+            })
+            .detach();
+        context.notify();
+    }
+
+    pub(crate) fn export(&mut self, context: &mut Context<'_, Self>) {
+        self.message = None;
+        let export = match self.engine.export() {
+            Ok(export) => export,
+            Err(failure) => {
+                self.tell(wording::unexported(&failure), context);
+                return;
+            }
+        };
+        let chosen =
+            context.prompt_for_new_path(&transfer::folder(), Some(transfer::SUGGESTED_NAME));
+        context
+            .spawn(async move |shell, application| {
+                let path = match chosen.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Err(_)) => {
+                        let _told = shell.update(application, |opened, shell_context| {
+                            opened.tell(wording::NO_SAVE_WINDOW.to_owned(), shell_context);
+                        });
+                        return;
+                    }
+                    Ok(Ok(None)) | Err(_) => return,
+                };
+                let name = transfer::name_of(&path);
+                let contents = export.contents();
+                let saved = application
+                    .background_executor()
+                    .spawn(async move {
+                        SavedFile::at(&path, Policy::Replace).save(export.text().as_bytes())
+                    })
+                    .await;
+                let _told = shell.update(application, |opened, shell_context| {
+                    let text = match saved {
+                        Ok(()) => wording::exported(&name, contents),
+                        Err(failure) => wording::unsaved_file(&name, &failure),
+                    };
+                    opened.tell(text, shell_context);
+                });
+            })
+            .detach();
+        context.notify();
+    }
+
+    fn tell(&mut self, text: String, context: &mut Context<'_, Self>) {
+        self.message = Some(text.into());
+        context.notify();
+    }
+
+    fn preview(&self) -> Option<Preview<'_>> {
+        let import = self.import.as_ref()?;
+        let report = self.engine.check_import(&import.file, import.mode).ok()?;
+        let replaced = self
+            .engine
+            .check_import(&import.file, ImportMode::Replace)
+            .ok()?;
+        Some(Preview {
+            import,
+            report,
+            has_differences: replaced.labels.replaced > 0 || replaced.notes.replaced > 0,
+        })
+    }
+
     fn close_message(&mut self, context: &mut Context<'_, Self>) {
         self.message = None;
         context.notify();
@@ -353,7 +503,9 @@ impl Shell {
         if event.keystroke.key != "escape" {
             return;
         }
-        if self.menu.is_some() {
+        if self.import.is_some() {
+            self.cancel_import(context);
+        } else if self.menu.is_some() {
             self.close_menu(context);
         } else if self.selected.is_some() {
             self.close_details(window, context);
@@ -432,6 +584,24 @@ impl Shell {
             has_city: is_city_shown(&self.engine),
             query,
         })
+    }
+
+    fn actions(&self, tokens: Tokens, context: &Context<'_, Self>) -> Vec<AnyElement> {
+        if !matches!(self.place, Place::AllSaved | Place::List(_)) {
+            return Vec::new();
+        }
+        vec![
+            parts::button(wording::IMPORT, tokens)
+                .on_click(context.listener(|shell, _, _, shell_context| {
+                    shell.choose_import(shell_context);
+                }))
+                .into_any_element(),
+            parts::button(wording::EXPORT, tokens)
+                .on_click(context.listener(|shell, _, _, shell_context| {
+                    shell.export(shell_context);
+                }))
+                .into_any_element(),
+        ]
     }
 
     fn query(&self, context: &App) -> Query {
@@ -637,17 +807,21 @@ impl Render for Shell {
                     .min_h_0()
                     .gap(px(tokens::GAP))
                     .child(panel::panel(
-                        &panel::Shown {
+                        panel::Shown {
                             place: &self.place,
                             unstarted: self.engine.unstarted(),
                             search: &self.search,
                             query: &self.query(context),
+                            actions: self.actions(tokens, context),
                         },
                         self.table(window, tokens, context),
                         tokens,
                     ))
                     .children(details),
             );
+        let import_layer = self
+            .preview()
+            .map(|preview| transfer::layer(&preview, tokens, context));
         let menu_layer = self
             .menu
             .map(|shown| menu::layer(shown, self.choices(shown.address), tokens, context));
@@ -656,6 +830,7 @@ impl Render for Shell {
             .on_key_down(context.listener(Self::press))
             .relative()
             .children(menu_layer)
+            .children(import_layer)
             .flex()
             .flex_col()
             .size_full()
