@@ -43,7 +43,7 @@ A pin that would leave the scrolling columns less than 240 pixels waits in the s
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
-Countries show their code, because the engine holds no country names.
+Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 
 ## The engine stays one crate
 

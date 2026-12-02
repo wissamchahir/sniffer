@@ -101,7 +101,7 @@ impl Column {
                 sighting
                     .country
                     .as_ref()
-                    .map(|country| country.code.as_str()),
+                    .map(|country| country.name().unwrap_or(&country.code)),
             ),
             Self::City => Value::text(
                 sighting

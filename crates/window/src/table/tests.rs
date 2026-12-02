@@ -98,8 +98,22 @@ fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         )
         .build()
         .expect("the engine starts");
+    let (shell, window) = open_on(app, Engine::running(sniffer));
+    click(window, "Start");
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| capture.peer_count == 5)
+    });
+    assert!(has_heard, "the capture kept every peer");
+    shell.update(window, |view, _| view.engine_mut().settle());
+    window.executor().advance_clock(STATISTICS_INTERVAL);
+    window.run_until_parked();
+    (shell, window)
+}
+
+fn open_on(app: &mut TestAppContext, engine: Engine) -> (Entity<Shell>, &mut VisualTestContext) {
     let root = app
-        .update(|opened| crate::open(opened, Engine::running(sniffer)))
+        .update(|opened| crate::open(opened, engine))
         .expect("the window opens");
     let shell = root
         .update(app, |opened: &mut Root, _, _| {
@@ -112,15 +126,6 @@ fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
         view.engine_mut().settle();
         view_context.notify();
     });
-    window.run_until_parked();
-    click(window, "Start");
-    let has_heard = shell.update(window, |view, _| {
-        view.engine_mut()
-            .wait_for(|capture| capture.peer_count == 5)
-    });
-    assert!(has_heard, "the capture kept every peer");
-    shell.update(window, |view, _| view.engine_mut().settle());
-    window.executor().advance_clock(STATISTICS_INTERVAL);
     window.run_until_parked();
     (shell, window)
 }
@@ -159,6 +164,32 @@ fn everyone_lists_joined_then_left_latest_first_then_no_direct_link(app: &mut Te
     let tops: Vec<f32> = rows.iter().map(|row| top(window, row)).collect();
     assert!(tops.is_sorted(), "the rows go down in order: {tops:?}");
     assert!(!is_drawn(window, "Address of 198.51.100.40: 198.51.100.40"));
+}
+
+#[gpui::test]
+fn a_row_names_its_country_in_full(app: &mut TestAppContext) {
+    let resolver = both_ways(Ipv4Addr::new(8, 8, 8, 8), 0).to_vec();
+    let sniffer = TestEngine::default()
+        .capturing(TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(resolver),
+        ))
+        .build()
+        .expect("the engine starts");
+    let (shell, window) = open_on(app, Engine::running(sniffer));
+    click(window, "Start");
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| capture.peer_count == 1)
+    });
+    assert!(has_heard, "the capture kept the resolver");
+    shell.update(window, |view, view_context| {
+        view.engine_mut().settle();
+        view_context.notify();
+    });
+    window.run_until_parked();
+    assert!(is_drawn(window, "Country of 8.8.8.8: United States"));
+    assert!(!is_drawn(window, "Country of 8.8.8.8: US"));
 }
 
 #[gpui::test]

@@ -253,9 +253,10 @@ impl Engine {
 
     pub(crate) fn settle(&mut self) {
         if let Self::Running(running) = self {
-            let _settled = running
-                .sniffer
-                .ready(&[Need::Settled(None)], None, &|| false);
+            let _settled =
+                running
+                    .sniffer
+                    .ready(&[Need::Settled(None), Need::Lists], None, &|| false);
             running.look();
         }
     }
