@@ -9,6 +9,7 @@ mod cache;
 pub mod capture;
 pub mod capturing;
 pub mod check;
+mod clock;
 mod connectivity;
 pub mod datagram;
 pub mod devices;

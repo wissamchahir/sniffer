@@ -1,4 +1,3 @@
-mod clock;
 mod game_ports;
 pub(crate) mod numbers;
 mod replay;
@@ -12,13 +11,13 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::VariantArray;
+use crate::clock::Clock;
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
 #[cfg(test)]
 use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
-use clock::Clock;
 pub(crate) use game_ports::{GamePorts, is_company};
 
 pub use numbers::{

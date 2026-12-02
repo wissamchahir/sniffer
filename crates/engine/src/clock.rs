@@ -1,13 +1,13 @@
 use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Reference {
+pub(crate) struct Reference {
     time: SystemTime,
     instant: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Clock {
+pub(crate) enum Clock {
     Stopped {
         elapsed: Duration,
         reference: Option<Reference>,
@@ -31,7 +31,7 @@ impl Default for Clock {
 }
 
 impl Clock {
-    pub(super) fn heard(&mut self, at: SystemTime, instant: Instant) -> Duration {
+    pub(crate) fn heard(&mut self, at: SystemTime, instant: Instant) -> Duration {
         let (clock, reading) = match *self {
             Self::Stopped { elapsed, .. } => (
                 Self::Running {
@@ -81,7 +81,7 @@ impl Clock {
         reading
     }
 
-    pub(super) fn reading(&self, at: SystemTime) -> Duration {
+    pub(crate) fn reading(&self, at: SystemTime) -> Duration {
         match *self {
             Self::Stopped { elapsed, .. } => elapsed,
             Self::Running {
@@ -90,7 +90,7 @@ impl Clock {
         }
     }
 
-    pub(super) fn freeze(&mut self, reading: Duration) {
+    pub(crate) fn freeze(&mut self, reading: Duration) {
         let elapsed = self.elapsed_at_last().max(reading);
         let reference = self.reference();
         *self = Self::Stopped { elapsed, reference };
@@ -108,7 +108,7 @@ impl Clock {
         }
     }
 
-    pub(super) fn time_at(&self, instant: Instant) -> Option<SystemTime> {
+    pub(crate) fn time_at(&self, instant: Instant) -> Option<SystemTime> {
         let reference = self.reference()?;
         Some(
             reference
