@@ -15,8 +15,8 @@ use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    CopyAddress, ExportNotebook, FindPeer, ImportNotebook, PauseCapture, Quit, ShowPalette,
-    ShowSettings, ToggleCapture,
+    CopyAddress, ExportNotebook, FilterPeers, FindPeer, ImportNotebook, PauseCapture, Quit,
+    ShowPalette, ShowSettings, ToggleCapture,
 };
 
 #[cfg(test)]
@@ -46,6 +46,8 @@ pub(crate) enum Command {
     Palette,
     Capture(Control),
     Find,
+    Filter,
+    ClearFilters,
     Copy,
     Source,
     Import,
@@ -57,6 +59,7 @@ pub(crate) enum Command {
 pub(crate) struct Offered<'shell> {
     pub(crate) controls: &'shell [Control],
     pub(crate) has_selection: bool,
+    pub(crate) has_filters: bool,
     pub(crate) lists: Vec<Place>,
 }
 
@@ -65,6 +68,7 @@ pub(crate) enum Keys {
     Palette,
     Settings,
     Find,
+    Filter,
     Capture,
     Pause,
     Copy,
@@ -77,9 +81,15 @@ impl Command {
             Self::Capture(Control::Start | Control::Stop) => Some(Keys::Capture),
             Self::Capture(Control::Pause | Control::Resume) => Some(Keys::Pause),
             Self::Find => Some(Keys::Find),
+            Self::Filter => Some(Keys::Filter),
             Self::Copy => Some(Keys::Copy),
             Self::Show(Place::Settings) => Some(Keys::Settings),
-            Self::Source | Self::Import | Self::Export | Self::Show(_) | Self::Category(_) => None,
+            Self::ClearFilters
+            | Self::Source
+            | Self::Import
+            | Self::Export
+            | Self::Show(_)
+            | Self::Category(_) => None,
         }
     }
 }
@@ -93,6 +103,8 @@ impl Keys {
             (Self::Settings, System::Windows) => "ctrl-,",
             (Self::Find, System::Mac) => "cmd-f",
             (Self::Find, System::Windows) => "ctrl-f",
+            (Self::Filter, System::Mac) => "cmd-shift-f",
+            (Self::Filter, System::Windows) => "ctrl-shift-f",
             (Self::Capture, System::Mac) => "cmd-e",
             (Self::Capture, System::Windows) => "ctrl-e",
             (Self::Pause, System::Mac) => "cmd-shift-e",
@@ -107,6 +119,7 @@ impl Keys {
             Self::Palette => ("P", true),
             Self::Settings => (",", false),
             Self::Find => ("F", false),
+            Self::Filter => ("F", true),
             Self::Capture => ("E", false),
             Self::Pause => ("E", true),
             Self::Copy => ("C", false),
@@ -126,6 +139,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Palette), ShowPalette, None),
         KeyBinding::new(binding(Keys::Settings), ShowSettings, None),
         KeyBinding::new(binding(Keys::Find), FindPeer, None),
+        KeyBinding::new(binding(Keys::Filter), FilterPeers, None),
         KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
         KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
         KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
@@ -150,6 +164,7 @@ pub(crate) fn bind(app: &mut App) {
             Menu::new(wording::MENU_EDIT).items([
                 MenuItem::action(wording::MENU_COPY_ADDRESS, CopyAddress),
                 MenuItem::action(wording::MENU_FIND_PEER, FindPeer),
+                MenuItem::action(wording::MENU_FILTER_PEERS, FilterPeers),
             ]),
             Menu::new(wording::MENU_VIEW)
                 .items([MenuItem::action(wording::MENU_PALETTE, ShowPalette)]),
@@ -162,6 +177,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Palette,
         Command::Show(Place::Settings),
         Command::Find,
+        Command::Filter,
         Command::Capture(Control::Start),
         Command::Capture(Control::Pause),
         Command::Copy,
@@ -193,7 +209,8 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .iter()
         .copied()
         .map(Command::Capture)
-        .chain([Command::Find])
+        .chain([Command::Find, Command::Filter])
+        .chain(offered.has_filters.then_some(Command::ClearFilters))
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([Command::Source, Command::Import, Command::Export])
         .chain(places.map(Command::Show))

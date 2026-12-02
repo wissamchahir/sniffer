@@ -64,6 +64,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     let offered = |has_selection| Offered {
         controls: &[Control::Pause, Control::Stop],
         has_selection,
+        has_filters: false,
         lists: vec![Place::List("Friends".into())],
     };
     assert_eq!(
@@ -204,7 +205,7 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
             "Capture",
             vec!["Start or Stop Capture", "Pause or Resume Capture"],
         ),
-        ("Edit", vec!["Copy Address", "Find Peer"]),
+        ("Edit", vec!["Copy Address", "Find Peer", "Filter Peers"]),
         ("View", vec!["Command Palette\u{2026}"]),
     ]
     .map(|(name, items)| {

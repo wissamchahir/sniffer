@@ -61,6 +61,10 @@ A list's table shows Also in instead of Lists, and only while someone in the lis
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
 Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.
+A Session view's header holds Filter, which filters the rows by country, network, IP type, IP version, port, list and seen before, in `crates/window/src/filters.rs`.
+Each field lists the values the view's peers have, with how many peers have each, before search and the other filters.
+Values chosen in one field match any of them, and different fields must all match.
+Each field in use shows as a chip under the header, and Clear filters removes them all, while the sidebar's counts stay whole.
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
@@ -68,7 +72,7 @@ Keep mine and Use the file's choose the `ImportMode`, and show only when a label
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
 The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, every view and page, and each Settings category.
 Every word typed must be in a command's name, the arrows move the choice, Enter runs it and Escape closes the palette.
-The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address.
+The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows, and on a Mac the menu bar holds the same commands.
 Outside a text field, the up and down arrows move the selection through the chosen view's rows.
 Escape closes the palette, an import, a menu, a text field's focus, Settings and then the details, in that order.

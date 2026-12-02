@@ -3,6 +3,7 @@ use crate::bar;
 use crate::choices::{Choice as _, Choices};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
+use crate::filters::{self, Filters};
 use crate::menu::{self, Choice, Menu};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
@@ -20,7 +21,7 @@ use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
     KeyDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, Point, Render, ScrollEvent,
-    SharedString, Stateful, Window, div, prelude::*, px,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
@@ -50,6 +51,7 @@ pub(crate) enum Overlay {
     Row(Menu),
     Picker(Neighbourhood),
     Palette(usize),
+    Filter(Option<filters::Field>),
 }
 
 pub(crate) struct Shell {
@@ -68,6 +70,8 @@ pub(crate) struct Shell {
     fields: Fields,
     overlay: Option<Overlay>,
     source_area: Area,
+    filters: Filters,
+    filter_area: Area,
     search: Entity<InputState>,
     import: Option<Import>,
     message: Option<SharedString>,
@@ -202,6 +206,8 @@ impl Shell {
             fields,
             overlay: None,
             source_area: Area::default(),
+            filters: Filters::default(),
+            filter_area: Area::default(),
             search,
             import: None,
             message: None,
@@ -235,6 +241,7 @@ impl Shell {
         let offered = Offered {
             controls: &controls,
             has_selection: self.selected.is_some(),
+            has_filters: !self.filters.is_empty(),
             lists,
         };
         palette::commands(&offered, &self.command_search.read(context).value())
@@ -268,6 +275,14 @@ impl Shell {
             Command::Palette => self.open_palette(window, context),
             Command::Capture(control) => self.act(control, context),
             Command::Find => self.find(window, context),
+            Command::Filter => {
+                if !self.place.is_session() {
+                    self.place = Place::Everyone;
+                }
+                window.focus(&self.focus, context);
+                self.open_filter(None, context);
+            }
+            Command::ClearFilters => self.clear_filter(None, context),
             Command::Copy => {
                 if let Some(address) = self.selected {
                     context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
@@ -331,6 +346,7 @@ impl Shell {
             .into_iter()
             .filter_map(|index| view.sightings.rows.get(index))
             .filter(|sighting| query.matches(sighting.address, Some(sighting), notebook))
+            .filter(|sighting| self.filters.passes(sighting, notebook))
             .map(|sighting| sighting.address)
             .collect()
     }
@@ -729,6 +745,37 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn open_filter(
+        &mut self,
+        field: Option<filters::Field>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Filter(field));
+        context.notify();
+    }
+
+    pub(crate) fn toggle_filter(
+        &mut self,
+        field: filters::Field,
+        value: String,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.filters.toggle(field, value);
+        context.notify();
+    }
+
+    pub(crate) fn clear_filter(
+        &mut self,
+        field: Option<filters::Field>,
+        context: &mut Context<'_, Self>,
+    ) {
+        match field {
+            Some(chosen) => self.filters.clear_field(chosen),
+            None => self.filters.clear(),
+        }
+        context.notify();
+    }
+
     pub(crate) fn close_overlay(&mut self, context: &mut Context<'_, Self>) {
         self.overlay = None;
         context.notify();
@@ -1026,6 +1073,25 @@ impl Shell {
     }
 
     fn actions(&self, tokens: Tokens, context: &Context<'_, Self>) -> Vec<AnyElement> {
+        if self.place.is_session() {
+            let tracked = Rc::clone(&self.filter_area);
+            return vec![
+                parts::button(wording::FILTER, tokens)
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| tracked.set(Some(bounds)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(context.listener(|shell, _, _, shell_context| {
+                        shell.open_filter(None, shell_context);
+                    }))
+                    .into_any_element(),
+            ];
+        }
         if !matches!(self.place, Place::AllSaved | Place::List(_)) {
             return Vec::new();
         }
@@ -1066,6 +1132,7 @@ impl Shell {
                 pins: self.pins,
                 query: &query,
                 notebook: self.engine.notebook().ok(),
+                filters: &self.filters,
             },
             tokens,
             context,
@@ -1274,6 +1341,9 @@ impl Render for Shell {
                                 search: &self.search,
                                 query: &self.query(context),
                                 actions: self.actions(tokens, context),
+                                chips: filters::chips(&self.filters, tokens, icon_side, context)
+                                    .filter(|_| self.place.is_session()),
+                                has_filters: !self.filters.is_empty() && self.place.is_session(),
                             },
                             self.table(window, tokens, context),
                             tokens,
@@ -1314,6 +1384,32 @@ impl Render for Shell {
                 icon_side,
                 context,
             ),
+            Overlay::Filter(field) => menu::popover(
+                self.filter_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left()),
+                match field {
+                    Some(chosen) => filters::values(
+                        *chosen,
+                        self.engine.view().map_or_else(Vec::new, |view| {
+                            filters::counts(
+                                *chosen,
+                                &view.sightings,
+                                &self.place,
+                                self.engine.notebook().ok(),
+                                &self.filters,
+                            )
+                        }),
+                        &self.filters,
+                        tokens,
+                        icon_side,
+                        context,
+                    ),
+                    None => filters::fields(&self.filters, tokens, icon_side, context),
+                },
+                tokens,
+                context,
+            ),
             Overlay::Picker(neighbourhood) => menu::popover(
                 self.source_area
                     .get()
@@ -1344,6 +1440,11 @@ impl Render for Shell {
             .on_action(context.listener(
                 |shell, _: &palette::FindPeer, action_window, shell_context| {
                     shell.run(Command::Find, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::FilterPeers, action_window, shell_context| {
+                    shell.run(Command::Filter, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(

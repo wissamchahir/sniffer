@@ -9,6 +9,7 @@ gpui::actions!(
         ShowPalette,
         ShowSettings,
         FindPeer,
+        FilterPeers,
         ToggleCapture,
         PauseCapture,
         CopyAddress,

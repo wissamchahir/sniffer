@@ -9,6 +9,7 @@ mod bar;
 mod choices;
 mod details;
 mod engine;
+mod filters;
 mod menu;
 mod palette;
 mod panel;

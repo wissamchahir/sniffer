@@ -1,3 +1,4 @@
+use crate::filters::Filters;
 use crate::peers::{self, Column, Sort, Status};
 use crate::search::Query;
 use crate::shell::Shell;
@@ -193,6 +194,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) pins: Pins,
     pub(crate) query: &'shell Query,
     pub(crate) notebook: Option<&'shell NotebookFile>,
+    pub(crate) filters: &'shell Filters,
 }
 
 fn width(column: Column) -> f32 {
@@ -222,6 +224,7 @@ pub(crate) fn table(
                 shown
                     .query
                     .matches(sighting.address, Some(sighting), shown.notebook)
+                    && shown.filters.passes(sighting, shown.notebook)
             })
         })
         .collect();

@@ -14,13 +14,20 @@ pub(crate) struct Shown<'shell> {
     pub(crate) search: &'shell Entity<InputState>,
     pub(crate) query: &'shell Query,
     pub(crate) actions: Vec<AnyElement>,
+    pub(crate) chips: Option<Div>,
+    pub(crate) has_filters: bool,
 }
 
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
     let place = shown.place;
     let has_table = table.is_some();
     let has_search = !matches!(place, Place::History | Place::Devices | Place::Settings);
-    let empty = if shown.query.is_empty() {
+    let empty = if shown.has_filters {
+        Some((
+            wording::NO_FILTER_MATCH.into(),
+            wording::HOW_TO_CLEAR_FILTERS.into(),
+        ))
+    } else if shown.query.is_empty() {
         empty_state(place, shown.unstarted)
     } else {
         Some((
@@ -71,6 +78,7 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
                     )
                 }),
         )
+        .children(shown.chips)
         .children(table)
         .children(empty.filter(|_| !has_table).map(|(title, steps)| {
             let (title_selector, steps_selector) = (title.to_string(), steps.to_string());

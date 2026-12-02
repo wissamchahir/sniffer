@@ -1,6 +1,7 @@
 use crate::choices::{Rows, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
+use crate::filters::Field;
 use crate::menu::Choice;
 use crate::palette::Command;
 use crate::peers::{Column, Value};
@@ -25,6 +26,7 @@ use sniffer_engine::storage::{
     ImportReport, Problem, SaveFailure, Section as Part, TextKind,
 };
 use sniffer_engine::text;
+use std::net::IpAddr;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -129,8 +131,17 @@ pub(crate) const MENU_PAUSE_OR_RESUME: &str = "Pause or Resume Capture";
 pub(crate) const MENU_EDIT: &str = "Edit";
 pub(crate) const MENU_COPY_ADDRESS: &str = "Copy Address";
 pub(crate) const MENU_FIND_PEER: &str = "Find Peer";
+pub(crate) const MENU_FILTER_PEERS: &str = "Filter Peers";
 pub(crate) const MENU_VIEW: &str = "View";
 pub(crate) const MENU_PALETTE: &str = "Command Palette\u{2026}";
+
+pub(crate) const UNKNOWN: &str = "Unknown";
+pub(crate) const NO_LIST: &str = "No list";
+pub(crate) const FILTER: &str = "Filter";
+pub(crate) const BACK_TO_FILTERS: &str = "Back to all filters";
+pub(crate) const CLEAR_FILTERS: &str = "Clear filters";
+pub(crate) const NO_FILTER_MATCH: &str = "No one matches the filters";
+pub(crate) const HOW_TO_CLEAR_FILTERS: &str = "To see everyone in this view, select Clear filters.";
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -727,6 +738,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Palette => PALETTE.to_owned(),
         Command::Capture(chosen) => format!("{} capture", control(*chosen)),
         Command::Find => "Find a peer".to_owned(),
+        Command::Filter => "Filter peers".to_owned(),
+        Command::ClearFilters => CLEAR_FILTERS.to_owned(),
         Command::Copy => COPY_ADDRESS.to_owned(),
         Command::Source => "Choose adapter and device".to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
@@ -745,6 +758,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         Command::Capture(Control::Pause | Control::Resume) => "Pause or resume capture".to_owned(),
         Command::Palette
         | Command::Find
+        | Command::Filter
+        | Command::ClearFilters
         | Command::Copy
         | Command::Source
         | Command::Import
@@ -752,4 +767,39 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Show(_)
         | Command::Category(_) => self::command(command),
     }
+}
+
+pub(crate) fn field(field: Field) -> &'static str {
+    match field {
+        Field::Country => "Country",
+        Field::Network => "Network",
+        Field::Type => "IP type",
+        Field::Version => "IP version",
+        Field::Port => "Port",
+        Field::List => "List",
+        Field::Seen => "Seen before",
+    }
+}
+
+pub(crate) fn version(address: IpAddr) -> &'static str {
+    match address {
+        IpAddr::V4(_) => "IPv4",
+        IpAddr::V6(_) => "IPv6",
+    }
+}
+
+pub(crate) fn seen(has_seen: bool) -> &'static str {
+    if has_seen { "Yes" } else { "No" }
+}
+
+pub(crate) fn either(values: &[&str]) -> String {
+    values.join(" or ")
+}
+
+pub(crate) fn change_filter(name: &str, values: &str) -> String {
+    format!("Change the {name} filter, which shows {values}")
+}
+
+pub(crate) fn remove_filter(name: &str) -> String {
+    format!("Remove the {name} filter")
 }

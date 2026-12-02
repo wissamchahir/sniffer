@@ -48,6 +48,10 @@ impl Place {
         }
     }
 
+    pub(crate) fn is_session(&self) -> bool {
+        Self::SESSION.contains(self)
+    }
+
     pub(crate) fn is_mixed(&self) -> bool {
         matches!(self, Self::Everyone | Self::Hidden)
     }

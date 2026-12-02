@@ -1,0 +1,125 @@
+use super::{Field, Filters, counts};
+use crate::palette::{Keys, System};
+use crate::sidebar::Place;
+use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn};
+use gpui::{TestAppContext, VisualTestContext};
+use sniffer_engine::testing::Scratch;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+const GOOGLE_ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
+const QUAD_ROW: &str = "Address of 9.9.9.9: 9.9.9.9";
+const GOOGLE_V6_ROW: &str = "Address of 2001:4860:4860::8888: 2001:4860:4860::8888";
+
+fn shown(window: &mut VisualTestContext) -> [bool; 3] {
+    [GOOGLE_ROW, QUAD_ROW, GOOGLE_V6_ROW].map(|row| is_drawn(window, row))
+}
+
+#[gpui::test]
+fn each_field_counts_the_values_of_the_view_once_for_each_peer(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[GOOGLE, QUAD, GOOGLE_V6])),
+        3,
+    );
+    shell.read_with(window, |view, _| {
+        let sightings = &view.engine().view().expect("a view").sightings;
+        let counted = |field| {
+            counts(
+                field,
+                sightings,
+                &Place::Everyone,
+                None,
+                &Filters::default(),
+            )
+        };
+        let owned = |pairs: &[(&str, usize)]| -> Vec<(String, usize)> {
+            pairs
+                .iter()
+                .map(|(value, count)| ((*value).to_owned(), *count))
+                .collect()
+        };
+        assert_eq!(
+            counted(Field::Country),
+            owned(&[("United States", 2), ("Canada", 1)])
+        );
+        assert_eq!(
+            counted(Field::Network),
+            owned(&[
+                ("Google LLC (AS15169)", 1),
+                ("Quad9 (AS19281)", 1),
+                ("Unknown", 1)
+            ])
+        );
+        assert_eq!(counted(Field::Version), owned(&[("IPv4", 2), ("IPv6", 1)]));
+        assert_eq!(counted(Field::Port), owned(&[("3074", 3)]));
+        assert_eq!(counted(Field::List), owned(&[("No list", 3)]));
+        assert_eq!(counted(Field::Seen), owned(&[("No", 3)]));
+    });
+}
+
+#[gpui::test]
+fn values_in_one_field_match_any_and_different_fields_must_all_match(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[GOOGLE, QUAD, GOOGLE_V6])),
+        3,
+    );
+    assert_eq!(shown(window), [true, true, true]);
+    click(window, "Filter");
+    click(window, "Filter IP version");
+    click(window, "IP version IPv6 1 Off");
+    assert_eq!(shown(window), [false, false, true]);
+    assert!(is_drawn(window, "Chip IP version IPv6"));
+    click(window, "IP version IPv4 2 Off");
+    assert_eq!(shown(window), [true, true, true]);
+    assert!(is_drawn(window, "Chip IP version IPv4 or IPv6"));
+    click(window, "back IP version");
+    click(window, "Filter Network");
+    click(window, "Network Quad9 (AS19281) 1 Off");
+    assert_eq!(shown(window), [false, true, false]);
+    click(window, "Network Quad9 (AS19281) 1 On");
+    click(window, "Network Unknown 1 Off");
+    assert_eq!(shown(window), [false, false, true]);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    click(window, "Remove IP version");
+    assert!(!is_drawn(window, "Chip IP version IPv4 or IPv6"));
+    assert_eq!(shown(window), [false, false, true]);
+    click(window, "Clear filters");
+    assert_eq!(shown(window), [true, true, true]);
+    assert!(!is_drawn(window, "Chip Network Unknown"));
+}
+
+#[gpui::test]
+fn filters_that_match_no_one_say_how_to_see_everyone(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[GOOGLE, QUAD, GOOGLE_V6])),
+        3,
+    );
+    window.simulate_keystrokes(Keys::Filter.binding(System::CURRENT));
+    window.run_until_parked();
+    click(window, "Filter Country");
+    click(window, "Country Canada 1 Off");
+    assert_eq!(shown(window), [false, false, true]);
+    click(window, "back Country");
+    click(window, "Filter IP version");
+    click(window, "IP version IPv4 2 Off");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(shown(window), [false, false, false]);
+    assert!(is_drawn(window, "No one matches the filters"));
+    assert!(is_drawn(
+        window,
+        "To see everyone in this view, select Clear filters."
+    ));
+    assert!(!is_drawn(window, "Ready to capture"));
+    click(window, "Clear filters");
+    assert_eq!(shown(window), [true, true, true]);
+}
