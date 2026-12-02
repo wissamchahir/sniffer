@@ -39,6 +39,14 @@ fn words_why_storage_cannot_be_used() {
             "That peer isn't on that list.",
         ),
         (
+            Problem::Edit(EditError::NoSuchList),
+            "There is no list by that name.",
+        ),
+        (
+            Problem::Edit(EditError::ListExists),
+            "A list by that name already exists.",
+        ),
+        (
             Problem::Edit(EditError::DuplicateRule),
             "That hide rule already exists.",
         ),

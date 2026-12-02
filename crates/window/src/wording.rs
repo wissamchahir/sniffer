@@ -382,6 +382,8 @@ fn edit_error(error: &EditError) -> String {
     match error {
         EditError::EmptyListName => "A list name needs at least one letter or number.".to_owned(),
         EditError::NotOnList => "That address isn't on that list.".to_owned(),
+        EditError::NoSuchList => "That list no longer exists.".to_owned(),
+        EditError::ListExists => "A list with that name already exists.".to_owned(),
         EditError::DuplicateRule | EditError::NoSuchRule | EditError::RuleNotReturned => {
             "Sniffer couldn't change the hide rule.".to_owned()
         }

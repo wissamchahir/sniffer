@@ -33,7 +33,7 @@ pub use history::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin}
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
-    PeerNotes, SettingValue, TextKind, has_words,
+    PeerNotes, SavedList, SettingValue, TextKind, has_words,
 };
 pub use notebook_file::{
     Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,
@@ -149,6 +149,11 @@ impl Stored {
             note: self.notes.note(peer).map(str::to_owned),
             lists: self.lists.of(peer),
         })
+    }
+
+    pub fn saved_lists(&self) -> Result<Vec<SavedList>, Problem> {
+        self.readable()?;
+        Ok(self.lists.saved().to_vec())
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {

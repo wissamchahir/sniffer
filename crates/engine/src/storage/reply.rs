@@ -57,6 +57,8 @@ impl From<EditError> for Problem {
             EditError::Failed(reason) => Self::Failed(ProblemFailure::Refused(reason)),
             refusal @ (EditError::EmptyListName
             | EditError::NotOnList
+            | EditError::NoSuchList
+            | EditError::ListExists
             | EditError::DuplicateRule
             | EditError::NoSuchRule
             | EditError::TooLong { .. }

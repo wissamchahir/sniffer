@@ -188,6 +188,8 @@ The engine stores each pair under its name and never reads its meaning, and `sni
 - A `StorageOnly` can't open a notebook that a running `Sniffer` holds, so a front end that runs a `Sniffer` uses its notebook intents instead.
 - `Sniffer::edit`, `Sniffer::import` and `Sniffer::everyone` queue their command at once and answer a `Pending`, and `Pending::wait` blocks until storage answers, so a window waits off its own thread.
 - `Sniffer::notebook_file`, `check_import` and `export` read storage's snapshot and never wait for a command.
+- `Sniffer::saved_lists` reads the saved lists in the user's order, and a list stays saved when it holds nobody.
+  `Edit::MakeList` adds an empty list at the end, and `Edit::MoveList` moves a list to a new place.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.

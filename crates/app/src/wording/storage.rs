@@ -501,6 +501,8 @@ pub(crate) fn edit_error(error: &EditError) -> String {
     match error {
         EditError::EmptyListName => "A list needs a name.".to_owned(),
         EditError::NotOnList => "That peer isn't on that list.".to_owned(),
+        EditError::NoSuchList => "There is no list by that name.".to_owned(),
+        EditError::ListExists => "A list by that name already exists.".to_owned(),
         EditError::DuplicateRule => "That hide rule already exists.".to_owned(),
         EditError::NoSuchRule => "There is no such hide rule.".to_owned(),
         EditError::TooLong { kind, longest } => {

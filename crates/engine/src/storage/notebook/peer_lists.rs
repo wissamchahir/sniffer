@@ -2,13 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use crate::storage::columns::address;
-use crate::storage::database::{Database, DatabaseError, Value};
+use crate::storage::database::{Database, DatabaseError, DatabaseRefusal, Value};
 
 use super::{EditError, ListName, read};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedList {
+    pub name: ListName,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PeerLists {
-    names: BTreeSet<String>,
+    saved: Vec<SavedList>,
     members: BTreeMap<IpAddr, BTreeSet<String>>,
 }
 
@@ -16,30 +21,45 @@ pub(crate) struct PeerLists {
 pub(crate) enum Change {
     Added { list: ListName, peer: IpAddr },
     Removed { list: ListName, peer: IpAddr },
+    Arranged(PeerLists),
 }
 
 impl PeerLists {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
-        let names = read(database, "SELECT name FROM lists", &[], |row| {
-            row.required_text(0)
-        })?;
+        let saved = read(
+            database,
+            "SELECT name FROM lists ORDER BY place, name",
+            &[],
+            |row| {
+                let name = ListName::parse(&row.required_text(0)?)
+                    .ok()
+                    .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
+                Ok(SavedList { name })
+            },
+        )?;
         let members = read(database, "SELECT list, address FROM members", &[], |row| {
             Ok((row.required_text(0)?, address(&row.required_text(1)?)?))
         })?;
-        let mut lists = Self::default();
-        lists.names.extend(names.rows);
+        let mut lists = Self {
+            saved: saved.rows,
+            members: BTreeMap::new(),
+        };
         for (list, peer) in members.rows {
             lists.members.entry(peer).or_default().insert(list);
         }
-        Ok((lists, names.skipped.saturating_add(members.skipped)))
+        Ok((lists, saved.skipped.saturating_add(members.skipped)))
     }
 
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
             Change::Added { list, peer } => {
-                let name = list.into_text();
-                self.names.insert(name.clone());
-                self.members.entry(peer).or_default().insert(name);
+                self.members
+                    .entry(peer)
+                    .or_default()
+                    .insert(list.text().to_owned());
+                if !self.saved.iter().any(|saved| saved.name == list) {
+                    self.saved.push(SavedList { name: list });
+                }
             }
             Change::Removed { list, peer } => {
                 let is_empty = self.members.get_mut(&peer).is_some_and(|lists| {
@@ -50,6 +70,7 @@ impl PeerLists {
                     self.members.remove(&peer);
                 }
             }
+            Change::Arranged(lists) => *self = lists,
         }
     }
 
@@ -67,9 +88,13 @@ impl PeerLists {
         &self.members
     }
 
+    pub(crate) fn saved(&self) -> &[SavedList] {
+        &self.saved
+    }
+
     #[cfg(test)]
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().map(String::as_str)
+        self.saved.iter().map(|saved| saved.name.text())
     }
 
     #[cfg(test)]
@@ -79,9 +104,7 @@ impl PeerLists {
 }
 
 pub(crate) fn add(database: &Database, list: &ListName, peer: IpAddr) -> Result<Change, EditError> {
-    database
-        .prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?
-        .run(&[Value::Text(list.text())])?;
+    insert(database, list)?;
     database
         .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
         .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
@@ -107,4 +130,42 @@ pub(crate) fn remove(
             peer,
         })
     }
+}
+
+pub(crate) fn make(database: &Database, list: &ListName) -> Result<Change, EditError> {
+    if insert(database, list)? {
+        arranged(database)
+    } else {
+        Err(EditError::ListExists)
+    }
+}
+
+pub(crate) fn place(database: &Database, list: &ListName, to: usize) -> Result<Change, EditError> {
+    let (lists, _skipped) = PeerLists::load(database)?;
+    let mut names: Vec<ListName> = lists.saved.into_iter().map(|saved| saved.name).collect();
+    let from = names
+        .iter()
+        .position(|name| name == list)
+        .ok_or(EditError::NoSuchList)?;
+    let moved = names.remove(from);
+    names.insert(to.min(names.len()), moved);
+    let mut statement = database.prepare("UPDATE lists SET place = ? WHERE name = ?")?;
+    for (place, name) in (0_i64..).zip(&names) {
+        statement.run(&[Value::Integer(place), Value::Text(name.text())])?;
+    }
+    arranged(database)
+}
+
+fn insert(database: &Database, list: &ListName) -> Result<bool, EditError> {
+    let count = database
+        .prepare(
+            "INSERT OR IGNORE INTO lists(name, place) SELECT ?, COALESCE(MAX(place) + 1, 0) FROM lists",
+        )?
+        .run(&[Value::Text(list.text())])?;
+    Ok(count > 0)
+}
+
+fn arranged(database: &Database) -> Result<Change, EditError> {
+    let (lists, _skipped) = PeerLists::load(database)?;
+    Ok(Change::Arranged(lists))
 }

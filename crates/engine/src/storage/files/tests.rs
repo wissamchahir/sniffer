@@ -8,6 +8,10 @@ use crate::storage::database::Database;
 use crate::storage::{Problem, ProblemFailure, history, notebook};
 use crate::testing::Scratch;
 
+fn notebook_layout() -> i64 {
+    i64::try_from(notebook::LAYOUTS.len()).expect("a layout count")
+}
+
 fn text(database: &Database, sql: &str) -> Option<String> {
     let mut found = None;
     database
@@ -32,7 +36,10 @@ fn opens_each_file_in_wal_with_its_own_sync_mode() {
         Some("wal".to_owned())
     );
     assert_eq!(read_integer(&notebook, "PRAGMA synchronous"), Ok(2));
-    assert_eq!(read_integer(&notebook, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&notebook, "PRAGMA user_version"),
+        Ok(notebook_layout())
+    );
     assert_eq!(read_integer(&notebook, "PRAGMA foreign_keys"), Ok(1));
     let history = File::History.open(&folder).expect("History.sqlite opens");
     assert!(folder.join("History.sqlite").is_file());
@@ -126,7 +133,10 @@ fn adopts_an_unmarked_notebook_with_sniffer_tables_and_migrates_it() {
         read_integer(&database, "PRAGMA application_id"),
         Ok(File::Notebook.application())
     );
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&database, "PRAGMA user_version"),
+        Ok(notebook_layout())
+    );
 }
 
 #[test]
@@ -480,7 +490,10 @@ fn sets_a_corrupt_file_aside_with_its_logs_and_a_plain_name() {
         Ok("Sniffer.sqlite.corrupt2".to_owned())
     );
     let database = File::Notebook.open(&folder).expect("a fresh notebook");
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&database, "PRAGMA user_version"),
+        Ok(notebook_layout())
+    );
 }
 
 #[test]
@@ -608,7 +621,10 @@ fn keeps_a_leftover_log_beside_an_earlier_corrupt_log() {
     fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "an older log").expect("an older log");
     fs::write(folder.join("Sniffer.sqlite-wal"), "a leftover log").expect("a leftover log");
     let database = File::Notebook.open(&folder).expect("a fresh notebook");
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&database, "PRAGMA user_version"),
+        Ok(notebook_layout())
+    );
     assert_eq!(
         fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
         Some(b"an older log".to_vec())

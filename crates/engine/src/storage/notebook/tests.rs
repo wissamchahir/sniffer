@@ -364,7 +364,10 @@ fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
         .expect("old rules");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     assert_eq!(
         read_integer(&upgraded, "PRAGMA application_id"),
         Ok(File::Notebook.application())
@@ -430,7 +433,10 @@ fn drops_the_rule_change_time_from_a_saved_layout_two() {
         .expect("a layout two rule");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     assert_eq!(
         read_integer(
             &upgraded,
@@ -483,7 +489,10 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
         .expect("a layout three notebook");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     for column in ["label_changed", "note_changed"] {
         assert_eq!(
             read_integer(
@@ -502,6 +511,36 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
             note: None,
             lists: BTreeSet::from(["Friends".to_owned()]),
         }
+    );
+}
+
+#[test]
+fn places_the_lists_of_a_layout_five_notebook_in_name_order_before_a_new_one() {
+    let scratch = Scratch::new();
+    let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+    for layout in &super::LAYOUTS[..5] {
+        database.execute(layout).expect("an older layout");
+    }
+    database
+        .execute(
+            "PRAGMA user_version = 5; \
+             INSERT INTO lists(name) VALUES ('Watch'); \
+             INSERT INTO lists(name) VALUES ('Crew'); \
+             INSERT INTO lists(name) VALUES ('Friends');",
+        )
+        .expect("a layout five notebook");
+    drop(database);
+    let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
+    assert_eq!(
+        edit(
+            &upgraded,
+            &Edit::MakeList(ListName::parse("Avoid").expect("a list name"))
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        opened(&upgraded).lists.names().collect::<Vec<_>>(),
+        ["Crew", "Friends", "Watch", "Avoid"]
     );
 }
 

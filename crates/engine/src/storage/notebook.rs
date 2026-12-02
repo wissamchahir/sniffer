@@ -21,6 +21,7 @@ use self::merge::Noted;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
+pub use peer_lists::SavedList;
 pub(crate) use rules::{change as change_rule, remove as remove_rule};
 pub use settings::SettingValue;
 pub(crate) use settings::Settings;
@@ -107,8 +108,13 @@ const LAYOUT_4: &str = "
     ALTER TABLE members_by_text RENAME TO members;
 ";
 
+const LAYOUT_6: &str = "
+    ALTER TABLE lists ADD COLUMN place INTEGER NOT NULL DEFAULT 0;
+    UPDATE lists SET place = (SELECT count(*) FROM lists AS earlier WHERE earlier.name < lists.name);
+";
+
 pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "settings"];
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6];
 
 pub const LONGEST_LABEL: usize = 256;
 pub const LONGEST_NOTE: usize = LONGEST_LINE;
@@ -152,10 +158,6 @@ impl ListName {
     pub fn text(&self) -> &str {
         &self.0
     }
-
-    pub(crate) fn into_text(self) -> String {
-        self.0
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -183,6 +185,11 @@ pub enum Edit {
         list: ListName,
         peer: IpAddr,
     },
+    MakeList(ListName),
+    MoveList {
+        list: ListName,
+        to: usize,
+    },
     Set(Vec<SettingValue>),
 }
 
@@ -196,6 +203,8 @@ impl From<SettingValue> for Edit {
 pub enum EditError {
     EmptyListName,
     NotOnList,
+    NoSuchList,
+    ListExists,
     DuplicateRule,
     NoSuchRule,
     TooLong { kind: TextKind, longest: usize },
@@ -313,6 +322,10 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         }
         Edit::RemoveFromList { list, peer } => {
             peer_lists::remove(transaction_database, list, *peer).map(Change::List)
+        }
+        Edit::MakeList(list) => peer_lists::make(transaction_database, list).map(Change::List),
+        Edit::MoveList { list, to } => {
+            peer_lists::place(transaction_database, list, *to).map(Change::List)
         }
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     })

@@ -52,7 +52,7 @@ use crate::special::Registry;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportMode,
     ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Pending, Problem,
-    StorageService, Stored, ask, send,
+    SavedList, StorageService, Stored, ask, send,
 };
 #[cfg(any(test, feature = "testing"))]
 use crate::testing::Rings;
@@ -342,6 +342,10 @@ impl Sniffer {
 
     pub fn notebook_file(&self) -> Result<NotebookFile, Problem> {
         self.storage.read(Stored::file)
+    }
+
+    pub fn saved_lists(&self) -> Result<Vec<SavedList>, Problem> {
+        self.storage.read(Stored::saved_lists)
     }
 
     pub fn edit(&self, edit: Edit) -> Pending<()> {

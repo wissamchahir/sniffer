@@ -556,6 +556,80 @@ fn the_storage_service_refuses_to_take_a_peer_off_a_list_it_is_not_on() {
     assert_eq!(opened.stop(), Ok(()));
 }
 
+fn list(name: &str) -> ListName {
+    ListName::parse(name).expect("a list name")
+}
+
+fn list_names(sniffer: &Sniffer) -> Vec<String> {
+    sniffer
+        .saved_lists()
+        .expect("the lists read")
+        .into_iter()
+        .map(|saved| saved.name.text().to_owned())
+        .collect()
+}
+
+#[test]
+fn makes_and_moves_lists_that_keep_their_order_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::AddToList {
+            list: list("Friends"),
+            peer: FRIEND.into(),
+        },
+        Edit::MakeList(list("Crew")),
+        Edit::MakeList(list("Avoid")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(list_names(&first), ["Friends", "Crew", "Avoid"]);
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Avoid"),
+                to: 0
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(list_names(&first), ["Avoid", "Friends", "Crew"]);
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Friends"),
+                to: 9
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(list_names(&first), ["Avoid", "Crew", "Friends"]);
+    assert_eq!(
+        first.edit(Edit::MakeList(list("Crew"))).wait(),
+        Err(Problem::Edit(EditError::ListExists))
+    );
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Ghost"),
+                to: 0
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Avoid", "Crew", "Friends"]);
+    assert_eq!(
+        second
+            .notebook_file()
+            .expect("the notebook reads")
+            .lists
+            .get(&FRIEND.into()),
+        Some(&BTreeSet::from(["Friends".to_owned()]))
+    );
+}
+
 #[test]
 fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
     const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
