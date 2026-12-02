@@ -1,4 +1,5 @@
 pub mod recording_text;
+mod sentences;
 mod source;
 mod wait;
 
@@ -78,6 +79,7 @@ pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
+pub use sentences::sentences;
 pub use source::{SourceFile, source_files};
 pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
 
