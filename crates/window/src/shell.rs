@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::bar;
+use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{Choice as _, Choices, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
@@ -17,7 +18,7 @@ use crate::search::Query;
 use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
-use crate::tokens::{self, Appearance, Tokens};
+use crate::tokens::{self, Appearance, Inks, Tokens};
 use crate::transfer::{self, Import, Preview};
 use crate::wording;
 use gpui::{
@@ -85,6 +86,8 @@ pub(crate) struct Shell {
     search: Entity<InputState>,
     import: Option<Import>,
     message: Option<SharedString>,
+    chart_areas: Areas,
+    chart_hover: Option<Hover>,
 }
 
 impl Shell {
@@ -225,6 +228,8 @@ impl Shell {
             search,
             import: None,
             message: None,
+            chart_areas: Areas::default(),
+            chart_hover: None,
         };
         shell.tokens().apply(shell.appearance(), context);
         window.focus(&shell.focus, context);
@@ -648,6 +653,19 @@ impl Shell {
                 });
             })
             .detach();
+    }
+
+    pub(crate) fn hover_chart(&mut self, hover: Option<Hover>, context: &mut Context<'_, Self>) {
+        if self.chart_hover != hover {
+            self.chart_hover = hover;
+            context.notify();
+        }
+    }
+
+    pub(crate) fn leave_chart(&mut self, metric: Metric, context: &mut Context<'_, Self>) {
+        if self.chart_hover.is_some_and(|hover| hover.metric == metric) {
+            self.hover_chart(None, context);
+        }
     }
 
     pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
@@ -1485,6 +1503,28 @@ impl Render for Shell {
                 )
         });
         let is_settings = self.place == Place::Settings;
+        let has_charts = !matches!(
+            self.place,
+            Place::History | Place::Devices | Place::Settings
+        );
+        let strip = self
+            .engine
+            .charts()
+            .map(|(charts, line)| Sources {
+                charts,
+                line,
+                now: current.map_or_else(SystemTime::now, |known| known.now),
+            })
+            .filter(|sources| has_charts && sources.has_data())
+            .map(|sources| {
+                charts::strip(
+                    &sources,
+                    self.chart_hover,
+                    &self.chart_areas,
+                    (tokens, Inks::of(self.appearance())),
+                    context,
+                )
+            });
         let facts = self.facts();
         let query = self.settings_search.read(context).value().to_string();
         let settings_shown = settings::Shown {
@@ -1504,6 +1544,7 @@ impl Render for Shell {
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
             .children(message)
+            .children(strip)
             .when(is_settings, |panel| {
                 panel.child(settings::page(&settings_shown, tokens, context))
             })

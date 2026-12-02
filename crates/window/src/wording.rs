@@ -1,3 +1,4 @@
+use crate::charts::Metric;
 use crate::choices::{Rows, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
@@ -17,6 +18,7 @@ use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
+use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::setting::PlaceColumn;
@@ -154,6 +156,9 @@ pub(crate) const NO_HISTORY: &str = "No one met twice";
 pub(crate) const HISTORY_STEPS: &str = "A peer appears here once you meet them in a second sniff.";
 pub(crate) const NO_DEVICES: &str = "No devices found";
 pub(crate) const DEVICES_STEPS: &str = "Sniffer lists the devices that Windows knows on the capture adapter\u{2019}s network and the devices that the capture heard.";
+pub(crate) const NO_PLAYER_COUNT: &str = "Sniffer counts players only with session numbers.";
+pub(crate) const NO_PINGS: &str = "Sniffer pings your line while a capture runs.";
+pub(crate) const NO_ANSWER: &str = "No answer";
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -835,4 +840,77 @@ pub(crate) fn sniffs(count: u64) -> String {
 
 pub(crate) fn watch(is_on: bool) -> &'static str {
     if is_on { "Watching" } else { "Watch" }
+}
+
+pub(crate) fn metric(metric: Metric) -> &'static str {
+    match metric {
+        Metric::Packets => "Packets/s",
+        Metric::Players => "Players",
+        Metric::Ping => "Ping",
+    }
+}
+
+pub(crate) fn packets_in(count: f32) -> String {
+    format!("{count:.0} in")
+}
+
+pub(crate) fn packets_out(count: f32) -> String {
+    format!("{count:.0} out")
+}
+
+pub(crate) fn packets_in_and_out(received: f32, sent: f32) -> String {
+    format!("{received:.0} in, {sent:.0} out")
+}
+
+pub(crate) fn players(count: usize) -> String {
+    match count {
+        1 => "1 player".to_owned(),
+        _ => format!("{count} players"),
+    }
+}
+
+pub(crate) fn most(count: usize) -> String {
+    format!("Most {count}")
+}
+
+pub(crate) fn milliseconds(delay: Duration) -> String {
+    format!("{} ms", delay.as_millis())
+}
+
+pub(crate) fn delays(least: Duration, most: Duration) -> String {
+    if least.as_millis() == most.as_millis() {
+        milliseconds(least)
+    } else {
+        format!("{}\u{2013}{} ms", least.as_millis(), most.as_millis())
+    }
+}
+
+pub(crate) fn with_lost(text: &str, lost: usize) -> String {
+    match lost {
+        0 => text.to_owned(),
+        _ => format!("{text}, {lost} lost"),
+    }
+}
+
+pub(crate) fn jitter_and_lost(jitter: Option<Duration>, lost: usize) -> String {
+    let tenths = jitter.map_or(0, tenths_of_a_millisecond);
+    format!(
+        "Jitter {}.{} ms, {lost} lost",
+        tenths.checked_div(10).unwrap_or_default(),
+        tenths.checked_rem(10).unwrap_or_default()
+    )
+}
+
+pub(crate) fn ago(since: Duration) -> String {
+    match since.as_secs() {
+        0 => since_text(since),
+        _ => format!("{} ago", since_text(since)),
+    }
+}
+
+pub(crate) fn chart_label(metric: Metric, value: &str, more: &str) -> String {
+    format!(
+        "{}, last 10 minutes, now {value}, {more}",
+        self::metric(metric)
+    )
 }

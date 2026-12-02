@@ -25,6 +25,15 @@ pub(crate) const EMPTY_TITLE_LINE_HEIGHT: f32 = 24.0;
 pub(crate) const EMPTY_INSET: f32 = 24.0;
 pub(crate) const DETAILS_WIDTH: f32 = 336.0;
 pub(crate) const FACT_INSET: f32 = 4.0;
+pub(crate) const CHARTS_HEIGHT: f32 = 130.0;
+pub(crate) const CHART_INSET: f32 = 12.0;
+pub(crate) const CHART_LABEL_SIZE: f32 = 12.0;
+pub(crate) const CHART_VALUE_SIZE: f32 = 18.0;
+pub(crate) const CHART_VALUE_LINE_HEIGHT: f32 = 24.0;
+pub(crate) const CHART_TIP_WIDTH: f32 = 152.0;
+pub(crate) const CHART_TIP_TIME_SIZE: f32 = 11.0;
+pub(crate) const CHART_DOT: f32 = 2.0;
+pub(crate) const CHART_HAIRLINE: f32 = 1.0;
 const ICON_DOTS: f32 = 12.0;
 const ICON_SIDE: f32 = 18.0;
 
@@ -65,6 +74,35 @@ pub(crate) struct Tokens {
     pub(crate) accent: Hsla,
     pub(crate) unlinked: Hsla,
     pub(crate) lists: [Hsla; 6],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Inks {
+    pub(crate) strong: Hsla,
+    pub(crate) received: Hsla,
+    pub(crate) sent: Hsla,
+    pub(crate) players: Hsla,
+    pub(crate) trail: Hsla,
+    pub(crate) answered: Hsla,
+    pub(crate) lost: Hsla,
+}
+
+impl Inks {
+    pub(crate) fn of(appearance: Appearance) -> Self {
+        let (lightness, strong) = match appearance {
+            Appearance::Dark => (0.8, gray(1.0).opacity(0.26)),
+            Appearance::Light => (0.54, gray(0.0).opacity(0.34)),
+        };
+        Self {
+            strong,
+            received: oklch(lightness, 0.12, 195.0),
+            sent: oklch(lightness - 0.08, 0.14, 262.0),
+            players: oklch(lightness - 0.04, 0.17, 312.0),
+            trail: oklch(lightness, 0.12, 345.0),
+            answered: oklch(lightness, 0.16, 145.0),
+            lost: oklch(lightness - 0.1, 0.2, 25.0),
+        }
+    }
 }
 
 impl Tokens {

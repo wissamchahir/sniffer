@@ -1,6 +1,8 @@
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
+use sniffer_engine::charts::Charts;
 use sniffer_engine::hiding::{HideError, Outcome, Target};
+use sniffer_engine::line::Quality;
 use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::replay::Replay;
 use sniffer_engine::service::StartError;
@@ -127,6 +129,8 @@ pub(crate) struct Running {
     is_loading_cities: bool,
     notebook: Result<NotebookFile, Problem>,
     saved: Sightings,
+    charts: Charts,
+    line: Quality,
     looks: u128,
 }
 
@@ -139,6 +143,8 @@ impl Running {
             is_loading_cities: sniffer.is_loading_cities(),
             notebook: Err(Problem::Stopped),
             saved: Sightings::default(),
+            charts: sniffer.charts(),
+            line: sniffer.line(),
             sniffer,
             watcher,
             view,
@@ -153,6 +159,8 @@ impl Running {
         let view = self.watcher.look(&self.sniffer, None);
         self.places = self.sniffer.columns();
         self.is_loading_cities = self.sniffer.is_loading_cities();
+        self.charts = self.sniffer.charts();
+        self.line = self.sniffer.line();
         let is_new =
             view.revision != self.view.revision || second(view.now) != second(self.view.now);
         self.view = view;
@@ -204,6 +212,13 @@ impl Engine {
     pub(crate) fn view(&self) -> Option<&View> {
         match self {
             Self::Running(running) => Some(&running.view),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn charts(&self) -> Option<(&Charts, &Quality)> {
+        match self {
+            Self::Running(running) => Some((&running.charts, &running.line)),
             Self::Unstarted(_) | Self::Stopped => None,
         }
     }

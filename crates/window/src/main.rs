@@ -6,6 +6,7 @@
 
 mod assets;
 mod bar;
+mod charts;
 mod choices;
 mod columns;
 mod details;

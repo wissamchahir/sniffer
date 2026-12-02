@@ -38,6 +38,14 @@ On Windows the window runs the engine on `Parts::windows()`, and `--numbers REPO
 On any system, `--replay FILE` runs it on `Parts::offline` with the recording's `Replay::as_recorded`, so the replay's adapter is the one the title bar names.
 A replay starts at launch, as `sniffer watch` starts its capture, and a capture on Windows waits for Start.
 
+Three charts sit above the table of every Session and Saved view once the capture has kept a packet, in `crates/window/src/charts.rs`.
+Packets/s mirrors the packets received above the packets sent each second, from `Sniffer::charts`.
+Players draws the joined players each second from `Sniffer::charts`, and a fading trail keeps the earlier count after a drop.
+Ping draws the line's latest 600 echoes from `Sniffer::line`, with each lost echo as a line to the top, and its value names the jitter and the lost echoes.
+Each chart groups its seconds into columns of 2 pixels and shades them with an 8×8 Bayer pattern, as the prototype does.
+Hovering a chart shows the value under the pointer, with its capture time or how long ago the echo was.
+`tokens::Inks` holds the charts' colors for the light and dark appearances.
+
 The peer table lists the chosen Session view's rows from `View.sightings`, in `crates/window/src/peers.rs`.
 Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays, and each Session view holds only its own state.
 A click on a heading sorts the rows by that column, numbers from the largest and text from A, a second click reverses the order, and a third returns to the status order.
