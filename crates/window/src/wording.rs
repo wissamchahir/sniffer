@@ -3,6 +3,7 @@ use crate::engine::{Control, Unstarted};
 use crate::menu::Choice;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
+use crate::search::Query;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
@@ -52,6 +53,13 @@ pub(crate) const NEW_LIST: &str = "New list";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
 pub(crate) const CLOSE_MESSAGE: &str = "Close message";
+pub(crate) const SEARCH: &str = "Search";
+pub(crate) const SEARCH_COVERS: &str =
+    "Search looks through labels, notes, lists, addresses, countries and networks.";
+
+pub(crate) fn no_match(query: &Query) -> String {
+    format!("No one matches \u{201C}{}\u{201D}", query.text())
+}
 
 pub(crate) fn group(group: Group) -> &'static str {
     match group {

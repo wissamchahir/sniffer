@@ -13,6 +13,7 @@ mod panel;
 mod parts;
 mod peers;
 mod saved;
+mod search;
 mod shell;
 mod sidebar;
 mod table;

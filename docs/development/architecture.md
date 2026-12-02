@@ -56,6 +56,7 @@ A list's table shows Also in instead of Lists, and only while someone in the lis
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
 Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.
+The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 
 ## The engine stays one crate
 

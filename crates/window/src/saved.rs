@@ -1,4 +1,5 @@
 use crate::peers::Status;
+use crate::search::Query;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
@@ -73,12 +74,17 @@ pub(crate) struct Saved<'shell> {
     pub(crate) view: Option<&'shell View>,
     pub(crate) list: Option<&'shell str>,
     pub(crate) has_city: bool,
+    pub(crate) query: &'shell Query,
 }
 
 impl Saved<'_> {
     pub(crate) fn rows(&self) -> Vec<Row> {
         let (here, away): (Vec<IpAddr>, Vec<IpAddr>) = people(self.notebook, self.list)
             .into_iter()
+            .filter(|address| {
+                self.query
+                    .matches(*address, self.sighting(*address), Some(self.notebook))
+            })
             .partition(|address| self.is_here(*address));
         [(Group::HereNow, here), (Group::NotHere, away)]
             .into_iter()

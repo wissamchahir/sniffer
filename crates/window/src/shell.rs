@@ -7,16 +7,17 @@ use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort};
 use crate::saved::{self, Row, Saved};
+use crate::search::Query;
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FocusHandle, IntoElement, KeyDownEvent,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement, KeyDownEvent,
     MouseMoveEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Window, div,
     prelude::*, px,
 };
-use gpui_component::input::InputEvent;
+use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::storage::{Edit, ListName, NonEmptyText, Pending};
 use std::collections::BTreeMap;
@@ -41,6 +42,7 @@ pub(crate) struct Shell {
     focus: FocusHandle,
     fields: Fields,
     menu: Option<Menu>,
+    search: Entity<InputState>,
     message: Option<SharedString>,
 }
 
@@ -99,6 +101,15 @@ impl Shell {
                 },
             )
             .detach();
+        let search =
+            context.new(|input| InputState::new(window, input).placeholder(wording::SEARCH));
+        context
+            .subscribe(&search, |_, _, event: &InputEvent, shell_context| {
+                if matches!(event, InputEvent::Change) {
+                    shell_context.notify();
+                }
+            })
+            .detach();
         let shell = Self {
             engine,
             appearance: Appearance::of(window.appearance()),
@@ -110,6 +121,7 @@ impl Shell {
             focus: context.focus_handle(),
             fields,
             menu: None,
+            search,
             message: None,
         };
         shell.tokens().apply(shell.appearance, context);
@@ -398,7 +410,7 @@ impl Shell {
         Layout::of(self.engine.places(), self.pins.pinned, room)
     }
 
-    fn saved(&self) -> Option<Saved<'_>> {
+    fn saved<'shell>(&'shell self, query: &'shell Query) -> Option<Saved<'shell>> {
         let list = match &self.place {
             Place::AllSaved => None,
             Place::List(name) => Some(name.as_ref()),
@@ -418,7 +430,12 @@ impl Shell {
             view: self.engine.view(),
             list,
             has_city: is_city_shown(&self.engine),
+            query,
         })
+    }
+
+    fn query(&self, context: &App) -> Query {
+        Query::new(&self.search.read(context).value())
     }
 
     fn table(
@@ -427,7 +444,8 @@ impl Shell {
         tokens: Tokens,
         context: &Context<'_, Self>,
     ) -> Option<Stateful<Div>> {
-        if let Some(saved) = self.saved() {
+        let query = self.query(context);
+        if let Some(saved) = self.saved(&query) {
             return saved::table(&saved, tokens, context);
         }
         table::table(
@@ -437,6 +455,8 @@ impl Shell {
                 layout: self.layout(window),
                 sort: self.sort,
                 pins: self.pins,
+                query: &query,
+                notebook: self.engine.notebook().ok(),
             },
             tokens,
             context,
@@ -449,7 +469,8 @@ impl Shell {
         range: Range<usize>,
         context: &Context<'_, Self>,
     ) -> Vec<AnyElement> {
-        let Some(saved) = self.saved() else {
+        let query = self.query(context);
+        let Some(saved) = self.saved(&query) else {
             return Vec::new();
         };
         let tokens = self.tokens();
@@ -616,8 +637,12 @@ impl Render for Shell {
                     .min_h_0()
                     .gap(px(tokens::GAP))
                     .child(panel::panel(
-                        &self.place,
-                        self.engine.unstarted(),
+                        &panel::Shown {
+                            place: &self.place,
+                            unstarted: self.engine.unstarted(),
+                            search: &self.search,
+                            query: &self.query(context),
+                        },
                         self.table(window, tokens, context),
                         tokens,
                     ))

@@ -1,4 +1,5 @@
 use crate::peers::{self, Column, Sort, Status};
+use crate::search::Query;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
@@ -8,6 +9,7 @@ use gpui::{
     Role, ScrollEvent, Stateful, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
+use sniffer_engine::storage::NotebookFile;
 use sniffer_engine::watch::View;
 use std::ops::Range;
 
@@ -184,6 +186,8 @@ pub(crate) struct Shown<'shell> {
     pub(crate) layout: Layout,
     pub(crate) sort: Option<Sort>,
     pub(crate) pins: Pins,
+    pub(crate) query: &'shell Query,
+    pub(crate) notebook: Option<&'shell NotebookFile>,
 }
 
 fn width(column: Column) -> f32 {
@@ -206,7 +210,16 @@ pub(crate) fn table(
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Option<Stateful<Div>> {
-    let rows = peers::rows(&view.sightings, shown.place, shown.sort, view.now);
+    let rows: Vec<usize> = peers::rows(&view.sightings, shown.place, shown.sort, view.now)
+        .into_iter()
+        .filter(|index| {
+            view.sightings.rows.get(*index).is_some_and(|sighting| {
+                shown
+                    .query
+                    .matches(sighting.address, Some(sighting), shown.notebook)
+            })
+        })
+        .collect();
     if rows.is_empty() {
         return None;
     }

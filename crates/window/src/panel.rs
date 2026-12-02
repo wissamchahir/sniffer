@@ -1,16 +1,32 @@
 use crate::engine::Unstarted;
+use crate::search::Query;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::input::{Input, InputState};
 
-pub(crate) fn panel(
-    place: &Place,
-    unstarted: Option<&Unstarted>,
-    table: Option<Stateful<Div>>,
-    tokens: Tokens,
-) -> Div {
+const SEARCH_WIDTH: f32 = 220.0;
+
+pub(crate) struct Shown<'shell> {
+    pub(crate) place: &'shell Place,
+    pub(crate) unstarted: Option<&'shell Unstarted>,
+    pub(crate) search: &'shell Entity<InputState>,
+    pub(crate) query: &'shell Query,
+}
+
+pub(crate) fn panel(shown: &Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
+    let place = shown.place;
     let has_table = table.is_some();
+    let has_search = !matches!(place, Place::History | Place::Devices | Place::Settings);
+    let empty = if shown.query.is_empty() {
+        empty_state(place, shown.unstarted)
+    } else {
+        Some((
+            wording::no_match(shown.query).into(),
+            wording::SEARCH_COVERS.into(),
+        ))
+    };
     div()
         .flex()
         .flex_col()
@@ -28,40 +44,58 @@ pub(crate) fn panel(
                 .px(px(tokens::HEADER_INSET))
                 .border_b_1()
                 .border_color(tokens.rule)
-                .font_weight(FontWeight::MEDIUM)
-                .child(place.name()),
-        )
-        .children(table)
-        .children(
-            empty_state(place, unstarted)
-                .filter(|_| !has_table)
-                .map(|(title, steps)| {
-                    let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+                .gap(px(tokens::GAP))
+                .child(
                     div()
-                        .flex()
-                        .flex_col()
                         .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(tokens::GAP))
-                        .p(px(tokens::EMPTY_INSET))
-                        .text_center()
-                        .child(
-                            div()
-                                .debug_selector(|| title_selector)
-                                .text_size(px(tokens::EMPTY_TITLE_SIZE))
-                                .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| steps_selector)
-                                .text_color(tokens.muted)
-                                .child(steps),
-                        )
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(place.name()),
+                )
+                .when(has_search, |header| {
+                    header.child(
+                        div()
+                            .debug_selector(|| format!("Field {}", wording::SEARCH))
+                            .flex_none()
+                            .w(px(SEARCH_WIDTH))
+                            .border_1()
+                            .border_color(tokens.rule)
+                            .child(
+                                Input::new(shown.search)
+                                    .aria_label(wording::SEARCH)
+                                    .appearance(false),
+                            ),
+                    )
                 }),
         )
+        .children(table)
+        .children(empty.filter(|_| !has_table).map(|(title, steps)| {
+            let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(tokens::GAP))
+                .p(px(tokens::EMPTY_INSET))
+                .text_center()
+                .child(
+                    div()
+                        .debug_selector(|| title_selector)
+                        .text_size(px(tokens::EMPTY_TITLE_SIZE))
+                        .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| steps_selector)
+                        .text_color(tokens.muted)
+                        .child(steps),
+                )
+        }))
 }
 
 fn empty_state(
