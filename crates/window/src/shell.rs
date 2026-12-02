@@ -7,6 +7,7 @@ use crate::menu::{self, Choice, Menu};
 use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort};
+use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::settings::{self, Category, Change, Facts};
@@ -16,19 +17,22 @@ use crate::tokens::{self, Appearance, Tokens};
 use crate::transfer::{self, Import, Preview};
 use crate::wording;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement, KeyDownEvent,
-    MouseMoveEvent, PathPromptOptions, Pixels, Point, Render, ScrollEvent, SharedString, Stateful,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
+    KeyDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, Point, Render, ScrollEvent,
+    SharedString, Stateful, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::storage::{
     Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, Problem, SavedFile, SettingValue,
 };
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 #[cfg(test)]
@@ -36,6 +40,14 @@ mod tests;
 
 const PANEL_BORDERS: f32 = 2.0;
 const TABLE_LEFT: f32 = tokens::SIDEBAR_WIDTH + PANEL_BORDERS / 2.0;
+
+pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Overlay {
+    Row(Menu),
+    Picker(Neighbourhood),
+}
 
 pub(crate) struct Shell {
     engine: Engine,
@@ -50,7 +62,8 @@ pub(crate) struct Shell {
     pins: Pins,
     focus: FocusHandle,
     fields: Fields,
-    menu: Option<Menu>,
+    overlay: Option<Overlay>,
+    source_area: Area,
     search: Entity<InputState>,
     import: Option<Import>,
     message: Option<SharedString>,
@@ -167,7 +180,8 @@ impl Shell {
             pins: Pins::default(),
             focus: context.focus_handle(),
             fields,
-            menu: None,
+            overlay: None,
+            source_area: Area::default(),
             search,
             import: None,
             message: None,
@@ -216,7 +230,12 @@ impl Shell {
         }
     }
 
-    pub(crate) fn change_setting(&mut self, change: Change, context: &mut Context<'_, Self>) {
+    pub(crate) fn change_setting(
+        &mut self,
+        change: Change,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
         self.message = None;
         let saved = match change {
             Change::Theme(theme) => {
@@ -254,6 +273,10 @@ impl Shell {
             }
             Change::RemoveRule(id) => {
                 self.answer_now(self.engine.sniffer().map(|sniffer| sniffer.remove_rule(id)));
+                None
+            }
+            Change::ChooseSource => {
+                self.open_picker(window, context);
                 None
             }
             Change::Import => {
@@ -443,12 +466,52 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         self.select(address, window, context);
-        self.menu = Some(Menu { address, position });
+        self.overlay = Some(Overlay::Row(Menu { address, position }));
         context.notify();
     }
 
-    pub(crate) fn close_menu(&mut self, context: &mut Context<'_, Self>) {
-        self.menu = None;
+    pub(crate) fn open_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        window.focus(&self.focus, context);
+        let neighbourhood = self
+            .engine
+            .sniffer()
+            .and_then(|sniffer| {
+                let capture = sniffer.capture();
+                let adapter = capture.source.found()?;
+                Some(sniffer.neighbours(adapter))
+            })
+            .unwrap_or_default();
+        self.overlay = Some(Overlay::Picker(neighbourhood));
+        context.notify();
+    }
+
+    pub(crate) fn source(&self, neighbourhood: Neighbourhood) -> picker::Source {
+        picker::Source::read(self.engine.sniffer(), neighbourhood)
+    }
+
+    pub(crate) fn pick(&mut self, pick: Pick, context: &mut Context<'_, Self>) {
+        self.overlay = None;
+        let value = match pick {
+            Pick::Adapter(choice) => {
+                if let Some(sniffer) = self.engine.sniffer() {
+                    let _chosen = sniffer.choose(choice.clone());
+                }
+                SettingValue::Adapter(choice)
+            }
+            Pick::Device(device) => {
+                if let Some(sniffer) = self.engine.sniffer() {
+                    let _chosen = sniffer.choose_device(device);
+                }
+                SettingValue::Device(device)
+            }
+        };
+        self.submit(Edit::from(value), context);
+        self.engine.refresh();
+        context.notify();
+    }
+
+    pub(crate) fn close_overlay(&mut self, context: &mut Context<'_, Self>) {
+        self.overlay = None;
         context.notify();
     }
 
@@ -489,7 +552,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.menu = None;
+        self.overlay = None;
         match choice {
             Choice::Copy => {
                 context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
@@ -543,7 +606,7 @@ impl Shell {
                     .await;
                 let _previewed = shell.update(application, |opened, shell_context| match found {
                     Ok(file) => {
-                        opened.menu = None;
+                        opened.overlay = None;
                         opened.import = Some(Import {
                             name,
                             file,
@@ -674,8 +737,8 @@ impl Shell {
         }
         if self.import.is_some() {
             self.cancel_import(context);
-        } else if self.menu.is_some() {
-            self.close_menu(context);
+        } else if self.overlay.is_some() {
+            self.close_overlay(context);
         } else if self.selected.is_some() {
             self.close_details(window, context);
         }
@@ -1034,9 +1097,24 @@ impl Render for Shell {
         let import_layer = self
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
-        let menu_layer = self
-            .menu
-            .map(|shown| menu::layer(shown, self.choices(shown.address), tokens, context));
+        let menu_layer = self.overlay.as_ref().map(|overlay| match overlay {
+            Overlay::Row(shown) => {
+                menu::layer(*shown, self.choices(shown.address), tokens, context)
+            }
+            Overlay::Picker(neighbourhood) => menu::popover(
+                self.source_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left()),
+                picker::panel(
+                    &self.source(neighbourhood.clone()),
+                    tokens,
+                    icon_side,
+                    context,
+                ),
+                tokens,
+                context,
+            ),
+        });
         div()
             .track_focus(&self.focus)
             .on_key_down(context.listener(Self::press))
@@ -1057,7 +1135,13 @@ impl Render for Shell {
                     shell.drag_table(event, event_window, shell_context);
                 },
             ))
-            .child(bar::bar(&self.engine, tokens, context))
+            .child(bar::bar(
+                &self.engine,
+                &self.source_area,
+                tokens,
+                icon_side,
+                context,
+            ))
             .child(
                 div()
                     .flex()

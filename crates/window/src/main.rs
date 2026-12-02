@@ -13,6 +13,7 @@ mod menu;
 mod panel;
 mod parts;
 mod peers;
+mod picker;
 mod saved;
 mod search;
 mod settings;

@@ -8,6 +8,7 @@ use crate::search::Query;
 use crate::settings::Category;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Outcome, Unread};
+use sniffer_engine::adapter::{Origin, Sharing};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
@@ -100,6 +101,17 @@ pub(crate) const IMPORT_DOES: &str =
 pub(crate) const EXPORT_TITLE: &str = "Export saved people";
 pub(crate) const EXPORT_DOES: &str = "Saves your labels, notes and lists, with their addresses, to a JSON file. Hide rules, alerts and settings aren\u{2019}t included.";
 pub(crate) const DELETE_RULE: &str = "Delete";
+
+pub(crate) const DEVICE: &str = "Device";
+pub(crate) const ADAPTER: &str = "Adapter";
+pub(crate) const ALL_DEVICES: &str = "All devices";
+pub(crate) const COUNTS_EVERY_DEVICE: &str = "Counts every device";
+pub(crate) const NO_ADAPTER: &str = "No adapter";
+pub(crate) const AUTOMATIC: &str = "Automatic";
+pub(crate) const NO_AUTOMATIC_ADAPTER: &str = "Finds no adapter to pick";
+pub(crate) const ADAPTER_AND_DEVICE: &str = "Adapter and device";
+pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
+    "Sets the adapter that the next capture opens and the device whose packets count.";
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -653,4 +665,39 @@ pub(crate) fn not_an_address(typed: &str) -> String {
         "Sniffer didn\u{2019}t save the line target, because \u{201C}{}\u{201D} isn\u{2019}t an IPv4 or IPv6 address. Type an address such as 1.1.1.1.",
         text::shown(typed)
     )
+}
+
+pub(crate) fn capture_source(device: &str, adapter: &str) -> String {
+    format!("Capture source: {device}, {adapter}")
+}
+
+pub(crate) fn picks(name: &str) -> String {
+    format!("Picks {name}")
+}
+
+pub(crate) fn origin(origin: Origin) -> Option<&'static str> {
+    match origin {
+        Origin::Console(Sharing::MobileHotspot) => Some("Mobile hotspot"),
+        Origin::Console(Sharing::InternetConnectionSharing) => Some("Internet Connection Sharing"),
+        Origin::Console(Sharing::Forwarding) => Some("IP forwarding"),
+        Origin::ThisComputer => Some("This PC"),
+        Origin::Chosen => None,
+    }
+}
+
+pub(crate) fn adapter_detail(origin: Option<&str>, addresses: &str) -> String {
+    let shown = if addresses.is_empty() {
+        "No IPv4 address"
+    } else {
+        addresses
+    };
+    origin.map_or_else(|| shown.to_owned(), |known| format!("{known}, {shown}"))
+}
+
+pub(crate) fn chosen(is_on: bool) -> &'static str {
+    if is_on { "Chosen" } else { "Not chosen" }
+}
+
+pub(crate) fn next_adapter(name: &str) -> String {
+    format!("Sniffer opens {name} when the next capture starts.")
 }

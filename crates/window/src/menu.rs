@@ -41,16 +41,31 @@ pub(crate) fn layer(
             },
         ))
     });
+    popover(
+        menu.position,
+        div()
+            .w(px(MENU_WIDTH))
+            .py(px(tokens::FACT_INSET))
+            .children(entries),
+        tokens,
+        context,
+    )
+}
+
+pub(crate) fn popover(
+    position: Point<Pixels>,
+    body: Div,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
     let panel = div()
         .id("menu")
         .role(Role::Menu)
         .occlude()
-        .w(px(MENU_WIDTH))
-        .py(px(tokens::FACT_INSET))
         .bg(tokens.background)
         .border_1()
         .border_color(tokens.rule)
-        .children(entries);
+        .child(body);
     let shade = div()
         .id("menu-shade")
         .absolute()
@@ -60,11 +75,11 @@ pub(crate) fn layer(
         .occlude()
         .on_mouse_down(
             MouseButton::Left,
-            context.listener(|shell, _, _, shell_context| shell.close_menu(shell_context)),
+            context.listener(|shell, _, _, shell_context| shell.close_overlay(shell_context)),
         )
         .on_mouse_down(
             MouseButton::Right,
-            context.listener(|shell, _, _, shell_context| shell.close_menu(shell_context)),
+            context.listener(|shell, _, _, shell_context| shell.close_overlay(shell_context)),
         );
     div()
         .absolute()
@@ -75,7 +90,7 @@ pub(crate) fn layer(
         .child(
             deferred(
                 anchored()
-                    .position(menu.position)
+                    .position(position)
                     .snap_to_window_with_margin(Edges::all(px(tokens::GAP)))
                     .child(panel),
             )
@@ -84,7 +99,7 @@ pub(crate) fn layer(
         .into_any_element()
 }
 
-fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
+pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
     let selector = format!("Menu {text}");
     div()
         .id(ElementId::NamedInteger("menu-entry".into(), order))

@@ -28,6 +28,11 @@ The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from
 Every `watch::NEW_PEER_WAIT`, 100 milliseconds, its timer asks the engine whether anything changed.
 It reads a new `View` when something changed and at least once a second, and draws again when the view's revision or its second moves.
 The title bar shows the capture's state, and its Start, Pause, Resume and Stop buttons call the engine's intents.
+The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
+The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
+Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.
+An adapter with no address can't be chosen, and while a capture runs on another adapter, the picker names the one the next capture opens.
+A replay lists its one adapter.
 Quitting the window stops the engine.
 On Windows the window runs the engine on `Parts::windows()`, and `--numbers REPORT` starts the session model as `sniffer watch --numbers` does.
 On any system, `--replay FILE` runs it on `Parts::offline` with the recording's `Replay::as_recorded`, so the replay's adapter is the one the title bar names.

@@ -1,5 +1,6 @@
 use crate::engine::{Control, Engine};
-use crate::shell::Shell;
+use crate::picker;
+use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Context, Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
@@ -7,7 +8,13 @@ use gpui_component::TitleBar;
 use sniffer_engine::capturing::Snapshot;
 use strum::VariantArray as _;
 
-pub(crate) fn bar(engine: &Engine, tokens: Tokens, context: &Context<'_, Shell>) -> TitleBar {
+pub(crate) fn bar(
+    engine: &Engine,
+    area: &Area,
+    tokens: Tokens,
+    icon_side: f32,
+    context: &Context<'_, Shell>,
+) -> TitleBar {
     let title_bar = TitleBar::new()
         .h(px(tokens::BAR_HEIGHT))
         .bg(tokens.panel)
@@ -31,6 +38,7 @@ pub(crate) fn bar(engine: &Engine, tokens: Tokens, context: &Context<'_, Shell>)
             .items_center()
             .gap(px(tokens::GAP))
             .pr(px(tokens::GAP))
+            .child(picker::button(capture, area, tokens, icon_side, context))
             .child(
                 div()
                     .debug_selector(|| selector)

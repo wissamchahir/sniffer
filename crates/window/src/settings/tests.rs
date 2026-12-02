@@ -36,7 +36,12 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     );
     assert_eq!(
         names(found(all.clone(), Category::Capture, "  ")),
-        ["Look up peers", "Port mirroring", "Line target"]
+        [
+            "Adapter and device",
+            "Look up peers",
+            "Port mirroring",
+            "Line target"
+        ]
     );
     assert_eq!(
         names(found(all.clone(), Category::Appearance, "downloads city")),

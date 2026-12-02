@@ -66,6 +66,7 @@ pub(crate) enum Change {
     RuleOn(Target),
     RuleOff(RuleId),
     RemoveRule(RuleId),
+    ChooseSource,
     Import,
     Export,
 }
@@ -182,6 +183,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         Mirroring::On
     };
     all.extend([
+        entry(
+            Category::Capture,
+            wording::ADAPTER_AND_DEVICE,
+            wording::ADAPTER_AND_DEVICE_DOES,
+            Control::Button(wording::CHOOSE, Change::ChooseSource),
+        ),
         entry(
             Category::Capture,
             wording::LOOK_UP_PEERS,
@@ -495,8 +502,8 @@ fn control(
                             .hover(move |style| style.text_color(tokens.text))
                             .focus_visible(move |style| style.bg(tokens.selected))
                             .child(text.clone())
-                            .on_click(context.listener(move |shell, _, _, shell_context| {
-                                shell.change_setting(chosen.clone(), shell_context);
+                            .on_click(context.listener(move |shell, _, window, shell_context| {
+                                shell.change_setting(chosen.clone(), window, shell_context);
                             }))
                     }),
             )
@@ -530,8 +537,8 @@ fn control(
                             .hover(move |style| style.border_color(tokens.muted))
                             .focus_visible(move |style| style.border_color(tokens.accent))
                             .child(div().size(px(SWATCH_DOT)).bg(sample.accent))
-                            .on_click(context.listener(move |shell, _, _, shell_context| {
-                                shell.change_setting(Change::Accent(accent), shell_context);
+                            .on_click(context.listener(move |shell, _, window, shell_context| {
+                                shell.change_setting(Change::Accent(accent), window, shell_context);
                             }))
                     }),
             )
@@ -544,16 +551,16 @@ fn control(
                 *is_on,
                 tokens,
             )
-            .on_click(context.listener(move |shell, _, _, shell_context| {
-                shell.change_setting(chosen.clone(), shell_context);
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(chosen.clone(), window, shell_context);
             }))
             .into_any_element()
         }
         Control::Button(text, change) => {
             let chosen = change.clone();
             parts::button(text, tokens)
-                .on_click(context.listener(move |shell, _, _, shell_context| {
-                    shell.change_setting(chosen.clone(), shell_context);
+                .on_click(context.listener(move |shell, _, window, shell_context| {
+                    shell.change_setting(chosen.clone(), window, shell_context);
                 }))
                 .into_any_element()
         }
@@ -589,8 +596,8 @@ fn control(
                         tokens,
                     )
                     .on_click(context.listener(
-                        move |shell, _, _, shell_context| {
-                            shell.change_setting(change.clone(), shell_context);
+                        move |shell, _, window, shell_context| {
+                            shell.change_setting(change.clone(), window, shell_context);
                         },
                     )),
                 )
@@ -602,8 +609,8 @@ fn control(
                         tokens,
                     )
                     .on_click(context.listener(
-                        move |shell, _, _, shell_context| {
-                            shell.change_setting(Change::RemoveRule(id), shell_context);
+                        move |shell, _, window, shell_context| {
+                            shell.change_setting(Change::RemoveRule(id), window, shell_context);
                         },
                     )),
                 )
