@@ -53,6 +53,7 @@ A row's status shows only by its text color in Everyone and Hidden, where a left
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
+While the details are open and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
@@ -61,6 +62,7 @@ A Saved view lists its people under Here now, for an address the open capture ho
 Without session numbers, every address in the open capture counts as here now.
 Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
 A list's table shows Also in instead of Lists, and only while someone in the list is in another list too.
+A Saved table leaves out Note below 1,100 pixels of room, City below 900 and Network below 700, the prototype's widths.
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
 Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.

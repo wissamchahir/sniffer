@@ -129,13 +129,21 @@ impl Layout {
     pub(crate) fn of(
         (places, hidden): (PlaceColumns, &BTreeSet<Column>),
         pinned: usize,
-        room: f32,
+        (room, has_details): (f32, bool),
         row_height: f32,
     ) -> Self {
         let mut middle: Vec<(Column, f32)> = Column::shown(places, hidden)
             .into_iter()
             .map(|column| (column, width(column)))
             .collect();
+        if has_details {
+            for dropped in [Column::SeenBefore, Column::LastPacket] {
+                let over = EDGE + wide(&middle) - room;
+                if over > 0.0 {
+                    middle.retain(|(column, _)| *column != dropped);
+                }
+            }
+        }
         let left = middle
             .drain(..pinned.min(PINNED_LIMIT).min(middle.len()))
             .collect();

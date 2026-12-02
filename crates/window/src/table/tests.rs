@@ -358,3 +358,19 @@ fn dragging_the_divider_to_the_start_pins_nothing(app: &mut TestAppContext) {
         [true, true, true, true]
     );
 }
+
+#[gpui::test]
+fn the_details_beside_the_table_hide_seen_before_and_last_packet_when_they_crowd_it(
+    app: &mut TestAppContext,
+) {
+    let (_, window) = open(app);
+    assert!(is_drawn(window, "heading Seen before"));
+    assert!(is_drawn(window, "heading Last packet"));
+    click(window, "Network of 203.0.113.21: ");
+    assert!(!is_drawn(window, "heading Seen before"));
+    assert!(!is_drawn(window, "heading Last packet"));
+    assert!(is_drawn(window, "heading Address"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(is_drawn(window, "heading Seen before"));
+}

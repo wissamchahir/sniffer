@@ -1,7 +1,7 @@
 use crate::tests::{
     capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, save,
 };
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext, px, size};
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -95,4 +95,28 @@ fn clicking_a_saved_person_who_is_not_here_opens_their_details(app: &mut TestApp
     ));
     assert!(is_drawn(window, "Details Country: United States"));
     assert!(!is_drawn(window, "Section Traffic"));
+}
+
+#[gpui::test]
+fn a_narrow_saved_table_hides_the_note_then_the_network(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[HERE])), 1);
+    save(
+        &shell,
+        window,
+        vec![label(HERE, "Resolver"), note(AWAY, "Quad")],
+    );
+    click(window, "All saved");
+    assert!(is_drawn(window, "heading Note"));
+    assert!(is_drawn(window, "heading Network"));
+    click(window, "Label of 8.8.8.8: Resolver");
+    assert!(!is_drawn(window, "heading Note"));
+    assert!(is_drawn(window, "heading Network"));
+    window.simulate_resize(size(px(1080.0), px(680.0)));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "heading Network"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(is_drawn(window, "heading Network"));
+    assert!(!is_drawn(window, "heading Note"));
 }

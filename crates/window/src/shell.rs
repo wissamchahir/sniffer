@@ -79,6 +79,7 @@ pub(crate) struct Shell {
     filters: Filters,
     filter_area: Area,
     columns_area: Area,
+    width: f32,
     history: Option<History>,
     devices: Neighbourhood,
     search: Entity<InputState>,
@@ -218,6 +219,7 @@ impl Shell {
             filters: Filters::default(),
             filter_area: Area::default(),
             columns_area: Area::default(),
+            width: f32::from(window.viewport_size().width),
             history: None,
             devices: Neighbourhood::default(),
             search,
@@ -1166,21 +1168,21 @@ impl Shell {
         }
     }
 
-    fn layout(&self, window: &Window) -> Layout {
+    fn table_room(&self, width: f32) -> f32 {
         let details = if self.selected.is_some() {
             tokens::DETAILS_WIDTH + tokens::GAP
         } else {
             0.0
         };
-        let room = f32::from(window.viewport_size().width)
-            - tokens::SIDEBAR_WIDTH
-            - tokens::GAP
-            - PANEL_BORDERS
-            - details;
+        width - tokens::SIDEBAR_WIDTH - tokens::GAP - PANEL_BORDERS - details
+    }
+
+    fn layout(&self, window: &Window) -> Layout {
+        let room = self.table_room(f32::from(window.viewport_size().width));
         Layout::of(
             (self.engine.places(), &self.choices.hidden),
             self.pins.pinned,
-            room,
+            (room, self.selected.is_some()),
             self.choices.rows.height(),
         )
     }
@@ -1207,6 +1209,7 @@ impl Shell {
             has_city: is_city_shown(&self.engine),
             query,
             row_height: self.choices.rows.height(),
+            room: self.table_room(self.width),
         })
     }
 
@@ -1416,6 +1419,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.width = f32::from(window.viewport_size().width);
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
         let current = self.engine.view();

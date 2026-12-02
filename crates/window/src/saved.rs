@@ -26,6 +26,9 @@ const CITY_WIDTH: f32 = 110.0;
 const LISTS_WIDTH: f32 = 160.0;
 const CELL_INSET: f32 = 12.0;
 const SELECTION_BAR: f32 = 2.0;
+const NETWORK_ROOM: f32 = 700.0;
+const CITY_ROOM: f32 = 900.0;
+const NOTE_ROOM: f32 = 1100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -76,6 +79,7 @@ pub(crate) struct Saved<'shell> {
     pub(crate) has_city: bool,
     pub(crate) query: &'shell Query,
     pub(crate) row_height: f32,
+    pub(crate) room: f32,
 }
 
 impl Saved<'_> {
@@ -122,10 +126,10 @@ impl Saved<'_> {
             Some(Column::Label),
             Some(Column::Address),
             Some(Column::Country),
-            Some(Column::Network),
-            self.has_city.then_some(Column::City),
+            (self.room >= NETWORK_ROOM).then_some(Column::Network),
+            (self.has_city && self.room >= CITY_ROOM).then_some(Column::City),
             lists.map(Column::Lists),
-            Some(Column::Note),
+            (self.room >= NOTE_ROOM).then_some(Column::Note),
         ]
         .into_iter()
         .flatten()
