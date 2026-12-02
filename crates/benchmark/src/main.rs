@@ -7,7 +7,6 @@
 mod failure;
 mod measure;
 mod memory;
-mod replay;
 mod table;
 
 use std::env;

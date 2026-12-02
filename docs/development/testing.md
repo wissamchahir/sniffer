@@ -119,7 +119,7 @@ A mutant no test on real hardware can kill, such as one that replaces `main`'s e
 
 `cargo run --release -p sniffer-benchmark -- FILE` replays a recording made with `sniffer record` and prints one table with the rate of each mode, the memory it holds, its time to the first unit, and the size of `sniffer.exe`.
 The modes are `floor`, which reads the input and counts its lines, `parse`, which reads each line through the recording reader, `parse and table`, which also records each datagram in the peer table, and `whole engine`.
-`whole engine` replays the datagrams through the engine with `Parts::offline`, which has no folder, network, lookups, list downloads or echoes, and leaves out the session model.
+`whole engine` replays the datagrams through the engine with the engine's `replay::Replay` and `Parts::offline`, which has no folder, network, lookups, list downloads or echoes, and leaves out the session model.
 Every mode's rate counts only the time after its first unit, and the first unit of `whole engine` also waits for the engine to start and be ready.
 The replay waits for room in the capture service's queue and keeps at most `WINDOW` datagrams, half of `DATAGRAM_CEILING`, ahead of the engine, and the benchmark fails with the count when the engine left any datagram behind.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository.

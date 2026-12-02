@@ -6,15 +6,16 @@ use sniffer_engine::VariantArray;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 use sniffer_engine::recording::{Entry, entries};
+use sniffer_engine::replay::Replay;
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
 use super::failure::BenchmarkFailure;
 use super::memory;
-use super::replay::Replay;
 
 pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
 const POLL: Duration = Duration::from_micros(100);
+const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum Mode {
@@ -147,11 +148,11 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), B
 }
 
 fn replay_of(recording: &str) -> Result<Replay, BenchmarkFailure> {
-    datagrams(recording).map(Replay::new)
+    datagrams(recording).map(|found| Replay::new(ADAPTER_DESCRIPTION.to_owned(), found))
 }
 
 fn whole_engine(replay: Replay, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
-    let total = u64::try_from(replay.len())
+    let total = u64::try_from(replay.count())
         .ok()
         .ok_or(BenchmarkFailure::TooManyDatagrams)?;
     let stopping = replay.stopping();

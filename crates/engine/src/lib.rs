@@ -45,6 +45,7 @@ pub mod rates;
 pub mod recorder;
 pub mod recording;
 mod replacing;
+pub mod replay;
 mod retry;
 pub mod service;
 pub mod session;

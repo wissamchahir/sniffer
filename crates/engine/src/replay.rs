@@ -1,54 +1,60 @@
 #[cfg(test)]
 mod tests;
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
-use sniffer_engine::block::Subnet;
-use sniffer_engine::capture::{NpcapError, Observation, Unopened};
-use sniffer_engine::capturing::{CaptureSystem, LoadedCapture};
-use sniffer_engine::datagram::Datagram;
-use sniffer_engine::message::Message;
-use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
-use sniffer_engine::processes::Reading;
-use sniffer_engine::service::{Cause, DATAGRAM_CEILING, Sink};
-use sniffer_engine::special::Registry;
+use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
+use crate::block::Subnet;
+use crate::capture::{NpcapError, Observation, Unopened};
+use crate::capturing::{CaptureSystem, LoadedCapture};
+use crate::datagram::Datagram;
+use crate::message::Message;
+use crate::mirroring::Mirroring;
+use crate::npcap::{CaptureAccess, Defect, Npcap, Version};
+use crate::processes::Reading;
+use crate::service::{Cause, DATAGRAM_CEILING, Sink};
+use crate::special::Registry;
 
-pub(crate) const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
+pub const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
 const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
-const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
-pub(crate) const WINDOW: u64 = DATAGRAM_CEILING / 2;
+pub const WINDOW: u64 = DATAGRAM_CEILING / 2;
 
 #[derive(Clone, Debug)]
-pub(crate) struct Replay {
+pub struct Replay {
+    description: String,
     datagrams: Arc<[Datagram]>,
     stopping: Arc<AtomicBool>,
     settled: Arc<AtomicU64>,
 }
 
 impl Replay {
-    pub(crate) fn new(datagrams: Vec<Datagram>) -> Self {
+    #[must_use]
+    pub fn new(description: String, datagrams: Vec<Datagram>) -> Self {
         Self {
+            description,
             datagrams: Arc::from(datagrams),
             stopping: Arc::default(),
             settled: Arc::default(),
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    #[must_use]
+    pub fn count(&self) -> usize {
         self.datagrams.len()
     }
 
-    pub(crate) fn stopping(&self) -> Arc<AtomicBool> {
+    #[must_use]
+    pub fn stopping(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.stopping)
     }
 
-    pub(crate) fn settled(&self) -> Arc<AtomicU64> {
+    #[must_use]
+    pub fn settled(&self) -> Arc<AtomicU64> {
         Arc::clone(&self.settled)
     }
 }
@@ -77,7 +83,7 @@ impl CaptureSystem for Replay {
 
 impl LoadedCapture for Replay {
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        adapters()
+        adapters(&self.description)
     }
 
     fn open(
@@ -92,29 +98,31 @@ impl LoadedCapture for Replay {
         let stopping = Arc::clone(&self.stopping);
         let settled = Arc::clone(&self.settled);
         thread::Builder::new()
-            .name("benchmark-replay".to_owned())
+            .name("replay".to_owned())
             .spawn(move || deliver(&datagrams, &events, &stopping, &settled))
             .map(|_| ())
-            .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
+            .map_err(|error| Unopened::Thread(Message::of_io(&error)))
     }
 }
 
-fn adapter(address: Ipv4Addr, prefix_length: u8) -> Result<Adapter, ListFailure> {
-    let network = Subnet::new(address, prefix_length).ok_or_else(|| {
-        ListFailure::Npcap(NpcapError::Said(Message::new(
-            "the replay's adapter has no network",
-        )))
-    })?;
+fn adapter(
+    description: &str,
+    address: Ipv4Addr,
+    prefix_length: u8,
+) -> Result<Adapter, ListFailure> {
+    let network = Subnet::new(address, prefix_length).ok_or(ListFailure::Npcap(
+        NpcapError::Said(Message::Kind(io::ErrorKind::InvalidInput)),
+    ))?;
     Ok(Adapter {
         link: Link::Unread,
         name: ADAPTER_NAME.to_owned(),
-        description: ADAPTER_DESCRIPTION.to_owned(),
+        description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
     })
 }
 
-fn adapters() -> Result<Vec<Adapter>, ListFailure> {
-    Ok(vec![adapter(COMPUTER, PREFIX_LENGTH)?])
+fn adapters(description: &str) -> Result<Vec<Adapter>, ListFailure> {
+    Ok(vec![adapter(description, COMPUTER, PREFIX_LENGTH)?])
 }
 
 fn deliver(

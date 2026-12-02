@@ -1,3 +1,4 @@
+use std::io;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -5,14 +6,15 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use sniffer_engine::adapter::ListFailure;
-use sniffer_engine::capture::{NpcapError, Observation};
-use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
-use sniffer_engine::service::{
-    Changes, DATAGRAM_CEILING, Handle, Moment, Publisher, Service, Sink, start,
-};
+use crate::adapter::ListFailure;
+use crate::capture::{NpcapError, Observation};
+use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+use crate::message::Message;
+use crate::service::{Changes, DATAGRAM_CEILING, Handle, Moment, Publisher, Service, Sink, start};
 
 use super::{COMPUTER, WINDOW, adapter, adapters, deliver};
+
+const DESCRIPTION: &str = "replayed.recording";
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -150,10 +152,10 @@ fn stops_offering_when_the_benchmark_stops_the_replay() {
 
 #[test]
 fn describes_one_adapter_that_reaches_the_replay() {
-    let listed = adapters().expect("the replay lists an adapter");
+    let listed = adapters(DESCRIPTION).expect("the replay lists an adapter");
     let only = listed.first().expect("one adapter");
     assert_eq!(only.name, super::ADAPTER_NAME);
-    assert_eq!(only.description, super::ADAPTER_DESCRIPTION);
+    assert_eq!(only.description, DESCRIPTION);
     assert_eq!(only.addresses.len(), 1);
     assert_eq!(
         only.addresses.first().map(|address| address.address),
@@ -164,7 +166,9 @@ fn describes_one_adapter_that_reaches_the_replay() {
 #[test]
 fn refuses_an_adapter_whose_prefix_is_not_a_network() {
     assert!(matches!(
-        adapter(COMPUTER, 33),
-        Err(ListFailure::Npcap(NpcapError::Said(_)))
+        adapter(DESCRIPTION, COMPUTER, 33),
+        Err(ListFailure::Npcap(NpcapError::Said(Message::Kind(
+            io::ErrorKind::InvalidInput
+        ))))
     ));
 }

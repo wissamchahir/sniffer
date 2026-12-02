@@ -19,6 +19,7 @@ A front end starts the engine, waits for a change, reads what it shows, and acts
 `Parts` holds the operating system pieces, and `Parts::windows()` gives the real ones.
 Its fields are public so tests and previews can build fake ones.
 `Parts::offline(capture)` runs the engine on the capture it is given and nothing else, as the benchmark replays a recording.
+`replay::Replay` is that capture: it lists one adapter, described by the caller, and plays the datagrams it was given into each run it opens.
 `Parts.owners` is the one `session::Owners` the whole `Sniffer` asks, so a session's peer kind, each sighting's owner and `Answered.owner` always agree.
 `assemble` takes `Some(numbers)` to start the session model, or `None` to leave every peer unmeasured.
 It fails with `service::StartError { thread, failure }` when a thread can't start or a service stops before `assemble` joins its feeds.
