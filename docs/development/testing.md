@@ -42,6 +42,8 @@ A property test takes its configuration from `testing::fixed(cases)`, with a fix
   A test builds its engine with `TestEngine::build`, never with `Sniffer::assemble`, and `every_app_test_builds_its_engine_through_test_engine` fails when an app test assembles one from its parts.
   A test adapter that holds on purpose waits inside `testing::waiting_outside`, so the stepped clock counts it as idle.
   The opening gate of `TestCapture` waits without it, so the capture stays busy and the clock can't pass a deadline before the test opens the gate.
+- A window test opens the window in GPUI's `TestAppContext` on a `TestEngine`, clicks what a user clicks, and asserts the text the window draws.
+  It moves the window's timer with GPUI's test clock, and waits for the engine with the test-only `Engine::wait_for`, which waits on the engine's rings through `testing::until`.
 - A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
 - `service/probe.rs` holds every hook a test needs in a service's loop, and a build without tests compiles `service/unprobed.rs` in its place, so the loop a test drives is the loop a release runs.
 - `Handle::has_flushed` answers once the service handled every letter queued before it, so a second flush answers only after the service came round its loop.

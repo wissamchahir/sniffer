@@ -5,6 +5,8 @@
 )]
 
 mod assets;
+mod bar;
+mod engine;
 mod panel;
 mod shell;
 mod sidebar;
@@ -14,14 +16,16 @@ mod tokens;
 mod wording;
 
 use assets::Assets;
+use engine::{Engine, Launch};
 use gpui::{
     App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, px, size,
 };
 use gpui_component::{Root, TitleBar};
 use shell::Shell;
+use std::env;
 
-fn open(app: &mut App) -> Result<WindowHandle<Root>> {
+fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
     gpui_component::init(app);
     app.text_system().add_fonts(tokens::fonts())?;
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
@@ -36,7 +40,7 @@ fn open(app: &mut App) -> Result<WindowHandle<Root>> {
         ..TitleBar::window_options()
     };
     let handle = app.open_window(options, |window, application| {
-        let shell = application.new(|context| Shell::new(window, context));
+        let shell = application.new(|context| Shell::new(engine, window, context));
         application.new(|context| Root::new(shell, window, context))
     })?;
     app.activate(true);
@@ -53,7 +57,8 @@ fn main() {
                 }
             })
             .detach();
-            if open(app).is_err() {
+            let engine = Engine::start(Launch::read(env::args_os().skip(1)));
+            if open(app, engine).is_err() {
                 app.quit();
             }
         });

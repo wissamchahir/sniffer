@@ -1,0 +1,291 @@
+use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::capturing::{CaptureState, Snapshot};
+use sniffer_engine::recording::{Entry, entries};
+use sniffer_engine::replay::Replay;
+use sniffer_engine::service::StartError;
+use sniffer_engine::session::Numbers;
+use sniffer_engine::sniffer::{Need, Parts, Sniffer};
+use sniffer_engine::storage::read_bounded;
+#[cfg(test)]
+use sniffer_engine::testing::{Rings, until};
+use sniffer_engine::watch::{NEW_PEER_WAIT, View, Watcher};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::BufReader;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::str;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use strum::VariantArray;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) const LOOK_INTERVAL: Duration = NEW_PEER_WAIT;
+const LOOKS_PER_SECOND: u128 = STATISTICS_INTERVAL.as_millis() / LOOK_INTERVAL.as_millis();
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Launch {
+    replay: Option<PathBuf>,
+    numbers: Option<PathBuf>,
+}
+
+impl Launch {
+    pub(crate) fn read(given: impl IntoIterator<Item = OsString>) -> Result<Self, Unstarted> {
+        let mut launch = Self::default();
+        let mut arguments = given.into_iter();
+        while let Some(flag) = arguments.next() {
+            let path = arguments
+                .next()
+                .map(PathBuf::from)
+                .ok_or(Unstarted::Usage)?;
+            let slot = match flag.to_str() {
+                Some("--replay") => &mut launch.replay,
+                Some("--numbers") => &mut launch.numbers,
+                _ => return Err(Unstarted::Usage),
+            };
+            if slot.replace(path).is_some() {
+                return Err(Unstarted::Usage);
+            }
+        }
+        Ok(launch)
+    }
+
+    fn parts(&self) -> Result<Parts, Unstarted> {
+        match &self.replay {
+            Some(path) => Ok(Parts::offline(Box::new(replay(path)?))),
+            None => windows_parts(),
+        }
+    }
+
+    fn numbers(&self) -> Result<Option<Numbers>, Unstarted> {
+        let Some(path) = &self.numbers else {
+            return Ok(None);
+        };
+        let bytes = File::open(path)
+            .ok()
+            .and_then(|file| read_bounded(file).ok())
+            .ok_or_else(|| Unstarted::Unread(path.clone()))?;
+        let refused = || Unstarted::NotNumbers(path.clone());
+        let text = str::from_utf8(&bytes).ok().ok_or_else(refused)?;
+        Numbers::read(text).ok().map(Some).ok_or_else(refused)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unstarted {
+    Usage,
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "the build for this system always has a capture")
+    )]
+    OnlyOnWindows,
+    Unread(PathBuf),
+    NotARecording(PathBuf),
+    NotNumbers(PathBuf),
+    Failed(StartError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum Control {
+    Start,
+    Pause,
+    Resume,
+    Stop,
+}
+
+impl Control {
+    pub(crate) fn is_offered(self, capture: &Snapshot) -> bool {
+        match (self, &capture.state) {
+            (Self::Start, CaptureState::Stopped | CaptureState::Failed { .. })
+            | (Self::Pause, CaptureState::Capturing { .. })
+            | (Self::Resume, CaptureState::Paused { .. })
+            | (Self::Stop, CaptureState::Capturing { .. } | CaptureState::Paused { .. }) => true,
+            (Self::Start, CaptureState::Capturing { .. } | CaptureState::Paused { .. })
+            | (Self::Pause | Self::Resume, _)
+            | (Self::Stop, CaptureState::Stopped | CaptureState::Failed { .. }) => false,
+        }
+    }
+
+    pub(crate) fn can_act(self, capture: &Snapshot) -> bool {
+        self != Self::Start || capture.can_start()
+    }
+}
+
+pub(crate) struct Running {
+    sniffer: Sniffer,
+    watcher: Watcher,
+    view: View,
+    looks: u128,
+}
+
+impl Running {
+    fn look(&mut self) -> bool {
+        self.looks = 0;
+        let view = self.watcher.look(&self.sniffer, None);
+        let is_new =
+            view.revision != self.view.revision || second(view.now) != second(self.view.now);
+        self.view = view;
+        is_new
+    }
+}
+
+pub(crate) enum Engine {
+    Running(Box<Running>),
+    Unstarted(Unstarted),
+    Stopped,
+}
+
+impl Engine {
+    pub(crate) fn start(launch: Result<Launch, Unstarted>) -> Self {
+        let assembled = launch.and_then(|chosen| {
+            let numbers = chosen.numbers()?;
+            Sniffer::assemble(chosen.parts()?, numbers).map_err(Unstarted::Failed)
+        });
+        match assembled {
+            Ok(sniffer) => Self::running(sniffer),
+            Err(unstarted) => Self::Unstarted(unstarted),
+        }
+    }
+
+    pub(crate) fn running(sniffer: Sniffer) -> Self {
+        let mut watcher = Watcher::default();
+        let view = watcher.look(&sniffer, None);
+        Self::Running(Box::new(Running {
+            sniffer,
+            watcher,
+            view,
+            looks: 0,
+        }))
+    }
+
+    pub(crate) fn view(&self) -> Option<&View> {
+        match self {
+            Self::Running(running) => Some(&running.view),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn unstarted(&self) -> Option<&Unstarted> {
+        match self {
+            Self::Unstarted(unstarted) => Some(unstarted),
+            Self::Running(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn follow(&mut self) -> bool {
+        let Self::Running(running) = self else {
+            return false;
+        };
+        running.looks = running.looks.saturating_add(1);
+        let has_changed = running.sniffer.has_changed_within(Duration::ZERO);
+        if has_changed || running.looks >= LOOKS_PER_SECOND {
+            running.look()
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn act(&mut self, control: Control) {
+        let Self::Running(running) = self else {
+            return;
+        };
+        let sniffer = &running.sniffer;
+        match control {
+            Control::Start => {
+                let _started = sniffer.ready(&[Need::Started(None)], None, &|| false);
+            }
+            Control::Pause => {
+                let _paused = sniffer.pause();
+            }
+            Control::Resume => {
+                let _resumed = sniffer.resume();
+            }
+            Control::Stop => {
+                let _stopped = sniffer.stop_capture();
+            }
+        }
+        running.look();
+    }
+
+    pub(crate) fn stop(&mut self) {
+        if let Self::Running(running) = mem::replace(self, Self::Stopped) {
+            drop(running.sniffer.stop());
+        }
+    }
+}
+
+#[cfg(test)]
+impl Engine {
+    pub(crate) fn sniffer(&self) -> Option<&Sniffer> {
+        match self {
+            Self::Running(running) => Some(&running.sniffer),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn wait_for(&mut self, is_done: impl Fn(&Snapshot) -> bool) -> bool {
+        let Self::Running(running) = self else {
+            return false;
+        };
+        let sniffer = &running.sniffer;
+        until(&Rung(sniffer), || is_done(&sniffer.capture()))
+    }
+
+    pub(crate) fn settle(&mut self) {
+        if let Self::Running(running) = self {
+            let _settled = running
+                .sniffer
+                .ready(&[Need::Settled(None)], None, &|| false);
+            running.look();
+        }
+    }
+}
+
+#[cfg(test)]
+struct Rung<'engine>(&'engine Sniffer);
+
+#[cfg(test)]
+impl Rings for Rung<'_> {
+    fn has_rung_within(&self, longest: Duration) -> bool {
+        self.0.has_changed_within(longest)
+    }
+}
+
+#[cfg(windows)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every other system has no capture of its own"
+)]
+fn windows_parts() -> Result<Parts, Unstarted> {
+    Ok(Parts::windows())
+}
+
+#[cfg(not(windows))]
+fn windows_parts() -> Result<Parts, Unstarted> {
+    Err(Unstarted::OnlyOnWindows)
+}
+
+fn replay(path: &Path) -> Result<Replay, Unstarted> {
+    let file = File::open(path)
+        .ok()
+        .ok_or_else(|| Unstarted::Unread(path.to_path_buf()))?;
+    let mut datagrams = Vec::new();
+    for entry in entries(BufReader::new(file)) {
+        match entry {
+            Ok(Entry::Datagram(datagram)) => datagrams.push(datagram),
+            Ok(_) => {}
+            Err(_) => return Err(Unstarted::NotARecording(path.to_path_buf())),
+        }
+    }
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Ok(Replay::as_recorded(name, datagrams))
+}
+
+fn second(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}

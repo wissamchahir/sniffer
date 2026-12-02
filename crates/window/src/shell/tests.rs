@@ -1,11 +1,23 @@
 use super::Shell;
+use crate::engine::{Engine, Unstarted};
 use crate::sidebar::Place;
+use crate::tests::engine as engine_on;
 use crate::tokens::Appearance;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Root, Theme, ThemeMode};
+use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
+use sniffer_engine::capturing::CaptureState;
+use sniffer_engine::datagram::Datagram;
+use sniffer_engine::testing::{self, FRIEND, TestCapture};
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
-    let root = app.update(crate::open).expect("the window opens");
+    open_on(app, engine_on(TestCapture::opened()))
+}
+
+fn open_on(app: &mut TestAppContext, engine: Engine) -> (Entity<Shell>, &mut VisualTestContext) {
+    let root = app
+        .update(|opened| crate::open(opened, engine))
+        .expect("the window opens");
     let shell = root
         .update(app, |opened: &mut Root, _, _| {
             opened.view().clone().downcast::<Shell>()
@@ -158,4 +170,103 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
     choose(window, "History");
     assert!(!is_drawn(window, "Ready to capture"));
     assert!(!is_drawn(window, "No one is saved"));
+}
+
+fn settle(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    shell.update(window, |view, view_context| {
+        view.engine.settle();
+        view_context.notify();
+    });
+    window.run_until_parked();
+}
+
+fn click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_click(middle, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_title_bar_starts_pauses_resumes_and_stops_the_capture(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    assert!(is_drawn(window, "Stopped"));
+    assert!(!is_drawn(window, "Pause"));
+    click(window, "Start");
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    assert!(!is_drawn(window, "Start"));
+    click(window, "Pause");
+    assert!(is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
+    assert!(is_drawn(window, "Stop"));
+    click(window, "Resume");
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    click(window, "Stop");
+    let has_stopped = shell.update(window, |view, _| {
+        view.engine
+            .wait_for(|capture| capture.state == CaptureState::Stopped)
+    });
+    assert!(has_stopped, "the capture stopped");
+    window.executor().advance_clock(STATISTICS_INTERVAL);
+    window.run_until_parked();
+    assert!(is_drawn(window, "Stopped"));
+    assert!(is_drawn(window, "Start"));
+    assert!(!is_drawn(window, "Resume"));
+}
+
+#[gpui::test]
+fn the_title_bar_follows_the_engine_on_its_own(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine.sniffer().expect("the engine runs");
+        assert!(
+            testing::has_started(sniffer),
+            "the engine started a capture"
+        );
+    });
+    assert!(is_drawn(window, "Stopped"));
+    window.executor().advance_clock(STATISTICS_INTERVAL);
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+}
+
+#[gpui::test]
+fn quitting_stops_the_engine(app: &mut TestAppContext) {
+    let capture = TestCapture::opened();
+    let (shell, window) = open_on(app, engine_on(capture.clone()));
+    settle(&shell, window);
+    click(window, "Start");
+    let packet = || Observation::Datagram(Datagram::sample(FRIEND.into()));
+    assert!(
+        capture.has_delivered_to_latest(packet()),
+        "the capture takes packets"
+    );
+    app.quit();
+    assert!(
+        !capture.has_delivered_to_latest(packet()),
+        "the capture still takes packets"
+    );
+}
+
+#[gpui::test]
+fn a_window_without_an_engine_says_why(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
+    assert!(is_drawn(window, "Sniffer can't capture"));
+    assert!(is_drawn(
+        window,
+        "Sniffer captures on Windows 11 only. To see a recording, open the window with --replay FILE."
+    ));
+    assert!(!is_drawn(window, "Start"));
 }

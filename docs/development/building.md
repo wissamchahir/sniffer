@@ -12,6 +12,7 @@ On Windows it also needs the Visual C++ build tools for the linker, for x64 and 
 | Build and sign both     | `.\crates\app\build-both.ps1`                               |
 | Run the tests           | `cargo test`                                                |
 | Run the window          | `cargo run -p sniffer-window --release`                     |
+| Replay a recording in the window | `cargo run -p sniffer-window --release -- --replay FILE.recording --numbers REPORT` |
 | Build for profiling     | `cargo build --profile profiling --target x86_64-pc-windows-msvc` |
 
 `build-both.ps1` adds each Rust target with `rustup target add`, because Rust stops with "can't find crate for `core`" without it, then builds a locked release for each and runs `crates/app/sign.ps1` on each exe.

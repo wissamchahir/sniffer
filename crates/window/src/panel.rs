@@ -1,9 +1,10 @@
+use crate::engine::Unstarted;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
 
-pub(crate) fn panel(place: &Place, tokens: Tokens) -> Div {
+pub(crate) fn panel(place: &Place, unstarted: Option<&Unstarted>, tokens: Tokens) -> Div {
     div()
         .flex()
         .flex_col()
@@ -24,8 +25,8 @@ pub(crate) fn panel(place: &Place, tokens: Tokens) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(place.name()),
         )
-        .children(empty_state(place).map(|(title, steps)| {
-            let (title_selector, steps_selector) = (title.to_string(), steps.to_owned());
+        .children(empty_state(place, unstarted).map(|(title, steps)| {
+            let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
             div()
                 .flex()
                 .flex_col()
@@ -52,18 +53,29 @@ pub(crate) fn panel(place: &Place, tokens: Tokens) -> Div {
         }))
 }
 
-fn empty_state(place: &Place) -> Option<(SharedString, &'static str)> {
+fn empty_state(
+    place: &Place,
+    unstarted: Option<&Unstarted>,
+) -> Option<(SharedString, SharedString)> {
     match place {
         Place::Everyone
         | Place::Joined
         | Place::Left
         | Place::NoReply
         | Place::Services
-        | Place::Hidden => Some((wording::READY.into(), wording::READY_STEPS)),
-        Place::AllSaved => Some((wording::NO_ONE_SAVED.into(), wording::HOW_TO_SAVE)),
+        | Place::Hidden => Some(unstarted.map_or_else(
+            || (wording::READY.into(), wording::READY_STEPS.into()),
+            |reason| {
+                (
+                    wording::CANT_CAPTURE.into(),
+                    wording::unstarted(reason).into(),
+                )
+            },
+        )),
+        Place::AllSaved => Some((wording::NO_ONE_SAVED.into(), wording::HOW_TO_SAVE.into())),
         Place::List(name) => Some((
             wording::empty_list(name).into(),
-            wording::HOW_TO_ADD_TO_A_LIST,
+            wording::HOW_TO_ADD_TO_A_LIST.into(),
         )),
         Place::History | Place::Devices | Place::Settings => None,
     }

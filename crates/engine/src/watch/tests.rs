@@ -688,7 +688,7 @@ fn stands_still_while_paused_and_counts_nothing_captured_then() {
 #[test]
 fn measurements_names_how_soon_a_new_peer_is_shown() {
     assert_eq!(
-        testing::measurement("How soon `watch` shows a new peer"),
+        testing::measurement("How soon `watch` and the window show a new peer"),
         u64::try_from(NEW_PEER_WAIT.as_millis()).ok()
     );
 }

@@ -1,13 +1,15 @@
+use crate::bar;
+use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
 use crate::sidebar::{self, Place};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
-use gpui_component::TitleBar;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) struct Shell {
+    engine: Engine,
     appearance: Appearance,
     accent: Accent,
     place: Place,
@@ -15,11 +17,37 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    pub(crate) fn new(window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(
+        engine: Engine,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         context
             .observe_window_appearance(window, Self::follow_system)
             .detach();
+        context
+            .on_app_quit(|shell, _| {
+                shell.engine.stop();
+                async {}
+            })
+            .detach();
+        context
+            .spawn(async move |shell, application| {
+                loop {
+                    application.background_executor().timer(LOOK_INTERVAL).await;
+                    let is_open = shell.update(application, |opened, shell_context| {
+                        if opened.engine.follow() {
+                            shell_context.notify();
+                        }
+                    });
+                    if is_open.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
         let shell = Self {
+            engine,
             appearance: Appearance::of(window.appearance()),
             accent: Accent::default(),
             place: Place::Everyone,
@@ -31,6 +59,11 @@ impl Shell {
 
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
         self.place = place;
+        context.notify();
+    }
+
+    pub(crate) fn act(&mut self, control: Control, context: &mut Context<'_, Self>) {
+        self.engine.act(control);
         context.notify();
     }
 
@@ -61,7 +94,7 @@ impl Render for Shell {
             .h_full()
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
-            .child(panel::panel(&self.place, tokens));
+            .child(panel::panel(&self.place, self.engine.unstarted(), tokens));
         div()
             .flex()
             .flex_col()
@@ -72,12 +105,7 @@ impl Render for Shell {
             .font_features(tokens::tabular())
             .text_size(px(tokens::TEXT_SIZE))
             .line_height(px(tokens::LINE_HEIGHT))
-            .child(
-                TitleBar::new()
-                    .h(px(tokens::BAR_HEIGHT))
-                    .bg(tokens.panel)
-                    .border_color(tokens.panel),
-            )
+            .child(bar::bar(&self.engine, tokens, context))
             .child(
                 div()
                     .flex()
