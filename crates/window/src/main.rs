@@ -8,8 +8,10 @@ mod assets;
 mod bar;
 mod engine;
 mod panel;
+mod peers;
 mod shell;
 mod sidebar;
+mod table;
 #[cfg(test)]
 mod tests;
 mod tokens;

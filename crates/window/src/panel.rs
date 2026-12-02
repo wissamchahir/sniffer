@@ -4,7 +4,13 @@ use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
 
-pub(crate) fn panel(place: &Place, unstarted: Option<&Unstarted>, tokens: Tokens) -> Div {
+pub(crate) fn panel(
+    place: &Place,
+    unstarted: Option<&Unstarted>,
+    table: Option<Div>,
+    tokens: Tokens,
+) -> Div {
+    let has_table = table.is_some();
     div()
         .flex()
         .flex_col()
@@ -25,32 +31,37 @@ pub(crate) fn panel(place: &Place, unstarted: Option<&Unstarted>, tokens: Tokens
                 .font_weight(FontWeight::MEDIUM)
                 .child(place.name()),
         )
-        .children(empty_state(place, unstarted).map(|(title, steps)| {
-            let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap(px(tokens::GAP))
-                .p(px(tokens::EMPTY_INSET))
-                .text_center()
-                .child(
+        .children(table)
+        .children(
+            empty_state(place, unstarted)
+                .filter(|_| !has_table)
+                .map(|(title, steps)| {
+                    let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
                     div()
-                        .debug_selector(|| title_selector)
-                        .text_size(px(tokens::EMPTY_TITLE_SIZE))
-                        .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| steps_selector)
-                        .text_color(tokens.muted)
-                        .child(steps),
-                )
-        }))
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(tokens::GAP))
+                        .p(px(tokens::EMPTY_INSET))
+                        .text_center()
+                        .child(
+                            div()
+                                .debug_selector(|| title_selector)
+                                .text_size(px(tokens::EMPTY_TITLE_SIZE))
+                                .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| steps_selector)
+                                .text_color(tokens.muted)
+                                .child(steps),
+                        )
+                }),
+        )
 }
 
 fn empty_state(
@@ -61,7 +72,7 @@ fn empty_state(
         Place::Everyone
         | Place::Joined
         | Place::Left
-        | Place::NoReply
+        | Place::NoDirectLink
         | Place::Services
         | Place::Hidden => Some(unstarted.map_or_else(
             || (wording::READY.into(), wording::READY_STEPS.into()),

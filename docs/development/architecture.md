@@ -21,7 +21,7 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 `sniffer-window` draws every control itself with GPUI and gpui-component.
 `crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
 The window follows the system's light or dark appearance.
-Its sidebar lists Session, Saved and Browse, with Settings at the bottom, and shows no counts until the window reads the engine.
+Its sidebar lists Session, Saved and Browse, with Settings at the bottom, and counts the peers in each Session view.
 The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
 
 The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from its own thread, because a `Sniffer`'s wake channel can't be shared between threads.
@@ -31,6 +31,13 @@ The title bar shows the capture's state, and its Start, Pause, Resume and Stop b
 Quitting the window stops the engine.
 On Windows the window runs the engine on `Parts::windows()`, and `--numbers REPORT` starts the session model as `sniffer watch --numbers` does.
 On any system, `--replay FILE` runs it on `Parts::offline` with the recording's `Replay::as_recorded`, so the replay's adapter is the one the title bar names.
+A replay starts at launch, as `sniffer watch` starts its capture, and a capture on Windows waits for Start.
+
+The peer table lists the chosen Session view's rows from `View.sightings`, in `crates/window/src/peers.rs`.
+Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays, and each Session view holds only its own state.
+A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
+Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
+Countries show their code, because the engine holds no country names.
 
 ## The engine stays one crate
 

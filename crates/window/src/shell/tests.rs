@@ -75,7 +75,7 @@ fn the_sidebar_shows_session_saved_with_each_list_browse_and_settings_last(
         "Everyone",
         "Joined",
         "Left",
-        "No reply",
+        "No direct link",
         "Services and relays",
         "Hidden",
         "Saved",
@@ -107,7 +107,7 @@ fn clicking_an_entry_chooses_it(app: &mut TestAppContext) {
         Place::Everyone
     );
     for (entry, place) in [
-        ("No reply", Place::NoReply),
+        ("No direct link", Place::NoDirectLink),
         ("All saved", Place::AllSaved),
         ("Settings", Place::Settings),
     ] {

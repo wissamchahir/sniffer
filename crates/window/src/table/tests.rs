@@ -1,0 +1,210 @@
+use crate::engine::Engine;
+use crate::shell::Shell;
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_component::Root;
+use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
+use sniffer_engine::datagram::{Datagram, Direction, Ports};
+use sniffer_engine::session::{Numbers, Owner};
+use sniffer_engine::testing::{NOW, Opening, ScriptedOwners, TestCapture, TestEngine, wi_fi};
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, SystemTime};
+
+const NUMBERS: &str = "## Session numbers\n\n\
+    - Recording: synthetic.recording, 60 s, 900 packets\n\
+    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
+    - Sends before an answer: 8 packets, from 9 peers, of a test, before their first answer\n\
+    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+    - Voice smallest: not measured, no party chat\n\
+    - Voice largest: not measured, no party chat\n\
+    - Relaying above: not measured, no peer relay\n";
+const PLAYER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+const EARLY_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 20);
+const LATE_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 21);
+const UNANSWERED: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 30);
+const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 40);
+const GOODBYE: u16 = 67;
+
+fn owner(address: IpAddr) -> Owner {
+    if address == IpAddr::V4(SERVICE) {
+        Owner::Company
+    } else {
+        Owner::Unlisted
+    }
+}
+
+fn packet(remote: Ipv4Addr, direction: Direction, milliseconds: u64, bytes: u16) -> Observation {
+    let started = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(NOW.saturating_sub(120)))
+        .expect("a time");
+    Observation::Datagram(Datagram {
+        ports: Ports {
+            local: 6672,
+            remote: if remote == SERVICE { 27_015 } else { 6672 },
+        },
+        direction,
+        bytes,
+        time: started
+            .checked_add(Duration::from_millis(milliseconds))
+            .expect("a time"),
+        ..Datagram::sample(remote.into())
+    })
+}
+
+fn both_ways(remote: Ipv4Addr, milliseconds: u64) -> [Observation; 2] {
+    [
+        packet(remote, Direction::Sent, milliseconds, 120),
+        packet(
+            remote,
+            Direction::Received,
+            milliseconds.saturating_add(10),
+            120,
+        ),
+    ]
+}
+
+fn lobby() -> Vec<Observation> {
+    let mut events = Vec::new();
+    events.extend(both_ways(PLAYER, 0));
+    events.extend(both_ways(EARLY_LEAVER, 100));
+    events.extend(both_ways(LATE_LEAVER, 200));
+    events.extend(both_ways(PLAYER, 1_000));
+    events.push(packet(EARLY_LEAVER, Direction::Received, 5_000, GOODBYE));
+    events.push(packet(LATE_LEAVER, Direction::Received, 8_000, GOODBYE));
+    events.extend(both_ways(PLAYER, 9_000));
+    for milliseconds in (10_000..10_090).step_by(10) {
+        events.push(packet(UNANSWERED, Direction::Sent, milliseconds, 120));
+    }
+    events.extend(both_ways(PLAYER, 11_000));
+    events.extend(both_ways(SERVICE, 12_000));
+    events
+}
+
+fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    let sniffer = TestEngine::default()
+        .capturing(TestCapture::with(vec![wi_fi()], Opening::Delivers(lobby())))
+        .with_session(
+            Numbers::read(NUMBERS).expect("the numbers read"),
+            ScriptedOwners::answering(owner),
+        )
+        .build()
+        .expect("the engine starts");
+    let root = app
+        .update(|opened| crate::open(opened, Engine::running(sniffer)))
+        .expect("the window opens");
+    let shell = root
+        .update(app, |opened: &mut Root, _, _| {
+            opened.view().clone().downcast::<Shell>()
+        })
+        .expect("the window is there")
+        .expect("the window shows the shell");
+    let window = VisualTestContext::from_window(root.into(), app).into_mut();
+    shell.update(window, |view, view_context| {
+        view.engine_mut().settle();
+        view_context.notify();
+    });
+    window.run_until_parked();
+    click(window, "Start");
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| capture.peer_count == 5)
+    });
+    assert!(has_heard, "the capture kept every peer");
+    shell.update(window, |view, _| view.engine_mut().settle());
+    window.executor().advance_clock(STATISTICS_INTERVAL);
+    window.run_until_parked();
+    (shell, window)
+}
+
+fn click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_click(middle, Modifiers::none());
+    window.run_until_parked();
+}
+
+fn top(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .top(),
+    )
+}
+
+fn is_drawn(window: &mut VisualTestContext, text: &'static str) -> bool {
+    window.debug_bounds(text).is_some()
+}
+
+#[gpui::test]
+fn everyone_lists_joined_then_left_latest_first_then_no_direct_link(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    let rows = [
+        "Address of 203.0.113.10: 203.0.113.10",
+        "Address of 203.0.113.21: 203.0.113.21",
+        "Address of 203.0.113.20: 203.0.113.20",
+        "Address of 203.0.113.30: 203.0.113.30",
+    ];
+    let tops: Vec<f32> = rows.iter().map(|row| top(window, row)).collect();
+    assert!(tops.is_sorted(), "the rows go down in order: {tops:?}");
+    assert!(!is_drawn(window, "Address of 198.51.100.40: 198.51.100.40"));
+}
+
+#[gpui::test]
+fn the_sidebar_counts_each_session_view(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    for count in [
+        "Everyone 4",
+        "Joined 1",
+        "Left 2",
+        "No direct link 1",
+        "Services and relays 1",
+        "Hidden 0",
+    ] {
+        assert!(is_drawn(window, count), "{count} is drawn");
+    }
+}
+
+#[gpui::test]
+fn each_session_view_lists_only_its_own_peers(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    click(window, "Services and relays");
+    assert!(is_drawn(window, "Address of 198.51.100.40: 198.51.100.40"));
+    assert!(!is_drawn(window, "Address of 203.0.113.10: 203.0.113.10"));
+    click(window, "Left");
+    assert!(
+        top(window, "Address of 203.0.113.21: 203.0.113.21")
+            < top(window, "Address of 203.0.113.20: 203.0.113.20")
+    );
+    assert!(!is_drawn(window, "Address of 203.0.113.30: 203.0.113.30"));
+    click(window, "Hidden");
+    assert!(is_drawn(window, "Ready to capture"));
+}
+
+#[gpui::test]
+fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    for cell in [
+        "Received of 203.0.113.10: 480 B",
+        "Sent of 203.0.113.10: 480 B",
+        "Stayed of 203.0.113.10: 0:11",
+        "Seen before of 203.0.113.10: ",
+        "Received/s of 203.0.113.21: ",
+        "Stayed of 203.0.113.30: ",
+    ] {
+        assert!(is_drawn(window, cell), "{cell} is drawn");
+    }
+}
+
+#[gpui::test]
+fn clicking_a_row_selects_its_peer(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    assert_eq!(shell.read_with(window, |view, _| view.selected()), None);
+    click(window, "Network of 203.0.113.21: ");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.selected()),
+        Some(IpAddr::V4(LATE_LEAVER))
+    );
+}

@@ -2,8 +2,13 @@ use crate::bar;
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
 use crate::sidebar::{self, Place};
+use crate::table::{self, Layout, Peer};
 use crate::tokens::{self, Accent, Appearance, Tokens};
-use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*, px,
+};
+use std::net::IpAddr;
+use std::ops::Range;
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +19,7 @@ pub(crate) struct Shell {
     accent: Accent,
     place: Place,
     lists: Vec<SharedString>,
+    selected: Option<IpAddr>,
 }
 
 impl Shell {
@@ -52,6 +58,7 @@ impl Shell {
             accent: Accent::default(),
             place: Place::Everyone,
             lists: Vec::new(),
+            selected: None,
         };
         shell.tokens().apply(shell.appearance, context);
         shell
@@ -60,6 +67,42 @@ impl Shell {
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
         self.place = place;
         context.notify();
+    }
+
+    pub(crate) fn select(&mut self, address: IpAddr, context: &mut Context<'_, Self>) {
+        self.selected = Some(address);
+        context.notify();
+    }
+
+    pub(crate) fn peer_rows(
+        &self,
+        rows: &[usize],
+        range: Range<usize>,
+        context: &Context<'_, Self>,
+    ) -> Vec<Stateful<Div>> {
+        let Some(view) = self.engine.view() else {
+            return Vec::new();
+        };
+        let tokens = self.tokens();
+        let layout = Layout::of(self.engine.places());
+        rows.get(range)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&index| {
+                let is_selected = view
+                    .sightings
+                    .rows
+                    .get(index)
+                    .is_some_and(|sighting| Some(sighting.address) == self.selected);
+                let peer = Peer {
+                    view,
+                    index,
+                    place: &self.place,
+                    is_selected,
+                };
+                table::row(&peer, &layout, tokens, context)
+            })
+            .collect()
     }
 
     pub(crate) fn act(&mut self, control: Control, context: &mut Context<'_, Self>) {
@@ -82,6 +125,17 @@ impl Shell {
     }
 }
 
+#[cfg(test)]
+impl Shell {
+    pub(crate) fn engine_mut(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+
+    pub(crate) fn selected(&self) -> Option<IpAddr> {
+        self.selected
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let tokens = self.tokens();
@@ -94,7 +148,14 @@ impl Render for Shell {
             .h_full()
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
-            .child(panel::panel(&self.place, self.engine.unstarted(), tokens));
+            .child(panel::panel(
+                &self.place,
+                self.engine.unstarted(),
+                self.engine.view().and_then(|view| {
+                    table::table(view, &self.place, self.engine.places(), tokens, context)
+                }),
+                tokens,
+            ));
         div()
             .flex()
             .flex_col()
@@ -114,6 +175,7 @@ impl Render for Shell {
                     .child(sidebar::sidebar(
                         &self.place,
                         &self.lists,
+                        self.engine.view().map(|view| &view.sightings),
                         tokens,
                         icon_side,
                         context,

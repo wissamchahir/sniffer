@@ -1,9 +1,16 @@
 use crate::engine::{Control, Unstarted};
+use crate::peers::{Column, Value};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
+use sniffer_engine::lists::ip_types::IpType;
+use sniffer_engine::text;
+use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
+
+const SECONDS_PER_MINUTE: u64 = 60;
+const SECONDS_PER_HOUR: u64 = 3_600;
 
 pub(crate) const NAME: &str = "Sniffer";
 pub(crate) const SESSION: &str = "Session";
@@ -12,7 +19,7 @@ pub(crate) const BROWSE: &str = "Browse";
 pub(crate) const EVERYONE: &str = "Everyone";
 pub(crate) const JOINED: &str = "Joined";
 pub(crate) const LEFT: &str = "Left";
-pub(crate) const NO_REPLY: &str = "No reply";
+pub(crate) const NO_DIRECT_LINK: &str = "No direct link";
 pub(crate) const SERVICES: &str = "Services and relays";
 pub(crate) const HIDDEN: &str = "Hidden";
 pub(crate) const ALL_SAVED: &str = "All saved";
@@ -94,5 +101,83 @@ pub(crate) fn unstarted(unstarted: &Unstarted) -> String {
             path.display()
         ),
         Unstarted::Failed(error) => format!("Sniffer's {} service didn't start.", error.thread),
+    }
+}
+
+pub(crate) fn heading(column: Column) -> &'static str {
+    match column {
+        Column::Address => "Address",
+        Column::Label => "Label",
+        Column::Country => "Country",
+        Column::City => "City",
+        Column::Network => "Network",
+        Column::Type => "Type",
+        Column::ReceivedRate => "Received/s",
+        Column::SentRate => "Sent/s",
+        Column::Received => "Received",
+        Column::Sent => "Sent",
+        Column::Stayed => "Stayed",
+        Column::LastPacket => "Last packet",
+        Column::SeenBefore => "Seen before",
+        Column::Note => "Note",
+    }
+}
+
+pub(crate) fn cell(value: &Value) -> String {
+    match value {
+        Value::Blank => String::new(),
+        Value::Address(address) => address.to_string(),
+        Value::Text(text) => text.clone().unwrap_or_default(),
+        Value::Type(ip_type) => self::ip_type(*ip_type).to_owned(),
+        Value::Rate(packets) => packets.map_or_else(String::new, text::grouped),
+        Value::Bytes(bytes) => bytes.map_or_else(String::new, text::size),
+        Value::Stayed(stayed) => stayed.map_or_else(String::new, minutes_and_seconds),
+        Value::Since(since) => since.map_or_else(String::new, since_text),
+        Value::SeenBefore(count) => match count {
+            None => String::new(),
+            Some(0) => "Never".to_owned(),
+            Some(times) => text::grouped(*times),
+        },
+    }
+}
+
+fn ip_type(ip_type: IpType) -> &'static str {
+    match ip_type {
+        IpType::Local => "Local",
+        IpType::GameServer => "Game server",
+        IpType::Relay => "Relay",
+        IpType::Vpn => "VPN",
+        IpType::Satellite => "Satellite",
+        IpType::Hosting => "Hosting",
+        IpType::Mobile => "Mobile",
+        IpType::Education => "Education",
+        IpType::Isp => "ISP",
+        IpType::Unknown => "Unknown",
+    }
+}
+
+fn minutes_and_seconds(stayed: Duration) -> String {
+    let seconds = stayed.as_secs();
+    format!(
+        "{}:{:02}",
+        seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default(),
+        seconds.checked_rem(SECONDS_PER_MINUTE).unwrap_or_default()
+    )
+}
+
+fn since_text(since: Duration) -> String {
+    match since.as_secs() {
+        0 => "now".to_owned(),
+        seconds if seconds < SECONDS_PER_MINUTE => format!("{seconds} s"),
+        seconds if seconds < SECONDS_PER_HOUR => {
+            format!(
+                "{} min",
+                seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default()
+            )
+        }
+        seconds => format!(
+            "{} h",
+            seconds.checked_div(SECONDS_PER_HOUR).unwrap_or_default()
+        ),
     }
 }

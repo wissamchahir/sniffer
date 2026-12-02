@@ -4,6 +4,7 @@ use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::replay::Replay;
 use sniffer_engine::service::StartError;
 use sniffer_engine::session::Numbers;
+use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::sniffer::{Need, Parts, Sniffer};
 use sniffer_engine::storage::read_bounded;
 #[cfg(test)]
@@ -116,6 +117,7 @@ pub(crate) struct Running {
     sniffer: Sniffer,
     watcher: Watcher,
     view: View,
+    places: PlaceColumns,
     looks: u128,
 }
 
@@ -123,6 +125,7 @@ impl Running {
     fn look(&mut self) -> bool {
         self.looks = 0;
         let view = self.watcher.look(&self.sniffer, None);
+        self.places = self.sniffer.columns();
         let is_new =
             view.revision != self.view.revision || second(view.now) != second(self.view.now);
         self.view = view;
@@ -140,10 +143,17 @@ impl Engine {
     pub(crate) fn start(launch: Result<Launch, Unstarted>) -> Self {
         let assembled = launch.and_then(|chosen| {
             let numbers = chosen.numbers()?;
-            Sniffer::assemble(chosen.parts()?, numbers).map_err(Unstarted::Failed)
+            let sniffer = Sniffer::assemble(chosen.parts()?, numbers).map_err(Unstarted::Failed)?;
+            Ok((sniffer, chosen.replay.is_some()))
         });
         match assembled {
-            Ok(sniffer) => Self::running(sniffer),
+            Ok((sniffer, is_replay)) => {
+                if is_replay {
+                    let _started =
+                        sniffer.ready(&[Need::Settled(None), Need::Started(None)], None, &|| false);
+                }
+                Self::running(sniffer)
+            }
             Err(unstarted) => Self::Unstarted(unstarted),
         }
     }
@@ -151,10 +161,12 @@ impl Engine {
     pub(crate) fn running(sniffer: Sniffer) -> Self {
         let mut watcher = Watcher::default();
         let view = watcher.look(&sniffer, None);
+        let places = sniffer.columns();
         Self::Running(Box::new(Running {
             sniffer,
             watcher,
             view,
+            places,
             looks: 0,
         }))
     }
@@ -163,6 +175,13 @@ impl Engine {
         match self {
             Self::Running(running) => Some(&running.view),
             Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn places(&self) -> PlaceColumns {
+        match self {
+            Self::Running(running) => running.places,
+            Self::Unstarted(_) | Self::Stopped => PlaceColumns::default(),
         }
     }
 
