@@ -79,6 +79,7 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - A capture that fails mid-run sends `Paused` and keeps its peers, but its state is `Failed`, so `resume` answers `NotPaused`.
   When the adapter list next changes, it reopens on its adapter if the list holds it, and otherwise pauses with reason `Adapter`.
 - A resume while the paused adapter is missing answers `NoAdapter` and keeps the capture paused.
+- `Sniffer::stop_capture()` closes the run without waiting for an answer, and the next start opens a run with an empty peer list.
 - A stop while paused closes the paused run, so the feed sends `Closed`.
 
 `DeviceChoice` and `ProcessName` narrow what counts, and a new choice applies to the packets after it and never clears the table.

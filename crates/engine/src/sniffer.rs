@@ -172,6 +172,11 @@ impl Sniffer {
         self.wait_for(ResumeAnswer::Stopped, Command::Resume)
     }
 
+    #[must_use]
+    pub fn stop_capture(&self) -> bool {
+        self.capture.has_sent(Command::Stop)
+    }
+
     fn wait_for<Answer>(
         &self,
         lost: Answer,
@@ -927,10 +932,6 @@ pub(crate) struct Queues {
 impl Sniffer {
     pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
         self.session.as_ref()
-    }
-
-    pub(crate) fn stop_capture(&self) -> bool {
-        self.capture.has_sent(Command::Stop)
     }
 
     pub(crate) fn has_flushed_capture(&self) -> bool {

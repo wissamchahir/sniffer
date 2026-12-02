@@ -32,7 +32,7 @@ A property test takes its configuration from `testing::fixed(cases)`, with a fix
   A test adapter that changes what a test waits on rings the test's `Changes`.
 - A test needing the engine ready waits through `Sniffer::ready`, as a command does, and a test that starts a capture uses `testing::has_started`.
 - A test crosses `Sniffer`'s interface and never a service's handle.
-  It stops, flushes or measures a capture with the test-only `stop_capture`, `has_flushed_capture` and `queues`, and holds a service at a point no intent reaches with `hold_storage_until_asked_to_stop` or `hold_capture_at_its_next_feed`.
+  It flushes or measures a capture with the test-only `has_flushed_capture` and `queues`, and holds a service at a point no intent reaches with `hold_storage_until_asked_to_stop` or `hold_capture_at_its_next_feed`.
 - A test of the whole engine builds it with `testing::TestEngine`, whose services run on a `ManualClock` that steps itself when every service is idle, so the clock moves only when nothing else can happen.
 | `testing::TestCapture`                            | The capture system, with scripted adapters, Npcap detection and openings           |
 | `testing::ScriptedSurvey`                         | The uplink survey                                                                  |
