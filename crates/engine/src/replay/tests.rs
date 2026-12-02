@@ -6,13 +6,17 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::adapter::ListFailure;
+use crate::adapter::{CaptureAdapter, ListFailure, Origin};
+use crate::block::Subnet;
 use crate::capture::{NpcapError, Observation};
+use crate::capturing::LoadedCapture as _;
 use crate::datagram::{AddressReading, Datagram, Direction, Ports};
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::service::{Changes, DATAGRAM_CEILING, Handle, Moment, Publisher, Service, Sink, start};
+use crate::special::Registry;
 
-use super::{COMPUTER, WINDOW, adapter, adapters, deliver};
+use super::{COMPUTER, Replay, WINDOW, adapter, adapters, deliver};
 
 const DESCRIPTION: &str = "replayed.recording";
 
@@ -171,4 +175,104 @@ fn refuses_an_adapter_whose_prefix_is_not_a_network() {
             io::ErrorKind::InvalidInput
         ))))
     ));
+}
+
+fn recorded_at(milliseconds: u64) -> Datagram {
+    Datagram {
+        time: SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_millis(
+                1_794_987_949_000_u64.saturating_add(milliseconds),
+            ))
+            .expect("a time"),
+        ..datagram()
+    }
+}
+
+fn replay_adapter() -> CaptureAdapter {
+    CaptureAdapter {
+        name: "replay".to_owned(),
+        description: DESCRIPTION.to_owned(),
+        network: Subnet::new(COMPUTER, 24).expect("a network"),
+        origin: Origin::ThisComputer,
+    }
+}
+
+fn opened(replay: &Replay, accepted: usize) -> Receiver<SystemTime> {
+    let (sender, times) = mpsc::channel();
+    let taken = AtomicUsize::new(0);
+    let batches = Sink::new(move |observations: Vec<Observation>| {
+        if taken.fetch_add(1, Ordering::AcqRel) >= accepted {
+            return false;
+        }
+        observations.into_iter().all(|observation| {
+            if let Observation::Datagram(datagram) = observation {
+                sender.send(datagram.time).is_ok()
+            } else {
+                true
+            }
+        })
+    });
+    replay
+        .open(
+            &replay_adapter(),
+            Mirroring::default(),
+            batches,
+            Arc::new(Registry::built_in()),
+        )
+        .expect("the replay opens");
+    times
+}
+
+#[test]
+fn plays_each_datagram_at_its_recorded_pace_and_dates_it_from_the_start() {
+    let replay = Replay::as_recorded(
+        DESCRIPTION.to_owned(),
+        vec![recorded_at(0), recorded_at(100), recorded_at(200)],
+    );
+    let before = SystemTime::now();
+    let started = Instant::now();
+    let times = opened(&replay, usize::MAX);
+    let received: Vec<SystemTime> = (0_u8..3)
+        .map(|_| times.recv_timeout(PATIENCE).expect("a datagram plays"))
+        .collect();
+    let took = started.elapsed();
+    let first = *received.first().expect("a first datagram");
+    let offsets: Vec<Duration> = received
+        .iter()
+        .map(|time| time.duration_since(first).expect("a later time"))
+        .collect();
+    assert_eq!(
+        offsets,
+        [
+            Duration::ZERO,
+            Duration::from_millis(100),
+            Duration::from_millis(200)
+        ]
+    );
+    assert!(first >= before, "the replay dates its datagrams from now");
+    assert!(
+        took >= Duration::from_millis(200),
+        "the replay took {took:?}"
+    );
+}
+
+#[test]
+fn a_run_opened_later_skips_what_it_missed_and_keeps_the_first_runs_clock() {
+    let replay = Replay::as_recorded(
+        DESCRIPTION.to_owned(),
+        vec![recorded_at(0), recorded_at(300)],
+    );
+    let first_run = opened(&replay, 1);
+    let first = first_run
+        .recv_timeout(PATIENCE)
+        .expect("the first datagram plays");
+    thread::sleep(Duration::from_millis(150));
+    let second_run = opened(&replay, usize::MAX);
+    let next = second_run
+        .recv_timeout(PATIENCE)
+        .expect("the second datagram plays");
+    assert_eq!(
+        next.duration_since(first).ok(),
+        Some(Duration::from_millis(300))
+    );
 }

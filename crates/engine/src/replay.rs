@@ -3,9 +3,10 @@ mod tests;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
 use crate::block::Subnet;
@@ -24,10 +25,23 @@ const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
 pub const WINDOW: u64 = DATAGRAM_CEILING / 2;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Began {
+    instant: Instant,
+    wall: SystemTime,
+}
+
+#[derive(Clone, Debug)]
+enum Pace {
+    AsTaken,
+    AsRecorded(Arc<OnceLock<Began>>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Replay {
     description: String,
     datagrams: Arc<[Datagram]>,
+    pace: Pace,
     stopping: Arc<AtomicBool>,
     settled: Arc<AtomicU64>,
 }
@@ -38,8 +52,17 @@ impl Replay {
         Self {
             description,
             datagrams: Arc::from(datagrams),
+            pace: Pace::AsTaken,
             stopping: Arc::default(),
             settled: Arc::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn as_recorded(description: String, datagrams: Vec<Datagram>) -> Self {
+        Self {
+            pace: Pace::AsRecorded(Arc::default()),
+            ..Self::new(description, datagrams)
         }
     }
 
@@ -97,9 +120,21 @@ impl LoadedCapture for Replay {
         let datagrams = Arc::clone(&self.datagrams);
         let stopping = Arc::clone(&self.stopping);
         let settled = Arc::clone(&self.settled);
+        let pace = self.pace.clone();
         thread::Builder::new()
             .name("replay".to_owned())
-            .spawn(move || deliver(&datagrams, &events, &stopping, &settled))
+            .spawn(move || match pace {
+                Pace::AsTaken => deliver(&datagrams, &events, &stopping, &settled),
+                Pace::AsRecorded(began) => {
+                    let opened = Began {
+                        instant: Instant::now(),
+                        wall: SystemTime::now(),
+                    };
+                    let first = *began.get_or_init(|| opened);
+                    let missed = opened.instant.saturating_duration_since(first.instant);
+                    deliver_as_recorded(&datagrams, &events, &stopping, first, missed);
+                }
+            })
             .map(|_| ())
             .map_err(|error| Unopened::Thread(Message::of_io(&error)))
     }
@@ -145,5 +180,35 @@ fn deliver(
             return;
         }
         offered = offered.saturating_add(1);
+    }
+}
+
+fn deliver_as_recorded(
+    datagrams: &[Datagram],
+    events: &Sink<Observation>,
+    stopping: &AtomicBool,
+    began: Began,
+    missed: Duration,
+) {
+    let Some(first) = datagrams.first().map(|datagram| datagram.time) else {
+        return;
+    };
+    for datagram in datagrams {
+        let offset = datagram.time.duration_since(first).unwrap_or_default();
+        if offset < missed {
+            continue;
+        }
+        let (Some(due), Some(time)) = (
+            began.instant.checked_add(offset),
+            began.wall.checked_add(offset),
+        ) else {
+            return;
+        };
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+        if stopping.load(Ordering::Acquire)
+            || !events.has_delivered(Observation::Datagram(Datagram { time, ..*datagram }))
+        {
+            return;
+        }
     }
 }
