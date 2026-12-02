@@ -39,6 +39,7 @@ pub(crate) enum Category {
     Alerts,
     Rules,
     Data,
+    Shortcuts,
 }
 
 impl Category {
@@ -50,6 +51,7 @@ impl Category {
             Self::Alerts => Icon::Bell,
             Self::Rules => Icon::EyeOff,
             Self::Data => Icon::Data,
+            Self::Shortcuts => Icon::Command,
         }
     }
 }
@@ -79,6 +81,7 @@ pub(crate) enum Control {
     Button(&'static str, Change),
     LineTarget,
     Rule(Rule),
+    Value(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +100,7 @@ pub(crate) struct Facts {
     pub(crate) alerts: AlertSettings,
     pub(crate) mirroring: Mirroring,
     pub(crate) rules: Vec<Rule>,
+    pub(crate) shortcuts: Vec<(String, String)>,
 }
 
 pub(crate) struct Shown<'shell> {
@@ -242,6 +246,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Button(wording::EXPORT, Change::Export),
         ),
     ]);
+    all.extend(
+        facts
+            .shortcuts
+            .iter()
+            .map(|(name, keys)| entry(Category::Shortcuts, name, "", Control::Value(keys.clone()))),
+    );
     all
 }
 
@@ -576,6 +586,7 @@ fn control(
                     .appearance(false),
             )
             .into_any_element(),
+        Control::Value(text) => value(&name, text, tokens).into_any_element(),
         Control::Rule(rule) => {
             let (id, target, is_on) = (rule.id, rule.target.clone(), rule.is_on);
             let change = if is_on {
@@ -617,6 +628,15 @@ fn control(
                 .into_any_element()
         }
     }
+}
+
+fn value(name: &SharedString, text: &str, tokens: Tokens) -> Div {
+    let selector = format!("{name} {text}");
+    div()
+        .debug_selector(|| selector)
+        .flex_none()
+        .text_color(tokens.muted)
+        .child(text.to_owned())
 }
 
 fn switch(id: ElementId, name: &SharedString, is_on: bool, tokens: Tokens) -> Stateful<Div> {

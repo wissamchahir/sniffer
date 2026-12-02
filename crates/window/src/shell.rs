@@ -4,9 +4,10 @@ use crate::choices::{Choice as _, Choices};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::menu::{self, Choice, Menu};
+use crate::palette::{self, Command, Offered};
 use crate::panel;
 use crate::parts;
-use crate::peers::{Column, Sort};
+use crate::peers::{self, Column, Sort};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
@@ -34,6 +35,7 @@ use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::SystemTime;
+use strum::VariantArray as _;
 
 #[cfg(test)]
 mod tests;
@@ -47,6 +49,7 @@ pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
 pub(crate) enum Overlay {
     Row(Menu),
     Picker(Neighbourhood),
+    Palette(usize),
 }
 
 pub(crate) struct Shell {
@@ -57,6 +60,7 @@ pub(crate) struct Shell {
     category: Category,
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
+    command_search: Entity<InputState>,
     selected: Option<IpAddr>,
     sort: Option<Sort>,
     pins: Pins,
@@ -164,6 +168,21 @@ impl Shell {
                 },
             )
             .detach();
+        let command_search = context
+            .new(|input| InputState::new(window, input).placeholder(wording::SEARCH_COMMANDS));
+        context
+            .subscribe(
+                &command_search,
+                |shell, _, event: &InputEvent, shell_context| {
+                    if matches!(event, InputEvent::Change) {
+                        if let Some(Overlay::Palette(chosen)) = &mut shell.overlay {
+                            *chosen = 0;
+                        }
+                        shell_context.notify();
+                    }
+                },
+            )
+            .detach();
         let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
             Choices::read(&sniffer.window_choices())
         });
@@ -175,6 +194,7 @@ impl Shell {
             category: Category::default(),
             settings_search,
             line_target,
+            command_search,
             selected: None,
             sort: None,
             pins: Pins::default(),
@@ -187,7 +207,204 @@ impl Shell {
             message: None,
         };
         shell.tokens().apply(shell.appearance(), context);
+        window.focus(&shell.focus, context);
         shell
+    }
+
+    fn offered(&self) -> Vec<Control> {
+        self.engine.view().map_or_else(Vec::new, |view| {
+            Control::VARIANTS
+                .iter()
+                .copied()
+                .filter(|control| {
+                    control.is_offered(&view.capture) && control.can_act(&view.capture)
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn commands(&self, context: &App) -> Vec<Command> {
+        let controls = self.offered();
+        let lists = self
+            .engine
+            .notebook()
+            .map_or_else(|_| Vec::new(), saved::list_names)
+            .into_iter()
+            .map(|name| Place::List(SharedString::from(name)))
+            .collect();
+        let offered = Offered {
+            controls: &controls,
+            has_selection: self.selected.is_some(),
+            lists,
+        };
+        palette::commands(&offered, &self.command_search.read(context).value())
+    }
+
+    pub(crate) fn open_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.overlay = Some(Overlay::Palette(0));
+        self.command_search.update(context, |input, input_context| {
+            input.set_value("", window, input_context);
+            input.focus(window, input_context);
+        });
+        context.notify();
+    }
+
+    pub(crate) fn close_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.overlay = None;
+        window.focus(&self.focus, context);
+        context.notify();
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        if matches!(self.overlay, Some(Overlay::Palette(_))) {
+            self.close_palette(window, context);
+        }
+        match command {
+            Command::Palette => self.open_palette(window, context),
+            Command::Capture(control) => self.act(control, context),
+            Command::Find => self.find(window, context),
+            Command::Copy => {
+                if let Some(address) = self.selected {
+                    context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+                }
+            }
+            Command::Source => self.open_picker(window, context),
+            Command::Import => self.choose_import(context),
+            Command::Export => self.export(context),
+            Command::Show(place) => self.choose(place, context),
+            Command::Category(category) => {
+                self.place = Place::Settings;
+                self.choose_category(category, window, context);
+            }
+        }
+        context.notify();
+    }
+
+    fn run_first(
+        &mut self,
+        wanted: [Control; 2],
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let offered = self.offered();
+        if let Some(control) = wanted.into_iter().find(|control| offered.contains(control)) {
+            self.run(Command::Capture(control), window, context);
+        }
+    }
+
+    fn find(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if matches!(
+            self.place,
+            Place::History | Place::Devices | Place::Settings
+        ) {
+            self.place = Place::Everyone;
+        }
+        self.overlay = None;
+        self.search.update(context, |input, input_context| {
+            input.focus(window, input_context);
+        });
+        context.notify();
+    }
+
+    fn order(&self, context: &App) -> Vec<IpAddr> {
+        let query = self.query(context);
+        if let Some(saved) = self.saved(&query) {
+            return saved
+                .rows()
+                .into_iter()
+                .filter_map(|row| match row {
+                    Row::Person(address) => Some(address),
+                    Row::Heading(..) => None,
+                })
+                .collect();
+        }
+        let Some(view) = self.engine.view() else {
+            return Vec::new();
+        };
+        let notebook = self.engine.notebook().ok();
+        peers::rows(&view.sightings, &self.place, self.sort, view.now)
+            .into_iter()
+            .filter_map(|index| view.sightings.rows.get(index))
+            .filter(|sighting| query.matches(sighting.address, Some(sighting), notebook))
+            .map(|sighting| sighting.address)
+            .collect()
+    }
+
+    fn step(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
+        let order = self.order(context);
+        let place = self
+            .selected
+            .and_then(|selected| order.iter().position(|address| *address == selected));
+        let next = match place {
+            None => order.first(),
+            Some(found) if is_forward => {
+                order.get(found.saturating_add(1)).or_else(|| order.last())
+            }
+            Some(found) => order.get(found.saturating_sub(1)),
+        };
+        if let Some(&address) = next {
+            self.select(address, window, context);
+        }
+    }
+
+    fn capture_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.modified() {
+            return;
+        }
+        let key = keystroke.key.as_str();
+        if let Some(Overlay::Palette(chosen)) = self.overlay {
+            let commands = self.commands(context);
+            let last = commands.len().saturating_sub(1);
+            match key {
+                "down" => self.overlay = Some(Overlay::Palette(chosen.saturating_add(1).min(last))),
+                "up" => self.overlay = Some(Overlay::Palette(chosen.saturating_sub(1))),
+                "escape" => self.close_palette(window, context),
+                "enter" => {
+                    if let Some(command) = commands.get(chosen).cloned() {
+                        self.run(command, window, context);
+                    }
+                }
+                _ => return,
+            }
+            context.stop_propagation();
+            context.notify();
+            return;
+        }
+        let is_typing = !self.focus.is_focused(window);
+        match key {
+            "escape" => self.escape(is_typing, window, context),
+            "down" | "up" if !is_typing && self.overlay.is_none() && self.import.is_none() => {
+                self.step(key == "down", window, context);
+            }
+            _ => return,
+        }
+        context.stop_propagation();
+    }
+
+    fn escape(&mut self, is_typing: bool, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.import.is_some() {
+            self.cancel_import(context);
+        } else if self.overlay.is_some() {
+            self.close_overlay(context);
+        } else if is_typing {
+            window.focus(&self.focus, context);
+        } else if self.place == Place::Settings {
+            self.leave_settings(context);
+        } else if self.selected.is_some() {
+            self.close_details(window, context);
+        }
+        context.notify();
     }
 
     fn appearance(&self) -> Appearance {
@@ -217,6 +434,7 @@ impl Shell {
         let Some(sniffer) = self.engine.sniffer() else {
             return Facts {
                 choices: self.choices,
+                shortcuts: palette::shortcuts(),
                 ..Facts::default()
             };
         };
@@ -227,6 +445,7 @@ impl Shell {
             alerts: sniffer.alert_settings(),
             mirroring: sniffer.mirroring(),
             rules: sniffer.rules().unwrap_or_default(),
+            shortcuts: palette::shortcuts(),
         }
     }
 
@@ -726,24 +945,6 @@ impl Shell {
         context.notify();
     }
 
-    fn press(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        context: &mut Context<'_, Self>,
-    ) {
-        if event.keystroke.key != "escape" {
-            return;
-        }
-        if self.import.is_some() {
-            self.cancel_import(context);
-        } else if self.overlay.is_some() {
-            self.close_overlay(context);
-        } else if self.selected.is_some() {
-            self.close_details(window, context);
-        }
-    }
-
     pub(crate) fn start_divider(&mut self, context: &mut Context<'_, Self>) {
         self.pins.start_divider();
         context.notify();
@@ -957,6 +1158,10 @@ impl Shell {
         self.selected
     }
 
+    pub(crate) fn place(&self) -> &Place {
+        &self.place
+    }
+
     pub(crate) fn window_choices(&self) -> Choices {
         self.choices
     }
@@ -1101,6 +1306,14 @@ impl Render for Shell {
             Overlay::Row(shown) => {
                 menu::layer(*shown, self.choices(shown.address), tokens, context)
             }
+            Overlay::Palette(chosen) => palette::layer(
+                &self.commands(context),
+                *chosen,
+                &self.command_search,
+                tokens,
+                icon_side,
+                context,
+            ),
             Overlay::Picker(neighbourhood) => menu::popover(
                 self.source_area
                     .get()
@@ -1117,7 +1330,55 @@ impl Render for Shell {
         });
         div()
             .track_focus(&self.focus)
-            .on_key_down(context.listener(Self::press))
+            .capture_key_down(context.listener(Self::capture_key))
+            .on_action(context.listener(
+                |shell, _: &palette::ShowPalette, action_window, shell_context| {
+                    shell.run(Command::Palette, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ShowSettings, action_window, shell_context| {
+                    shell.run(Command::Show(Place::Settings), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::FindPeer, action_window, shell_context| {
+                    shell.run(Command::Find, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::CopyAddress, action_window, shell_context| {
+                    shell.run(Command::Copy, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ImportNotebook, action_window, shell_context| {
+                    shell.run(Command::Import, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ExportNotebook, action_window, shell_context| {
+                    shell.run(Command::Export, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ToggleCapture, action_window, shell_context| {
+                    shell.run_first(
+                        [Control::Start, Control::Stop],
+                        action_window,
+                        shell_context,
+                    );
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::PauseCapture, action_window, shell_context| {
+                    shell.run_first(
+                        [Control::Pause, Control::Resume],
+                        action_window,
+                        shell_context,
+                    );
+                },
+            ))
             .relative()
             .children(menu_layer)
             .children(import_layer)

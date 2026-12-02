@@ -1,0 +1,217 @@
+use super::{Command, Keys, Offered, System, commands};
+use crate::engine::Control;
+use crate::settings::Category;
+use crate::sidebar::Place;
+use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, open_on};
+use gpui::{TestAppContext, VisualTestContext};
+use sniffer_engine::testing::{Scratch, TestCapture};
+use std::net::{IpAddr, Ipv4Addr};
+
+const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const START_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Start capture \u{2318}E"
+} else {
+    "Keys Start capture Ctrl+E"
+};
+const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
+    "Command palette \u{21E7}\u{2318}P"
+} else {
+    "Command palette Ctrl+Shift+P"
+};
+const PAUSE_KEYS: &str = if cfg!(target_os = "macos") {
+    "Pause or resume capture \u{21E7}\u{2318}E"
+} else {
+    "Pause or resume capture Ctrl+Shift+E"
+};
+
+fn press(window: &mut VisualTestContext, keys: Keys) {
+    window.simulate_keystrokes(keys.binding(System::CURRENT));
+    window.run_until_parked();
+}
+
+fn key(window: &mut VisualTestContext, name: &str) {
+    window.simulate_keystrokes(name);
+    window.run_until_parked();
+}
+
+#[test]
+fn each_system_writes_a_shortcut_its_own_way() {
+    let shown = |keys: Keys| (keys.shown(System::Mac), keys.shown(System::Windows));
+    assert_eq!(
+        shown(Keys::Palette),
+        ("\u{21E7}\u{2318}P".to_owned(), "Ctrl+Shift+P".to_owned())
+    );
+    assert_eq!(
+        shown(Keys::Find),
+        ("\u{2318}F".to_owned(), "Ctrl+F".to_owned())
+    );
+    assert_eq!(
+        shown(Keys::Settings),
+        ("\u{2318},".to_owned(), "Ctrl+,".to_owned())
+    );
+    assert_eq!(
+        (
+            Keys::Pause.binding(System::Mac),
+            Keys::Pause.binding(System::Windows)
+        ),
+        ("cmd-shift-e", "ctrl-shift-e")
+    );
+}
+
+#[test]
+fn the_palette_offers_only_what_applies_and_every_word_must_match() {
+    let offered = |has_selection| Offered {
+        controls: &[Control::Pause, Control::Stop],
+        has_selection,
+        lists: vec![Place::List("Friends".into())],
+    };
+    assert_eq!(
+        commands(&offered(false), "capture"),
+        [
+            Command::Capture(Control::Pause),
+            Command::Capture(Control::Stop),
+            Command::Category(Category::Capture)
+        ]
+    );
+    assert_eq!(commands(&offered(false), "copy"), []);
+    assert_eq!(commands(&offered(true), "COPY"), [Command::Copy]);
+    assert_eq!(
+        commands(&offered(false), "show friends"),
+        [Command::Show(Place::List("Friends".into()))]
+    );
+    assert_eq!(commands(&offered(false), "zzz"), []);
+}
+
+#[gpui::test]
+fn the_shortcut_opens_the_palette_where_arrows_and_enter_run_a_command(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    assert!(is_drawn(window, "Command Start capture"));
+    assert!(is_drawn(window, START_KEYS));
+    window.simulate_input("open");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Command Start capture"));
+    assert!(is_drawn(window, "Command Open History"));
+    key(window, "down");
+    key(window, "enter");
+    assert!(!is_drawn(window, "Command Open History"));
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Devices
+    );
+    press(window, Keys::Palette);
+    window.simulate_input("zzz");
+    window.run_until_parked();
+    assert!(is_drawn(window, "No commands match."));
+    key(window, "escape");
+    assert!(!is_drawn(window, "No commands match."));
+}
+
+#[gpui::test]
+fn the_capture_shortcuts_start_pause_resume_and_stop(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Capture);
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    press(window, Keys::Pause);
+    assert!(is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
+    press(window, Keys::Pause);
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+}
+
+#[gpui::test]
+fn arrows_move_the_selection_and_escape_closes_the_details(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
+    let selected =
+        |drawn: &mut VisualTestContext| shell.read_with(drawn, |view, _| view.selected());
+    key(window, "down");
+    let first = selected(window).expect("a row is selected");
+    key(window, "down");
+    let second = selected(window).expect("a row is selected");
+    assert_ne!(first, second);
+    assert!([GOOGLE, QUAD].contains(&first) && [GOOGLE, QUAD].contains(&second));
+    key(window, "down");
+    assert_eq!(
+        selected(window),
+        Some(second),
+        "the last row stays selected"
+    );
+    key(window, "up");
+    assert_eq!(selected(window), Some(first));
+    key(window, "escape");
+    assert_eq!(selected(window), None);
+}
+
+#[gpui::test]
+fn the_find_shortcut_types_into_the_search_box(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
+    click(window, "History");
+    press(window, Keys::Find);
+    window.simulate_input("9.9.9");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Address of 9.9.9.9: 9.9.9.9"));
+    assert!(!is_drawn(window, "Address of 8.8.8.8: 8.8.8.8"));
+}
+
+#[gpui::test]
+fn settings_list_each_shortcut_as_this_system_writes_it(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Settings);
+    click(window, "Shortcuts");
+    assert!(is_drawn(window, PALETTE_KEYS));
+    assert!(is_drawn(window, PAUSE_KEYS));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
+    let _opened = open_on(app, engine(TestCapture::opened()));
+    let menus = app
+        .update(|opened| opened.get_menus())
+        .expect("the menus are set");
+    let named: Vec<(String, Vec<String>)> = menus
+        .iter()
+        .map(|menu| {
+            let items = menu
+                .items
+                .iter()
+                .map(|item| match item {
+                    gpui::OwnedMenuItem::Action { name, .. } => name.clone(),
+                    gpui::OwnedMenuItem::Separator => "-".to_owned(),
+                    gpui::OwnedMenuItem::Submenu(_) | gpui::OwnedMenuItem::SystemMenu(_) => {
+                        "other".to_owned()
+                    }
+                })
+                .collect();
+            (menu.name.to_string(), items)
+        })
+        .collect();
+    let expected = [
+        ("Sniffer", vec!["Settings\u{2026}", "-", "Quit Sniffer"]),
+        (
+            "File",
+            vec!["Import Saved People\u{2026}", "Export Saved People\u{2026}"],
+        ),
+        (
+            "Capture",
+            vec!["Start or Stop Capture", "Pause or Resume Capture"],
+        ),
+        ("Edit", vec!["Copy Address", "Find Peer"]),
+        ("View", vec!["Command Palette\u{2026}"]),
+    ]
+    .map(|(name, items)| {
+        (
+            name.to_owned(),
+            items.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(named, expected);
+}

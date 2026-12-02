@@ -1,0 +1,314 @@
+mod action;
+
+use crate::assets::Icon;
+use crate::engine::Control;
+use crate::settings::Category;
+use crate::shell::Shell;
+use crate::sidebar::Place;
+use crate::tokens::{self, Tokens};
+use crate::wording;
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, KeyBinding, Menu, MenuItem, MouseButton, Role,
+    deferred, div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputState};
+use strum::VariantArray as _;
+
+pub(crate) use action::{
+    CopyAddress, ExportNotebook, FindPeer, ImportNotebook, PauseCapture, Quit, ShowPalette,
+    ShowSettings, ToggleCapture,
+};
+
+#[cfg(test)]
+mod tests;
+
+const PANEL_WIDTH: f32 = 520.0;
+const PANEL_TOP: f32 = 96.0;
+const ROWS_HEIGHT: f32 = 384.0;
+const ROW_HEIGHT: f32 = 32.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum System {
+    Mac,
+    Windows,
+}
+
+impl System {
+    pub(crate) const CURRENT: Self = if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::Windows
+    };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    Palette,
+    Capture(Control),
+    Find,
+    Copy,
+    Source,
+    Import,
+    Export,
+    Show(Place),
+    Category(Category),
+}
+
+pub(crate) struct Offered<'shell> {
+    pub(crate) controls: &'shell [Control],
+    pub(crate) has_selection: bool,
+    pub(crate) lists: Vec<Place>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keys {
+    Palette,
+    Settings,
+    Find,
+    Capture,
+    Pause,
+    Copy,
+}
+
+impl Command {
+    pub(crate) fn keys(&self) -> Option<Keys> {
+        match self {
+            Self::Palette => Some(Keys::Palette),
+            Self::Capture(Control::Start | Control::Stop) => Some(Keys::Capture),
+            Self::Capture(Control::Pause | Control::Resume) => Some(Keys::Pause),
+            Self::Find => Some(Keys::Find),
+            Self::Copy => Some(Keys::Copy),
+            Self::Show(Place::Settings) => Some(Keys::Settings),
+            Self::Source | Self::Import | Self::Export | Self::Show(_) | Self::Category(_) => None,
+        }
+    }
+}
+
+impl Keys {
+    pub(crate) fn binding(self, system: System) -> &'static str {
+        match (self, system) {
+            (Self::Palette, System::Mac) => "cmd-shift-p",
+            (Self::Palette, System::Windows) => "ctrl-shift-p",
+            (Self::Settings, System::Mac) => "cmd-,",
+            (Self::Settings, System::Windows) => "ctrl-,",
+            (Self::Find, System::Mac) => "cmd-f",
+            (Self::Find, System::Windows) => "ctrl-f",
+            (Self::Capture, System::Mac) => "cmd-e",
+            (Self::Capture, System::Windows) => "ctrl-e",
+            (Self::Pause, System::Mac) => "cmd-shift-e",
+            (Self::Pause, System::Windows) => "ctrl-shift-e",
+            (Self::Copy, System::Mac) => "cmd-c",
+            (Self::Copy, System::Windows) => "ctrl-c",
+        }
+    }
+
+    pub(crate) fn shown(self, system: System) -> String {
+        let (key, has_shift) = match self {
+            Self::Palette => ("P", true),
+            Self::Settings => (",", false),
+            Self::Find => ("F", false),
+            Self::Capture => ("E", false),
+            Self::Pause => ("E", true),
+            Self::Copy => ("C", false),
+        };
+        match (system, has_shift) {
+            (System::Mac, false) => format!("\u{2318}{key}"),
+            (System::Mac, true) => format!("\u{21E7}\u{2318}{key}"),
+            (System::Windows, false) => format!("Ctrl+{key}"),
+            (System::Windows, true) => format!("Ctrl+Shift+{key}"),
+        }
+    }
+}
+
+pub(crate) fn bind(app: &mut App) {
+    let binding = |keys: Keys| keys.binding(System::CURRENT);
+    app.bind_keys([
+        KeyBinding::new(binding(Keys::Palette), ShowPalette, None),
+        KeyBinding::new(binding(Keys::Settings), ShowSettings, None),
+        KeyBinding::new(binding(Keys::Find), FindPeer, None),
+        KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
+        KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
+        KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
+    ]);
+    if System::CURRENT == System::Mac {
+        app.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        app.on_action(|_: &Quit, application| application.quit());
+        app.set_menus([
+            Menu::new(wording::NAME).items([
+                MenuItem::action(wording::MENU_SETTINGS, ShowSettings),
+                MenuItem::separator(),
+                MenuItem::action(wording::MENU_QUIT, Quit),
+            ]),
+            Menu::new(wording::MENU_FILE).items([
+                MenuItem::action(wording::MENU_IMPORT, ImportNotebook),
+                MenuItem::action(wording::MENU_EXPORT, ExportNotebook),
+            ]),
+            Menu::new(wording::MENU_CAPTURE).items([
+                MenuItem::action(wording::MENU_START_OR_STOP, ToggleCapture),
+                MenuItem::action(wording::MENU_PAUSE_OR_RESUME, PauseCapture),
+            ]),
+            Menu::new(wording::MENU_EDIT).items([
+                MenuItem::action(wording::MENU_COPY_ADDRESS, CopyAddress),
+                MenuItem::action(wording::MENU_FIND_PEER, FindPeer),
+            ]),
+            Menu::new(wording::MENU_VIEW)
+                .items([MenuItem::action(wording::MENU_PALETTE, ShowPalette)]),
+        ]);
+    }
+}
+
+pub(crate) fn shortcuts() -> Vec<(String, String)> {
+    [
+        Command::Palette,
+        Command::Show(Place::Settings),
+        Command::Find,
+        Command::Capture(Control::Start),
+        Command::Capture(Control::Pause),
+        Command::Copy,
+    ]
+    .iter()
+    .filter_map(|command| {
+        let keys = command.keys()?;
+        Some((wording::shortcut_for(command), keys.shown(System::CURRENT)))
+    })
+    .collect()
+}
+
+pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let places = [
+        Place::Everyone,
+        Place::Joined,
+        Place::Left,
+        Place::NoDirectLink,
+        Place::Services,
+        Place::Hidden,
+        Place::AllSaved,
+    ]
+    .into_iter()
+    .chain(offered.lists.iter().cloned())
+    .chain([Place::History, Place::Devices, Place::Settings]);
+    offered
+        .controls
+        .iter()
+        .copied()
+        .map(Command::Capture)
+        .chain([Command::Find])
+        .chain(offered.has_selection.then_some(Command::Copy))
+        .chain([Command::Source, Command::Import, Command::Export])
+        .chain(places.map(Command::Show))
+        .chain(Category::VARIANTS.iter().copied().map(Command::Category))
+        .filter(|command| {
+            let name = wording::command(command).to_lowercase();
+            words.iter().all(|word| name.contains(word.as_str()))
+        })
+        .collect()
+}
+
+pub(crate) fn layer(
+    commands: &[Command],
+    chosen: usize,
+    search: &Entity<InputState>,
+    tokens: Tokens,
+    icon_side: f32,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let rows = commands.iter().zip(0_u64..).map(|(command, order)| {
+        let name = wording::command(command);
+        let is_on = usize::try_from(order).is_ok_and(|place| place == chosen);
+        let hint = command
+            .keys()
+            .map_or_else(String::new, |keys| keys.shown(System::CURRENT));
+        let selector = format!("Command {name}");
+        let hint_selector = format!("Keys {name} {hint}");
+        let run = command.clone();
+        div()
+            .id(ElementId::NamedInteger("command".into(), order))
+            .debug_selector(|| selector)
+            .role(Role::MenuItem)
+            .aria_label(name.clone())
+            .aria_selected(is_on)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ROW_HEIGHT))
+            .px(px(tokens::HEADER_INSET))
+            .cursor_pointer()
+            .when(is_on, |row| row.bg(tokens.selected).text_color(tokens.text))
+            .when(!is_on, |row| row.hover(move |style| style.bg(tokens.hover)))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(
+                div()
+                    .debug_selector(|| hint_selector)
+                    .text_size(px(tokens::HEADING_SIZE))
+                    .text_color(tokens.muted)
+                    .child(hint),
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.run(run.clone(), window, shell_context);
+            }))
+    });
+    let panel = div()
+        .id("palette")
+        .role(Role::Dialog)
+        .aria_label(wording::PALETTE)
+        .occlude()
+        .flex()
+        .flex_col()
+        .w(px(PANEL_WIDTH))
+        .bg(tokens.background)
+        .border_1()
+        .border_color(tokens.rule)
+        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+        .child(
+            div()
+                .debug_selector(|| format!("Field {}", wording::SEARCH_COMMANDS))
+                .flex_none()
+                .p(px(tokens::FACT_INSET))
+                .border_b_1()
+                .border_color(tokens.rule)
+                .child(
+                    Input::new(search)
+                        .aria_label(wording::SEARCH_COMMANDS)
+                        .appearance(false)
+                        .prefix(Icon::Search.draw(tokens.faint, icon_side)),
+                ),
+        )
+        .child(
+            div()
+                .id("palette-rows")
+                .flex()
+                .flex_col()
+                .max_h(px(ROWS_HEIGHT))
+                .overflow_y_scroll()
+                .children(rows)
+                .when(commands.is_empty(), |list| {
+                    list.child(
+                        div()
+                            .debug_selector(|| wording::NO_COMMANDS_MATCH.to_owned())
+                            .p(px(tokens::HEADER_INSET))
+                            .text_color(tokens.muted)
+                            .child(wording::NO_COMMANDS_MATCH),
+                    )
+                }),
+        );
+    let shade = div()
+        .id("palette-shade")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(px(PANEL_TOP))
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, _, window, shell_context| {
+                shell.close_palette(window, shell_context);
+            }),
+        )
+        .child(panel);
+    deferred(shade).with_priority(3).into_any_element()
+}

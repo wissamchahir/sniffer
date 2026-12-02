@@ -10,6 +10,7 @@ mod choices;
 mod details;
 mod engine;
 mod menu;
+mod palette;
 mod panel;
 mod parts;
 mod peers;
@@ -38,6 +39,7 @@ use std::env;
 
 fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
     gpui_component::init(app);
+    palette::bind(app);
     app.text_system().add_fonts(tokens::fonts())?;
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
     let options = WindowOptions {

@@ -2,10 +2,12 @@ use crate::choices::{Rows, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::menu::Choice;
+use crate::palette::Command;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
 use crate::settings::Category;
+use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Outcome, Unread};
 use sniffer_engine::adapter::{Origin, Sharing};
@@ -112,6 +114,23 @@ pub(crate) const NO_AUTOMATIC_ADAPTER: &str = "Finds no adapter to pick";
 pub(crate) const ADAPTER_AND_DEVICE: &str = "Adapter and device";
 pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
     "Sets the adapter that the next capture opens and the device whose packets count.";
+
+pub(crate) const PALETTE: &str = "Command palette";
+pub(crate) const SEARCH_COMMANDS: &str = "Search commands";
+pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
+pub(crate) const MENU_SETTINGS: &str = "Settings\u{2026}";
+pub(crate) const MENU_QUIT: &str = "Quit Sniffer";
+pub(crate) const MENU_FILE: &str = "File";
+pub(crate) const MENU_IMPORT: &str = "Import Saved People\u{2026}";
+pub(crate) const MENU_EXPORT: &str = "Export Saved People\u{2026}";
+pub(crate) const MENU_CAPTURE: &str = "Capture";
+pub(crate) const MENU_START_OR_STOP: &str = "Start or Stop Capture";
+pub(crate) const MENU_PAUSE_OR_RESUME: &str = "Pause or Resume Capture";
+pub(crate) const MENU_EDIT: &str = "Edit";
+pub(crate) const MENU_COPY_ADDRESS: &str = "Copy Address";
+pub(crate) const MENU_FIND_PEER: &str = "Find Peer";
+pub(crate) const MENU_VIEW: &str = "View";
+pub(crate) const MENU_PALETTE: &str = "Command Palette\u{2026}";
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -561,6 +580,7 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Alerts => "Alerts",
         Category::Rules => "Hide rules",
         Category::Data => "Data",
+        Category::Shortcuts => "Shortcuts",
     }
 }
 
@@ -700,4 +720,36 @@ pub(crate) fn chosen(is_on: bool) -> &'static str {
 
 pub(crate) fn next_adapter(name: &str) -> String {
     format!("Sniffer opens {name} when the next capture starts.")
+}
+
+pub(crate) fn command(command: &Command) -> String {
+    match command {
+        Command::Palette => PALETTE.to_owned(),
+        Command::Capture(chosen) => format!("{} capture", control(*chosen)),
+        Command::Find => "Find a peer".to_owned(),
+        Command::Copy => COPY_ADDRESS.to_owned(),
+        Command::Source => "Choose adapter and device".to_owned(),
+        Command::Import => IMPORT_TITLE.to_owned(),
+        Command::Export => EXPORT_TITLE.to_owned(),
+        Command::Show(place @ (Place::History | Place::Devices | Place::Settings)) => {
+            format!("Open {}", place.name())
+        }
+        Command::Show(place) => format!("Show {}", place.name()),
+        Command::Category(chosen) => format!("{} settings", category(*chosen)),
+    }
+}
+
+pub(crate) fn shortcut_for(command: &Command) -> String {
+    match command {
+        Command::Capture(Control::Start | Control::Stop) => "Start or stop capture".to_owned(),
+        Command::Capture(Control::Pause | Control::Resume) => "Pause or resume capture".to_owned(),
+        Command::Palette
+        | Command::Find
+        | Command::Copy
+        | Command::Source
+        | Command::Import
+        | Command::Export
+        | Command::Show(_)
+        | Command::Category(_) => self::command(command),
+    }
 }
