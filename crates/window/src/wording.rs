@@ -458,7 +458,7 @@ pub(crate) fn arrange(arrange: Arrange) -> &'static str {
     }
 }
 
-pub(crate) fn list_color(color: ListColor) -> &'static str {
+fn list_color(color: ListColor) -> &'static str {
     match color {
         ListColor::Blue => "Blue",
         ListColor::Amber => "Amber",

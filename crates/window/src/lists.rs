@@ -98,7 +98,7 @@ pub(crate) fn arrange_layer(
         .zip(0_u64..)
         .map(|(&swatch, order)| {
             let chosen = list.clone();
-            let name = wording::list_color(swatch);
+            let name = wording::arrange(Arrange::Color(swatch));
             let is_on = color == Some(swatch);
             div()
                 .id(ElementId::NamedInteger("list-color".into(), order))
