@@ -272,13 +272,20 @@ impl Engine {
         }
     }
 
-    pub(crate) fn hide(&mut self, address: IpAddr) -> Result<Vec<Outcome>, HideError> {
+    pub(crate) fn hide(&mut self, target: Target) -> Result<Vec<Outcome>, HideError> {
         let Self::Running(running) = self else {
             return Err(HideError::Unsaved(Problem::Stopped));
         };
-        let hidden = running.sniffer.hide(vec![Target::Address(address)], &[]);
+        let hidden = running.sniffer.hide(vec![target], &[]);
         running.look();
         hidden
+    }
+
+    pub(crate) fn sniffer(&self) -> Option<&Sniffer> {
+        match self {
+            Self::Running(running) => Some(&running.sniffer),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
     }
 
     pub(crate) fn unstarted(&self) -> Option<&Unstarted> {
@@ -338,13 +345,6 @@ impl Engine {
 
 #[cfg(test)]
 impl Engine {
-    pub(crate) fn sniffer(&self) -> Option<&Sniffer> {
-        match self {
-            Self::Running(running) => Some(&running.sniffer),
-            Self::Unstarted(_) | Self::Stopped => None,
-        }
-    }
-
     pub(crate) fn wait_for(&mut self, is_done: impl Fn(&Snapshot) -> bool) -> bool {
         let Self::Running(running) = self else {
             return false;

@@ -1,0 +1,211 @@
+use super::{Category, Facts, entries, found};
+use crate::tests::{click, engine_keeping, is_drawn, open_on, refresh};
+use crate::tokens::{Accent, Appearance};
+use gpui::{TestAppContext, VisualTestContext};
+use gpui_component::{Theme, ThemeMode};
+use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::hiding::Target;
+use sniffer_engine::setting::{PlaceColumn, WindowWord};
+use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
+
+fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
+    click(window, field);
+    window.simulate_keystrokes(&["backspace"; 24].join(" "));
+    window.simulate_input(text);
+    window.run_until_parked();
+}
+
+fn mode(window: &mut VisualTestContext) -> ThemeMode {
+    window.update(|_, app| Theme::global(app).mode)
+}
+
+#[test]
+fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category() {
+    let all = entries(&Facts::default());
+    let names = |found: Vec<super::Entry>| -> Vec<String> {
+        found
+            .into_iter()
+            .map(|entry| entry.name.to_string())
+            .collect()
+    };
+    assert_eq!(
+        names(found(all.clone(), Category::Appearance, "")),
+        ["Theme", "Color"]
+    );
+    assert_eq!(
+        names(found(all.clone(), Category::Capture, "  ")),
+        ["Look up peers", "Port mirroring", "Line target"]
+    );
+    assert_eq!(
+        names(found(all.clone(), Category::Appearance, "downloads city")),
+        ["City", "Region", "Time zone"]
+    );
+    assert_eq!(
+        names(found(all.clone(), Category::Appearance, "ALERTS listed")),
+        ["Listed peer", "Listed peer returns"]
+    );
+    assert!(found(all, Category::Data, "zzz").is_empty());
+}
+
+#[gpui::test]
+fn settings_open_on_appearance_and_go_back_to_the_peers(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    assert!(is_drawn(window, "Title Appearance"));
+    assert!(is_drawn(
+        window,
+        "Sets a light or dark theme. System matches the system\u{2019}s theme."
+    ));
+    assert!(is_drawn(window, "Color Ultramarine"));
+    assert!(!is_drawn(window, "Everyone"));
+    click(window, "Capture");
+    assert!(is_drawn(window, "Title Capture"));
+    assert!(is_drawn(window, "Setting Look up peers"));
+    assert!(!is_drawn(window, "Setting Theme"));
+    click(window, "Back");
+    assert!(is_drawn(window, "Everyone"));
+    assert!(is_drawn(window, "Ready to capture"));
+}
+
+#[gpui::test]
+fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(mode(window), ThemeMode::Light);
+    click(window, "Settings");
+    click(window, "Theme Dark");
+    click(window, "Color Ember");
+    assert_eq!(mode(window), ThemeMode::Dark);
+    shell.update(window, |view, view_context| {
+        view.follow(Appearance::Light, view_context);
+    });
+    assert_eq!(mode(window), ThemeMode::Dark);
+    let saved = shell.update(window, |view, _| {
+        let choices = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices();
+        view.engine_mut().stop();
+        choices
+    });
+    let word = |text| WindowWord::parse(text).expect("a word");
+    assert_eq!(
+        saved,
+        BTreeMap::from([
+            (word("accent"), word("ember")),
+            (word("theme"), word("dark"))
+        ])
+    );
+    let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(mode(again), ThemeMode::Dark);
+    let accent = reopened.read_with(again, |view, _| view.window_choices().accent);
+    assert_eq!(accent, Accent::Ember);
+}
+
+#[gpui::test]
+fn searching_settings_shows_matches_from_every_category_or_says_none_match(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    type_into(window, "Field Search settings", "city");
+    assert!(is_drawn(window, "Title Search results"));
+    assert!(is_drawn(window, "Setting City"));
+    assert!(is_drawn(window, "Setting Region"));
+    assert!(!is_drawn(window, "Setting Theme"));
+    type_into(window, "Field Search settings", "zzz");
+    assert!(is_drawn(window, "No settings match."));
+    click(window, "Alerts");
+    assert!(is_drawn(window, "Title Alerts"));
+    assert!(is_drawn(window, "Setting New peer"));
+}
+
+#[gpui::test]
+fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Capture");
+    click(window, "Look up peers On");
+    assert!(is_drawn(window, "Look up peers Off"));
+    click(window, "Table");
+    click(window, "City Off");
+    assert!(is_drawn(window, "City On"));
+    click(window, "Alerts");
+    click(window, "Line loss Off");
+    assert!(is_drawn(window, "Line loss On"));
+    assert!(is_drawn(
+        window,
+        "sniffer watch notifies you when your line starts losing packets. This window doesn\u{2019}t raise notifications."
+    ));
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert!(!sniffer.is_lookups_enabled());
+        assert!(sniffer.columns().is_shown(PlaceColumn::City));
+        assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
+        assert!(!sniffer.alert_settings().is_enabled(AlertKind::NewPeer));
+    });
+}
+
+#[gpui::test]
+fn the_line_target_saves_an_address_and_refuses_anything_else(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Capture");
+    type_into(window, "Field Line target", "quad9");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Sniffer didn\u{2019}t save the line target, because \u{201C}quad9\u{201D} isn\u{2019}t an IPv4 or IPv6 address. Type an address such as 1.1.1.1."
+    ));
+    type_into(window, "Field Line target", "9.9.9.9");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let target = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .line_target()
+    });
+    assert_eq!(target, IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)));
+}
+
+#[gpui::test]
+fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Hide rules");
+    assert!(is_drawn(
+        window,
+        "There are no hide rules. To add one, right-click a peer and select Hide."
+    ));
+    shell.update(window, |view, _| {
+        assert!(
+            view.engine_mut()
+                .hide(Target::Address(FRIEND.into()))
+                .is_ok()
+        );
+    });
+    refresh(&shell, window);
+    assert!(is_drawn(window, "Setting Address 203.0.113.7"));
+    assert!(is_drawn(window, "Rule 1"));
+    click(window, "Address 203.0.113.7 On");
+    assert!(is_drawn(window, "Address 203.0.113.7 Off"));
+    click(window, "Address 203.0.113.7 Off");
+    assert!(is_drawn(window, "Address 203.0.113.7 On"));
+    click(window, "Delete Address 203.0.113.7");
+    assert!(is_drawn(
+        window,
+        "There are no hide rules. To add one, right-click a peer and select Hide."
+    ));
+}

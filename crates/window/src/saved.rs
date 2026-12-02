@@ -75,6 +75,7 @@ pub(crate) struct Saved<'shell> {
     pub(crate) list: Option<&'shell str>,
     pub(crate) has_city: bool,
     pub(crate) query: &'shell Query,
+    pub(crate) row_height: f32,
 }
 
 impl Saved<'_> {
@@ -307,7 +308,7 @@ pub(crate) fn row(
         .flex_none()
         .items_center()
         .w_full()
-        .h(px(ROW_HEIGHT))
+        .h(px(saved.row_height))
         .border_b_1()
         .border_color(tokens.rule);
     match row {

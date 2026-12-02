@@ -6,6 +6,7 @@
 
 mod assets;
 mod bar;
+mod choices;
 mod details;
 mod engine;
 mod menu;
@@ -14,6 +15,7 @@ mod parts;
 mod peers;
 mod saved;
 mod search;
+mod settings;
 mod shell;
 mod sidebar;
 mod table;

@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::bar;
+use crate::choices::{Choice as _, Choices};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::menu::{self, Choice, Menu};
@@ -8,9 +9,10 @@ use crate::parts;
 use crate::peers::{Column, Sort};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
+use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
-use crate::tokens::{self, Accent, Appearance, Tokens};
+use crate::tokens::{self, Appearance, Tokens};
 use crate::transfer::{self, Import, Preview};
 use crate::wording;
 use gpui::{
@@ -19,9 +21,10 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use sniffer_engine::setting::PlaceColumn;
+use sniffer_engine::hiding::Target;
+use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::storage::{
-    Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, SavedFile,
+    Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, Problem, SavedFile, SettingValue,
 };
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -36,9 +39,12 @@ const TABLE_LEFT: f32 = tokens::SIDEBAR_WIDTH + PANEL_BORDERS / 2.0;
 
 pub(crate) struct Shell {
     engine: Engine,
-    appearance: Appearance,
-    accent: Accent,
+    system: Appearance,
+    choices: Choices,
     place: Place,
+    category: Category,
+    settings_search: Entity<InputState>,
+    line_target: Entity<InputState>,
     selected: Option<IpAddr>,
     sort: Option<Sort>,
     pins: Pins,
@@ -114,11 +120,48 @@ impl Shell {
                 }
             })
             .detach();
+        let settings_search = context
+            .new(|input| InputState::new(window, input).placeholder(wording::SEARCH_SETTINGS));
+        context
+            .subscribe(
+                &settings_search,
+                |_, _, event: &InputEvent, shell_context| {
+                    if matches!(event, InputEvent::Change) {
+                        shell_context.notify();
+                    }
+                },
+            )
+            .detach();
+        let target = engine
+            .sniffer()
+            .map_or_else(String::new, |sniffer| sniffer.line_target().to_string());
+        let line_target = context.new(|input| {
+            InputState::new(window, input)
+                .placeholder(Setting::LineTarget.default_text())
+                .default_value(target)
+        });
+        context
+            .subscribe_in(
+                &line_target,
+                window,
+                |shell, _, event: &InputEvent, _, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        shell.save_line_target(shell_context);
+                    }
+                },
+            )
+            .detach();
+        let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
+            Choices::read(&sniffer.window_choices())
+        });
         let shell = Self {
             engine,
-            appearance: Appearance::of(window.appearance()),
-            accent: Accent::default(),
+            system: Appearance::of(window.appearance()),
+            choices,
             place: Place::Everyone,
+            category: Category::default(),
+            settings_search,
+            line_target,
             selected: None,
             sort: None,
             pins: Pins::default(),
@@ -129,8 +172,134 @@ impl Shell {
             import: None,
             message: None,
         };
-        shell.tokens().apply(shell.appearance, context);
+        shell.tokens().apply(shell.appearance(), context);
         shell
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.choices.theme.appearance(self.system)
+    }
+
+    pub(crate) fn leave_settings(&mut self, context: &mut Context<'_, Self>) {
+        self.place = Place::Everyone;
+        context.notify();
+    }
+
+    pub(crate) fn choose_category(
+        &mut self,
+        category: Category,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.category = category;
+        self.settings_search
+            .update(context, |input, input_context| {
+                input.set_value("", window, input_context);
+            });
+        context.notify();
+    }
+
+    fn facts(&self) -> Facts {
+        let Some(sniffer) = self.engine.sniffer() else {
+            return Facts {
+                choices: self.choices,
+                ..Facts::default()
+            };
+        };
+        Facts {
+            choices: self.choices,
+            is_lookups_enabled: sniffer.is_lookups_enabled(),
+            places: sniffer.columns(),
+            alerts: sniffer.alert_settings(),
+            mirroring: sniffer.mirroring(),
+            rules: sniffer.rules().unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn change_setting(&mut self, change: Change, context: &mut Context<'_, Self>) {
+        self.message = None;
+        let saved = match change {
+            Change::Theme(theme) => {
+                self.choices.theme = theme;
+                theme.saved()
+            }
+            Change::Accent(accent) => {
+                self.choices.accent = accent;
+                accent.saved()
+            }
+            Change::Rows(rows) => {
+                self.choices.rows = rows;
+                rows.saved()
+            }
+            Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
+            Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
+            Change::Alert(kind, is_enabled) => Some(SettingValue::Alert { kind, is_enabled }),
+            Change::Mirroring(mirroring) => {
+                if let Some(sniffer) = self.engine.sniffer() {
+                    let _chosen = sniffer.choose_mirroring(mirroring);
+                }
+                Some(SettingValue::Mirroring(mirroring))
+            }
+            Change::RuleOn(target) => {
+                self.hide(target);
+                None
+            }
+            Change::RuleOff(id) => {
+                self.answer_now(
+                    self.engine
+                        .sniffer()
+                        .map(|sniffer| sniffer.turn_rule_off(id)),
+                );
+                None
+            }
+            Change::RemoveRule(id) => {
+                self.answer_now(self.engine.sniffer().map(|sniffer| sniffer.remove_rule(id)));
+                None
+            }
+            Change::Import => {
+                self.choose_import(context);
+                None
+            }
+            Change::Export => {
+                self.export(context);
+                None
+            }
+        };
+        if let Some(value) = saved {
+            self.submit(Edit::from(value), context);
+        }
+        self.tokens().apply(self.appearance(), context);
+        self.engine.refresh();
+        context.notify();
+    }
+
+    fn answer_now(&mut self, answered: Option<Result<(), Problem>>) {
+        if let Some(Err(problem)) = answered {
+            self.message = Some(wording::unsaved(&problem).into());
+        }
+    }
+
+    fn hide(&mut self, target: Target) {
+        let shown = wording::rule_target(&target);
+        if let Err(error) = self.engine.hide(target) {
+            self.message = Some(wording::unhidden(&shown, &error).into());
+        }
+    }
+
+    fn save_line_target(&mut self, context: &mut Context<'_, Self>) {
+        let typed = self.line_target.read(context).value().to_string();
+        let Some(sniffer) = self.engine.sniffer() else {
+            return;
+        };
+        if typed.trim() == sniffer.line_target().to_string() {
+            return;
+        }
+        if let Some(edit) = Setting::LineTarget.edit(&typed) {
+            self.submit(edit, context);
+        } else {
+            self.message = Some(wording::not_an_address(&typed).into());
+            context.notify();
+        }
     }
 
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
@@ -336,8 +505,8 @@ impl Shell {
                     input.focus(window, input_context);
                 }),
             Choice::Hide => {
-                if let Err(error) = self.engine.hide(address) {
-                    self.message = Some(wording::unhidden(address, &error).into());
+                if let Err(error) = self.engine.hide(Target::Address(address)) {
+                    self.message = Some(wording::unhidden(&address.to_string(), &error).into());
                 }
             }
         }
@@ -559,7 +728,12 @@ impl Shell {
             - tokens::GAP
             - PANEL_BORDERS
             - details;
-        Layout::of(self.engine.places(), self.pins.pinned, room)
+        Layout::of(
+            self.engine.places(),
+            self.pins.pinned,
+            room,
+            self.choices.rows.height(),
+        )
     }
 
     fn saved<'shell>(&'shell self, query: &'shell Query) -> Option<Saved<'shell>> {
@@ -583,6 +757,7 @@ impl Shell {
             list,
             has_city: is_city_shown(&self.engine),
             query,
+            row_height: self.choices.rows.height(),
         })
     }
 
@@ -698,14 +873,14 @@ impl Shell {
         self.follow(Appearance::of(window.appearance()), context);
     }
 
-    fn follow(&mut self, appearance: Appearance, context: &mut Context<'_, Self>) {
-        self.appearance = appearance;
-        self.tokens().apply(appearance, context);
+    pub(crate) fn follow(&mut self, appearance: Appearance, context: &mut Context<'_, Self>) {
+        self.system = appearance;
+        self.tokens().apply(self.appearance(), context);
         context.notify();
     }
 
     fn tokens(&self) -> Tokens {
-        Tokens::of(self.appearance, self.accent)
+        Tokens::of(self.appearance(), self.choices.accent)
     }
 }
 
@@ -717,6 +892,10 @@ impl Shell {
 
     pub(crate) fn selected(&self) -> Option<IpAddr> {
         self.selected
+    }
+
+    pub(crate) fn window_choices(&self) -> Choices {
+        self.choices
     }
 
     pub(crate) fn engine(&self) -> &Engine {
@@ -790,6 +969,16 @@ impl Render for Shell {
                     )),
                 )
         });
+        let is_settings = self.place == Place::Settings;
+        let facts = self.facts();
+        let query = self.settings_search.read(context).value().to_string();
+        let settings_shown = settings::Shown {
+            category: self.category,
+            query: &query,
+            facts: &facts,
+            line_target: &self.line_target,
+            appearance: self.appearance(),
+        };
         let main_panel = div()
             .flex()
             .flex_col()
@@ -800,25 +989,48 @@ impl Render for Shell {
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
             .children(message)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(tokens::GAP))
-                    .child(panel::panel(
-                        panel::Shown {
-                            place: &self.place,
-                            unstarted: self.engine.unstarted(),
-                            search: &self.search,
-                            query: &self.query(context),
-                            actions: self.actions(tokens, context),
-                        },
-                        self.table(window, tokens, context),
-                        tokens,
-                    ))
-                    .children(details),
-            );
+            .when(is_settings, |panel| {
+                panel.child(settings::page(&settings_shown, tokens, context))
+            })
+            .when(!is_settings, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .gap(px(tokens::GAP))
+                        .child(panel::panel(
+                            panel::Shown {
+                                place: &self.place,
+                                unstarted: self.engine.unstarted(),
+                                search: &self.search,
+                                query: &self.query(context),
+                                actions: self.actions(tokens, context),
+                            },
+                            self.table(window, tokens, context),
+                            tokens,
+                        ))
+                        .children(details),
+                )
+            });
+        let sidebar = if is_settings {
+            settings::sidebar(
+                &settings_shown,
+                &self.settings_search,
+                tokens,
+                icon_side,
+                context,
+            )
+        } else {
+            sidebar::sidebar(
+                &self.place,
+                self.engine.notebook().ok(),
+                self.engine.view().map(|view| &view.sightings),
+                tokens,
+                icon_side,
+                context,
+            )
+        };
         let import_layer = self
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
@@ -851,14 +1063,7 @@ impl Render for Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar::sidebar(
-                        &self.place,
-                        self.engine.notebook().ok(),
-                        self.engine.view().map(|view| &view.sightings),
-                        tokens,
-                        icon_side,
-                        context,
-                    ))
+                    .child(sidebar)
                     .child(main_panel),
             )
     }

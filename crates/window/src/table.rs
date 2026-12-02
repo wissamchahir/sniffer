@@ -17,7 +17,6 @@ use std::ops::Range;
 mod tests;
 
 const HEADING_HEIGHT: f32 = 28.0;
-const ROW_HEIGHT: f32 = 28.0;
 const CELL_INSET: f32 = 8.0;
 const SELECTION_BAR: f32 = 2.0;
 pub(crate) const PINNED_LIMIT: usize = 3;
@@ -121,10 +120,11 @@ pub(crate) struct Layout {
     pub(crate) left: Vec<(Column, f32)>,
     pub(crate) middle: Vec<(Column, f32)>,
     pub(crate) room: f32,
+    pub(crate) row_height: f32,
 }
 
 impl Layout {
-    pub(crate) fn of(places: PlaceColumns, pinned: usize, room: f32) -> Self {
+    pub(crate) fn of(places: PlaceColumns, pinned: usize, room: f32, row_height: f32) -> Self {
         let mut middle: Vec<(Column, f32)> = Column::shown(places)
             .into_iter()
             .map(|column| (column, width(column)))
@@ -132,7 +132,12 @@ impl Layout {
         let left = middle
             .drain(..pinned.min(PINNED_LIMIT).min(middle.len()))
             .collect();
-        let mut layout = Self { left, middle, room };
+        let mut layout = Self {
+            left,
+            middle,
+            room,
+            row_height,
+        };
         while layout.view() < FREE_ROOM.min(wide(&layout.middle)) {
             let Some(slot) = layout.left.pop() else {
                 break;
@@ -507,7 +512,7 @@ pub(crate) fn row(
             .flex()
             .items_center()
             .w_full()
-            .h(px(ROW_HEIGHT))
+            .h(px(layout.row_height))
             .border_b_1()
             .border_color(tokens.rule)
             .when(peer.is_selected, |selected| {

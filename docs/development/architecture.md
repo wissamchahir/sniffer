@@ -20,7 +20,7 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 
 `sniffer-window` draws every control itself with GPUI and gpui-component.
 `crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
-The window follows the system's light or dark appearance.
+The window follows the system's light or dark appearance unless Settings chooses Light or Dark.
 Its sidebar lists Session, Saved and Browse, with Settings at the bottom, and counts the peers in each Session view.
 The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
 
@@ -61,6 +61,14 @@ A Saved view's header holds Import and Export, which use the system's Open and S
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
+Settings replaces the sidebar with Back, a search field and the categories Appearance, Table, Capture, Alerts, Hide rules and Data, in `crates/window/src/settings.rs`.
+A search looks through every category's names and descriptions, and every word must match.
+Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
+The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
+A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
+The theme, the color and the row height are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
+The alert switches change what `sniffer watch` raises, because the window raises no notifications.
 
 ## The engine stays one crate
 

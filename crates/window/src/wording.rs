@@ -1,23 +1,27 @@
+use crate::choices::{Rows, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::menu::Choice;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
+use crate::settings::Category;
+use crate::tokens::Accent;
 use crate::transfer::{Entries, Outcome, Unread};
+use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
-use sniffer_engine::hiding::{HideError, Refusal};
+use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
+use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
     Contents, Counts, EditError, EntryProblem, ExportFailure, ImportFailure, ImportMode,
     ImportReport, Problem, SaveFailure, Section as Part, TextKind,
 };
 use sniffer_engine::text;
-use std::net::IpAddr;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -71,6 +75,31 @@ pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const CLOSE: &str = "Close";
 pub(crate) const NO_OPEN_WINDOW: &str = "The Open window didn't open.";
 pub(crate) const NO_SAVE_WINDOW: &str = "The Save window didn't open.";
+
+pub(crate) const BACK: &str = "Back";
+pub(crate) const SEARCH_SETTINGS: &str = "Search settings";
+pub(crate) const SEARCH_RESULTS: &str = "Search results";
+pub(crate) const NO_SETTINGS_MATCH: &str = "No settings match.";
+pub(crate) const NO_RULES: &str =
+    "There are no hide rules. To add one, right-click a peer and select Hide.";
+pub(crate) const THEME: &str = "Theme";
+pub(crate) const THEME_DOES: &str =
+    "Sets a light or dark theme. System matches the system\u{2019}s theme.";
+pub(crate) const COLOR: &str = "Color";
+pub(crate) const COLOR_DOES: &str = "Sets the color that marks the selected row and joined peers.";
+pub(crate) const ROWS: &str = "Rows";
+pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
+pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
+pub(crate) const LOOK_UP_PEERS_DOES: &str = "Asks RDAP and reverse DNS about each public address. A change applies the next time Sniffer starts.";
+pub(crate) const MIRRORING: &str = "Port mirroring";
+pub(crate) const MIRRORING_DOES: &str = "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts.";
+pub(crate) const LINE_TARGET: &str = "Line target";
+pub(crate) const LINE_TARGET_DOES: &str = "Sets the address that Sniffer pings to measure your line. A change applies the next time Sniffer starts.";
+pub(crate) const IMPORT_DOES: &str =
+    "Adds the labels, notes and lists in a file to yours. Importing never removes an entry.";
+pub(crate) const EXPORT_TITLE: &str = "Export saved people";
+pub(crate) const EXPORT_DOES: &str = "Saves your labels, notes and lists, with their addresses, to a JSON file. Hide rules, alerts and settings aren\u{2019}t included.";
+pub(crate) const DELETE_RULE: &str = "Delete";
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -323,7 +352,7 @@ pub(crate) fn choice(choice: &Choice) -> String {
     }
 }
 
-pub(crate) fn unhidden(address: IpAddr, error: &HideError) -> String {
+pub(crate) fn unhidden(address: &str, error: &HideError) -> String {
     match error {
         HideError::Refused(Refusal::Unconfirmed { .. }) => format!(
             "Sniffer didn't hide {address}, because it's in a Game server network, where game relays live. To hide it anyway, use sniffer types with --hide-address and --confirm."
@@ -510,4 +539,118 @@ pub(crate) fn since_text(since: Duration) -> String {
             seconds.checked_div(SECONDS_PER_HOUR).unwrap_or_default()
         ),
     }
+}
+
+pub(crate) fn category(category: Category) -> &'static str {
+    match category {
+        Category::Appearance => "Appearance",
+        Category::Table => "Table",
+        Category::Capture => "Capture",
+        Category::Alerts => "Alerts",
+        Category::Rules => "Hide rules",
+        Category::Data => "Data",
+    }
+}
+
+pub(crate) fn theme(theme: Theme) -> &'static str {
+    match theme {
+        Theme::System => "System",
+        Theme::Light => "Light",
+        Theme::Dark => "Dark",
+    }
+}
+
+pub(crate) fn rows(rows: Rows) -> &'static str {
+    match rows {
+        Rows::Compact => "Compact",
+        Rows::Comfortable => "Comfortable",
+    }
+}
+
+pub(crate) fn accent(accent: Accent) -> &'static str {
+    match accent {
+        Accent::Ultramarine => "Ultramarine",
+        Accent::Ember => "Ember",
+        Accent::Acid => "Acid",
+        Accent::Marble => "Marble",
+    }
+}
+
+pub(crate) fn switch(is_on: bool) -> &'static str {
+    if is_on { "On" } else { "Off" }
+}
+
+pub(crate) fn place_column(column: PlaceColumn) -> &'static str {
+    match column {
+        PlaceColumn::City => "City",
+        PlaceColumn::Region => "Region",
+        PlaceColumn::Zone => "Time zone",
+    }
+}
+
+pub(crate) fn place_column_does(column: PlaceColumn) -> &'static str {
+    match column {
+        PlaceColumn::City => {
+            "Shows each peer\u{2019}s city. Sniffer downloads DB-IP City Lite the next time it starts."
+        }
+        PlaceColumn::Region => {
+            "Shows each peer\u{2019}s region where its city is unknown. Sniffer downloads DB-IP City Lite the next time it starts."
+        }
+        PlaceColumn::Zone => {
+            "Shows each peer\u{2019}s time zone in sniffer watch. Sniffer downloads DB-IP City Lite the next time it starts."
+        }
+    }
+}
+
+pub(crate) fn alert(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::NewPeer => "New peer",
+        AlertKind::ListedPeer => "Listed peer",
+        AlertKind::ListedRejoin => "Listed peer returns",
+        AlertKind::NewDevice => "New device",
+        AlertKind::LineLoss => "Line loss",
+    }
+}
+
+pub(crate) fn alert_does(kind: AlertKind) -> String {
+    let when = match kind {
+        AlertKind::NewPeer => "a new peer appears",
+        AlertKind::ListedPeer => "a peer on one of your lists joins",
+        AlertKind::ListedRejoin => "a peer on one of your lists leaves the session and comes back",
+        AlertKind::NewDevice => "a new device appears on the console\u{2019}s network",
+        AlertKind::LineLoss => "your line starts losing packets",
+    };
+    format!(
+        "sniffer watch notifies you when {when}. This window doesn\u{2019}t raise notifications."
+    )
+}
+
+pub(crate) fn rule_target(target: &Target) -> String {
+    match target {
+        Target::Address(address) => format!("Address {address}"),
+        Target::Block(block) => format!("Block {block}"),
+        Target::Network(network) => format!("Network AS{}", network.number()),
+        Target::Organization(organization) => format!("Organization {}", text::shown(organization)),
+        Target::Type(named) => format!("IP type {}", ip_type(*named)),
+        Target::Country(country) => format!("Country {}", country.name().unwrap_or(&country.code)),
+        Target::Port {
+            port,
+            protocol: None,
+        } => format!("Port {port}"),
+        Target::Port {
+            port,
+            protocol: Some(protocol),
+        } => format!("Port {port}/{}", protocol.name()),
+    }
+}
+
+pub(crate) fn rule_number(id: RuleId) -> String {
+    format!("Rule {}", id.0)
+}
+
+pub(crate) fn not_an_address(typed: &str) -> String {
+    format!(
+        "Sniffer didn\u{2019}t save the line target, because \u{201C}{}\u{201D} isn\u{2019}t an IPv4 or IPv6 address. Type an address such as 1.1.1.1.",
+        text::shown(typed)
+    )
 }

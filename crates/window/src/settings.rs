@@ -1,0 +1,638 @@
+use crate::assets::Icon;
+use crate::choices::{Choices, Rows, Theme};
+use crate::parts;
+use crate::shell::Shell;
+use crate::tokens::{self, Accent, Appearance, Tokens};
+use crate::wording;
+use gpui::{
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, Role, SharedString, Stateful, Toggled,
+    div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputState};
+use sniffer_engine::alerts::{AlertKind, AlertSettings};
+use sniffer_engine::hiding::{Rule, RuleId, Target};
+use sniffer_engine::mirroring::Mirroring;
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
+use strum::VariantArray;
+
+#[cfg(test)]
+mod tests;
+
+const PAGE_WIDTH: f32 = 760.0;
+const PAGE_INSET: f32 = 24.0;
+const TITLE_SIZE: f32 = 20.0;
+const TITLE_LINE_HEIGHT: f32 = 24.0;
+const ROW_GAP: f32 = 24.0;
+const ROW_HEIGHT: f32 = 48.0;
+const TEXT_SIZE: f32 = 12.0;
+const SEGMENT_INSET: f32 = 12.0;
+const SWATCH_WIDTH: f32 = 44.0;
+const SWATCH_DOT: f32 = 14.0;
+const FIELD_WIDTH: f32 = 220.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Category {
+    #[default]
+    Appearance,
+    Table,
+    Capture,
+    Alerts,
+    Rules,
+    Data,
+}
+
+impl Category {
+    fn icon(self) -> Icon {
+        match self {
+            Self::Appearance => Icon::Theme,
+            Self::Table => Icon::Columns,
+            Self::Capture => Icon::Radar,
+            Self::Alerts => Icon::Bell,
+            Self::Rules => Icon::EyeOff,
+            Self::Data => Icon::Data,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    Theme(Theme),
+    Accent(Accent),
+    Rows(Rows),
+    Lookups(bool),
+    Place(PlaceColumn, bool),
+    Alert(AlertKind, bool),
+    Mirroring(Mirroring),
+    RuleOn(Target),
+    RuleOff(RuleId),
+    RemoveRule(RuleId),
+    Import,
+    Export,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    Segments(Vec<(SharedString, bool, Change)>),
+    Swatches(Vec<(Accent, bool)>),
+    Switch(bool, Change),
+    Button(&'static str, Change),
+    LineTarget,
+    Rule(Rule),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) category: Category,
+    pub(crate) name: SharedString,
+    pub(crate) text: SharedString,
+    pub(crate) control: Control,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Facts {
+    pub(crate) choices: Choices,
+    pub(crate) is_lookups_enabled: bool,
+    pub(crate) places: PlaceColumns,
+    pub(crate) alerts: AlertSettings,
+    pub(crate) mirroring: Mirroring,
+    pub(crate) rules: Vec<Rule>,
+}
+
+pub(crate) struct Shown<'shell> {
+    pub(crate) category: Category,
+    pub(crate) query: &'shell str,
+    pub(crate) facts: &'shell Facts,
+    pub(crate) line_target: &'shell Entity<InputState>,
+    pub(crate) appearance: Appearance,
+}
+
+pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
+    let entry = |category, name: &str, text: &str, control| Entry {
+        category,
+        name: SharedString::from(name.to_owned()),
+        text: SharedString::from(text.to_owned()),
+        control,
+    };
+    let segments = |choices: &[(&'static str, bool, Change)]| {
+        Control::Segments(
+            choices
+                .iter()
+                .map(|(name, is_on, change)| (SharedString::from(*name), *is_on, change.clone()))
+                .collect(),
+        )
+    };
+    let choices = facts.choices;
+    let theme = Theme::VARIANTS
+        .iter()
+        .map(|&theme| {
+            (
+                wording::theme(theme),
+                theme == choices.theme,
+                Change::Theme(theme),
+            )
+        })
+        .collect::<Vec<_>>();
+    let rows = Rows::VARIANTS
+        .iter()
+        .map(|&rows| {
+            (
+                wording::rows(rows),
+                rows == choices.rows,
+                Change::Rows(rows),
+            )
+        })
+        .collect::<Vec<_>>();
+    let swatches = Accent::VARIANTS
+        .iter()
+        .map(|&accent| (accent, accent == choices.accent))
+        .collect();
+    let mut all = vec![
+        entry(
+            Category::Appearance,
+            wording::THEME,
+            wording::THEME_DOES,
+            segments(&theme),
+        ),
+        entry(
+            Category::Appearance,
+            wording::COLOR,
+            wording::COLOR_DOES,
+            Control::Swatches(swatches),
+        ),
+        entry(
+            Category::Table,
+            wording::ROWS,
+            wording::ROWS_DOES,
+            segments(&rows),
+        ),
+    ];
+    all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {
+        let is_shown = facts.places.is_shown(column);
+        entry(
+            Category::Table,
+            wording::place_column(column),
+            wording::place_column_does(column),
+            Control::Switch(is_shown, Change::Place(column, !is_shown)),
+        )
+    }));
+    let is_mirroring = facts.mirroring == Mirroring::On;
+    let other_mirroring = if is_mirroring {
+        Mirroring::Off
+    } else {
+        Mirroring::On
+    };
+    all.extend([
+        entry(
+            Category::Capture,
+            wording::LOOK_UP_PEERS,
+            wording::LOOK_UP_PEERS_DOES,
+            Control::Switch(
+                facts.is_lookups_enabled,
+                Change::Lookups(!facts.is_lookups_enabled),
+            ),
+        ),
+        entry(
+            Category::Capture,
+            wording::MIRRORING,
+            wording::MIRRORING_DOES,
+            Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
+        ),
+        entry(
+            Category::Capture,
+            wording::LINE_TARGET,
+            wording::LINE_TARGET_DOES,
+            Control::LineTarget,
+        ),
+    ]);
+    all.extend(AlertKind::VARIANTS.iter().map(|&kind| {
+        let is_on = facts.alerts.is_enabled(kind);
+        entry(
+            Category::Alerts,
+            wording::alert(kind),
+            &wording::alert_does(kind),
+            Control::Switch(is_on, Change::Alert(kind, !is_on)),
+        )
+    }));
+    all.extend(facts.rules.iter().map(|rule| {
+        entry(
+            Category::Rules,
+            &wording::rule_target(&rule.target),
+            &wording::rule_number(rule.id),
+            Control::Rule(rule.clone()),
+        )
+    }));
+    all.extend([
+        entry(
+            Category::Data,
+            wording::IMPORT_TITLE,
+            wording::IMPORT_DOES,
+            Control::Button(wording::IMPORT, Change::Import),
+        ),
+        entry(
+            Category::Data,
+            wording::EXPORT_TITLE,
+            wording::EXPORT_DOES,
+            Control::Button(wording::EXPORT, Change::Export),
+        ),
+    ]);
+    all
+}
+
+pub(crate) fn found(entries: Vec<Entry>, category: Category, query: &str) -> Vec<Entry> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    entries
+        .into_iter()
+        .filter(|entry| {
+            if words.is_empty() {
+                return entry.category == category;
+            }
+            let text = format!(
+                "{} {} {}",
+                wording::category(entry.category),
+                entry.name,
+                entry.text
+            )
+            .to_lowercase();
+            words.iter().all(|word| text.contains(word.as_str()))
+        })
+        .collect()
+}
+
+pub(crate) fn sidebar(
+    shown: &Shown<'_>,
+    search: &Entity<InputState>,
+    tokens: Tokens,
+    icon_side: f32,
+    context: &Context<'_, Shell>,
+) -> Div {
+    let is_searching = !shown.query.trim().is_empty();
+    let back = item(
+        ElementId::Name("settings-back".into()),
+        wording::BACK,
+        Icon::ChevronLeft,
+        false,
+        tokens,
+        icon_side,
+    )
+    .on_click(context.listener(|shell, _, _, shell_context| shell.leave_settings(shell_context)));
+    let categories = Category::VARIANTS
+        .iter()
+        .zip(0_u64..)
+        .map(|(&category, order)| {
+            let is_on = !is_searching && category == shown.category;
+            item(
+                ElementId::NamedInteger("category".into(), order),
+                wording::category(category),
+                category.icon(),
+                is_on,
+                tokens,
+                icon_side,
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.choose_category(category, window, shell_context);
+            }))
+        });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(tokens::SIDEBAR_WIDTH))
+        .h_full()
+        .pb(px(tokens::GAP))
+        .child(back)
+        .child(
+            div()
+                .debug_selector(|| format!("Field {}", wording::SEARCH_SETTINGS))
+                .flex_none()
+                .m(px(tokens::GAP))
+                .border_1()
+                .border_color(tokens.rule)
+                .bg(tokens.background)
+                .child(
+                    Input::new(search)
+                        .aria_label(wording::SEARCH_SETTINGS)
+                        .appearance(false),
+                ),
+        )
+        .children(categories)
+}
+
+fn item(
+    id: ElementId,
+    name: &'static str,
+    icon: Icon,
+    is_on: bool,
+    tokens: Tokens,
+    icon_side: f32,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(|| name.to_owned())
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_selected(is_on)
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(tokens::GAP))
+        .h(px(tokens::ITEM_HEIGHT))
+        .mx(px(tokens::GAP))
+        .px(px(tokens::GAP))
+        .cursor_pointer()
+        .when(is_on, |chosen| chosen.bg(tokens.selected))
+        .when(!is_on, |other| {
+            other.hover(move |style| style.bg(tokens.hover))
+        })
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(icon.draw(tokens.muted, icon_side))
+        .child(div().flex_1().min_w_0().truncate().child(name))
+}
+
+pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
+    let is_searching = !shown.query.trim().is_empty();
+    let rows = found(entries(shown.facts), shown.category, shown.query);
+    let nothing = match (rows.is_empty(), is_searching) {
+        (false, _) => None,
+        (true, true) => Some(wording::NO_SETTINGS_MATCH),
+        (true, false) => Some(wording::NO_RULES),
+    };
+    let title = if is_searching {
+        wording::SEARCH_RESULTS
+    } else {
+        wording::category(shown.category)
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .bg(tokens.background)
+        .border_1()
+        .border_color(tokens.rule)
+        .child(
+            div()
+                .id("settings-scroll")
+                .flex()
+                .flex_col()
+                .size_full()
+                .items_center()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_w(px(PAGE_WIDTH))
+                        .p(px(PAGE_INSET))
+                        .child(
+                            div()
+                                .debug_selector(|| format!("Title {title}"))
+                                .pb(px(PAGE_INSET / 2.0 + tokens::FACT_INSET))
+                                .text_size(px(TITLE_SIZE))
+                                .line_height(px(TITLE_LINE_HEIGHT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .children(
+                            rows.iter()
+                                .zip(0_u64..)
+                                .map(|(entry, order)| row(entry, order, shown, tokens, context)),
+                        )
+                        .children(nothing.map(|text| {
+                            div()
+                                .debug_selector(|| text.to_owned())
+                                .text_color(tokens.muted)
+                                .child(text)
+                        })),
+                ),
+        )
+}
+
+fn row(
+    entry: &Entry,
+    order: u64,
+    shown: &Shown<'_>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Div {
+    let name_selector = format!("Setting {}", entry.name);
+    let control = control(entry, order, shown, tokens, context);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(ROW_GAP))
+        .min_h(px(ROW_HEIGHT))
+        .py(px(tokens::GAP))
+        .border_b_1()
+        .border_color(tokens.rule)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .debug_selector(|| name_selector)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(entry.name.clone()),
+                )
+                .when(!entry.text.is_empty(), |words| {
+                    let text = entry.text.clone();
+                    let selector = text.to_string();
+                    words.child(
+                        div()
+                            .debug_selector(|| selector)
+                            .text_size(px(TEXT_SIZE))
+                            .text_color(tokens.muted)
+                            .child(text),
+                    )
+                }),
+        )
+        .child(control)
+}
+
+fn control(
+    entry: &Entry,
+    order: u64,
+    shown: &Shown<'_>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let name = entry.name.clone();
+    match &entry.control {
+        Control::Segments(choices) => div()
+            .flex()
+            .flex_none()
+            .border_1()
+            .border_color(tokens.rule)
+            .children(
+                choices
+                    .iter()
+                    .zip(0_u64..)
+                    .map(|((text, is_on, change), place)| {
+                        let selector = format!("{name} {text}");
+                        let chosen = change.clone();
+                        div()
+                            .id(ElementId::NamedInteger(
+                                format!("segment {order}").into(),
+                                place,
+                            ))
+                            .debug_selector(|| selector)
+                            .role(Role::RadioButton)
+                            .aria_label(format!("{name}: {text}"))
+                            .aria_selected(*is_on)
+                            .tab_index(0)
+                            .flex()
+                            .items_center()
+                            .h(px(tokens::ITEM_HEIGHT))
+                            .px(px(SEGMENT_INSET))
+                            .when(place > 0, Styled::border_l_1)
+                            .border_color(tokens.rule)
+                            .cursor_pointer()
+                            .text_color(if *is_on { tokens.text } else { tokens.muted })
+                            .when(*is_on, |segment| segment.bg(tokens.selected))
+                            .hover(move |style| style.text_color(tokens.text))
+                            .focus_visible(move |style| style.bg(tokens.selected))
+                            .child(text.clone())
+                            .on_click(context.listener(move |shell, _, _, shell_context| {
+                                shell.change_setting(chosen.clone(), shell_context);
+                            }))
+                    }),
+            )
+            .into_any_element(),
+        Control::Swatches(accents) => div()
+            .flex()
+            .flex_none()
+            .gap(px(tokens::FACT_INSET))
+            .children(
+                accents
+                    .iter()
+                    .zip(0_u64..)
+                    .map(|(&(accent, is_on), place)| {
+                        let accent_name = wording::accent(accent);
+                        let sample = Tokens::of(shown.appearance, accent);
+                        div()
+                            .id(ElementId::NamedInteger("swatch".into(), place))
+                            .debug_selector(|| format!("{name} {accent_name}"))
+                            .role(Role::RadioButton)
+                            .aria_label(accent_name)
+                            .aria_selected(is_on)
+                            .tab_index(0)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(SWATCH_WIDTH))
+                            .h(px(tokens::ITEM_HEIGHT))
+                            .border_1()
+                            .border_color(if is_on { tokens.text } else { tokens.rule })
+                            .cursor_pointer()
+                            .hover(move |style| style.border_color(tokens.muted))
+                            .focus_visible(move |style| style.border_color(tokens.accent))
+                            .child(div().size(px(SWATCH_DOT)).bg(sample.accent))
+                            .on_click(context.listener(move |shell, _, _, shell_context| {
+                                shell.change_setting(Change::Accent(accent), shell_context);
+                            }))
+                    }),
+            )
+            .into_any_element(),
+        Control::Switch(is_on, change) => {
+            let chosen = change.clone();
+            switch(
+                ElementId::NamedInteger("switch".into(), order),
+                &name,
+                *is_on,
+                tokens,
+            )
+            .on_click(context.listener(move |shell, _, _, shell_context| {
+                shell.change_setting(chosen.clone(), shell_context);
+            }))
+            .into_any_element()
+        }
+        Control::Button(text, change) => {
+            let chosen = change.clone();
+            parts::button(text, tokens)
+                .on_click(context.listener(move |shell, _, _, shell_context| {
+                    shell.change_setting(chosen.clone(), shell_context);
+                }))
+                .into_any_element()
+        }
+        Control::LineTarget => div()
+            .debug_selector(|| format!("Field {}", wording::LINE_TARGET))
+            .flex_none()
+            .w(px(FIELD_WIDTH))
+            .border_1()
+            .border_color(tokens.rule)
+            .child(
+                Input::new(shown.line_target)
+                    .aria_label(wording::LINE_TARGET)
+                    .appearance(false),
+            )
+            .into_any_element(),
+        Control::Rule(rule) => {
+            let (id, target, is_on) = (rule.id, rule.target.clone(), rule.is_on);
+            let change = if is_on {
+                Change::RuleOff(id)
+            } else {
+                Change::RuleOn(target)
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(tokens::GAP))
+                .child(
+                    switch(
+                        ElementId::NamedInteger("rule".into(), id.0),
+                        &name,
+                        is_on,
+                        tokens,
+                    )
+                    .on_click(context.listener(
+                        move |shell, _, _, shell_context| {
+                            shell.change_setting(change.clone(), shell_context);
+                        },
+                    )),
+                )
+                .child(
+                    parts::named_button(
+                        ElementId::NamedInteger("remove-rule".into(), id.0),
+                        format!("{} {name}", wording::DELETE_RULE).into(),
+                        wording::DELETE_RULE.into(),
+                        tokens,
+                    )
+                    .on_click(context.listener(
+                        move |shell, _, _, shell_context| {
+                            shell.change_setting(Change::RemoveRule(id), shell_context);
+                        },
+                    )),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+fn switch(id: ElementId, name: &SharedString, is_on: bool, tokens: Tokens) -> Stateful<Div> {
+    let state = wording::switch(is_on);
+    let selector = format!("{name} {state}");
+    div()
+        .id(id)
+        .debug_selector(|| selector)
+        .role(Role::Switch)
+        .aria_label(name.clone())
+        .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(SWATCH_WIDTH))
+        .h(px(tokens::ITEM_HEIGHT))
+        .border_1()
+        .border_color(if is_on { tokens.accent } else { tokens.rule })
+        .cursor_pointer()
+        .text_color(if is_on { tokens.text } else { tokens.muted })
+        .hover(move |style| style.bg(tokens.hover))
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(state)
+}

@@ -1,13 +1,27 @@
 use crate::assets::Icon;
 use crate::tokens::{self, Tokens};
-use gpui::{Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
+use gpui::{Div, ElementId, MouseButton, Role, SharedString, Stateful, div, prelude::*, px};
 
 pub(crate) fn button(name: &'static str, tokens: Tokens) -> Stateful<Div> {
-    frame(name, tokens)
+    named_button(
+        ElementId::Name(name.into()),
+        name.into(),
+        name.into(),
+        tokens,
+    )
+}
+
+pub(crate) fn named_button(
+    id: ElementId,
+    label: SharedString,
+    text: SharedString,
+    tokens: Tokens,
+) -> Stateful<Div> {
+    frame(id, label, tokens)
         .px(px(tokens::HEADER_INSET))
         .border_1()
         .border_color(tokens.rule)
-        .child(name)
+        .child(text)
 }
 
 pub(crate) fn icon_button(
@@ -16,18 +30,19 @@ pub(crate) fn icon_button(
     side: f32,
     tokens: Tokens,
 ) -> Stateful<Div> {
-    frame(name, tokens)
+    frame(ElementId::Name(name.into()), name.into(), tokens)
         .justify_center()
         .w(px(tokens::ITEM_HEIGHT))
         .child(icon.draw(tokens.muted, side))
 }
 
-fn frame(name: &'static str, tokens: Tokens) -> Stateful<Div> {
+fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
+    let selector = label.to_string();
     div()
-        .id(ElementId::Name(name.into()))
-        .debug_selector(|| name.to_owned())
+        .id(id)
+        .debug_selector(|| selector)
         .role(Role::Button)
-        .aria_label(name)
+        .aria_label(label)
         .tab_index(0)
         .flex()
         .flex_none()

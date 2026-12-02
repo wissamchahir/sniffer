@@ -1,0 +1,121 @@
+use crate::tokens::{Accent, Appearance};
+use sniffer_engine::setting::WindowWord;
+use sniffer_engine::storage::SettingValue;
+use std::collections::BTreeMap;
+use strum::VariantArray;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
+    const NAME: &'static str;
+
+    fn word(self) -> &'static str;
+
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        saved
+            .iter()
+            .find(|(name, _)| name.text() == Self::NAME)
+            .and_then(|(_, value)| {
+                Self::VARIANTS
+                    .iter()
+                    .copied()
+                    .find(|choice| choice.word() == value.text())
+            })
+            .unwrap_or_default()
+    }
+
+    fn saved(self) -> Option<SettingValue> {
+        Some(SettingValue::Window {
+            name: WindowWord::parse(Self::NAME)?,
+            value: WindowWord::parse(self.word())?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub(crate) fn appearance(self, system: Appearance) -> Appearance {
+        match self {
+            Self::System => system,
+            Self::Light => Appearance::Light,
+            Self::Dark => Appearance::Dark,
+        }
+    }
+}
+
+impl Choice for Theme {
+    const NAME: &'static str = "theme";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+impl Choice for Accent {
+    const NAME: &'static str = "accent";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Ultramarine => "ultramarine",
+            Self::Ember => "ember",
+            Self::Acid => "acid",
+            Self::Marble => "marble",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Rows {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+impl Rows {
+    pub(crate) fn height(self) -> f32 {
+        match self {
+            Self::Compact => 28.0,
+            Self::Comfortable => 34.0,
+        }
+    }
+}
+
+impl Choice for Rows {
+    const NAME: &'static str = "rows";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Choices {
+    pub(crate) theme: Theme,
+    pub(crate) accent: Accent,
+    pub(crate) rows: Rows,
+}
+
+impl Choices {
+    pub(crate) fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        Self {
+            theme: Theme::read(saved),
+            accent: Accent::read(saved),
+            rows: Rows::read(saved),
+        }
+    }
+}
