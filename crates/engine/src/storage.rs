@@ -39,7 +39,8 @@ pub use notebook_file::{
     ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, Section, VERSION,
     read_bounded,
 };
-pub use reply::{Problem, ProblemFailure, StorageReply, ask};
+pub(crate) use reply::send;
+pub use reply::{Pending, Problem, ProblemFailure, StorageReply, ask};
 pub use saved_file::{Policy, SaveFailure, SavedFile};
 pub use service::{Command, Event, StorageService};
 

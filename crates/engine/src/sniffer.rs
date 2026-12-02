@@ -50,8 +50,8 @@ use crate::sightings::{
 use crate::special::Registry;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportMode,
-    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem,
-    StorageService, Stored, ask,
+    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Pending, Problem,
+    StorageService, Stored, ask, send,
 };
 #[cfg(any(test, feature = "testing"))]
 use crate::testing::Rings;
@@ -315,6 +315,38 @@ impl Sniffer {
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
         self.storage.read(|stored| stored.notes(peer))
+    }
+
+    pub fn notebook_file(&self) -> Result<NotebookFile, Problem> {
+        self.storage.read(Stored::file)
+    }
+
+    pub fn edit(&self, edit: Edit) -> Pending<()> {
+        send(&self.storage, |reply| StorageCommand::Edit(edit, reply))
+    }
+
+    pub fn check_import(
+        &self,
+        file: &NotebookFile,
+        mode: ImportMode,
+    ) -> Result<ImportReport, Problem> {
+        self.storage.read(|stored| stored.check_import(file, mode))
+    }
+
+    pub fn import(&self, file: NotebookFile, mode: ImportMode) -> Pending<ImportReport> {
+        send(&self.storage, |reply| StorageCommand::Import {
+            file,
+            mode,
+            reply,
+        })
+    }
+
+    pub fn export(&self) -> Result<Export, ExportFailure> {
+        let file = self
+            .storage
+            .read(Stored::file)
+            .map_err(ExportFailure::Notebook)?;
+        file.export().map_err(ExportFailure::Refused)
     }
 
     #[must_use]

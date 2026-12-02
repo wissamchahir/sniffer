@@ -171,6 +171,9 @@ The engine reads the names from that file on the first call, and a code the file
 - An import's file is untrusted, and `NotebookFile::read_limited` bounds its size and names the entry it refuses.
   An import is one transaction and never removes an entry, and `ImportMode::Replace` makes the file win where both hold one and they differ.
 - `StorageOnly::check_import` and `check_add_to_list` answer the same report without changing the notebook.
+- A `StorageOnly` can't open a notebook that a running `Sniffer` holds, so a front end that runs a `Sniffer` uses its notebook intents instead.
+- `Sniffer::edit` and `Sniffer::import` queue their command at once and answer a `Pending`, and `Pending::wait` blocks until storage answers, so a window waits off its own thread.
+- `Sniffer::notebook_file`, `check_import` and `export` read storage's snapshot and never wait for a command.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.
