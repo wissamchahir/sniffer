@@ -53,6 +53,7 @@ pub(crate) enum Command {
     Source,
     Import,
     Export,
+    NewList,
     Show(Place),
     Category(Category),
 }
@@ -90,6 +91,7 @@ impl Command {
             | Self::Source
             | Self::Import
             | Self::Export
+            | Self::NewList
             | Self::Show(_)
             | Self::Category(_) => None,
         }
@@ -215,7 +217,12 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain(offered.has_filters.then_some(Command::ClearFilters))
         .chain([Command::Columns])
         .chain(offered.has_selection.then_some(Command::Copy))
-        .chain([Command::Source, Command::Import, Command::Export])
+        .chain([
+            Command::Source,
+            Command::Import,
+            Command::Export,
+            Command::NewList,
+        ])
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .filter(|command| {

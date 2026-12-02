@@ -3,6 +3,7 @@ use crate::choices::{Rows, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
+use crate::lists::Arrange;
 use crate::menu::Choice;
 use crate::palette::Command;
 use crate::peers::{Column, Value};
@@ -25,7 +26,7 @@ use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
     Contents, Counts, EditError, EntryProblem, ExportFailure, ImportFailure, ImportMode,
-    ImportReport, Problem, SaveFailure, Section as Part, TextKind,
+    ImportReport, ListColor, Problem, SaveFailure, Section as Part, TextKind,
 };
 use sniffer_engine::text;
 use std::net::IpAddr;
@@ -65,6 +66,10 @@ pub(crate) const NOT_IN_THE_CAPTURE: &str = "This address isn't in the current c
 pub(crate) const LABEL: &str = "Label";
 pub(crate) const NOTE: &str = "Note";
 pub(crate) const NEW_LIST: &str = "New list";
+pub(crate) const LIST_NAME: &str = "List name";
+pub(crate) const ADD_LIST: &str = "Add list";
+pub(crate) const RENAME_LIST: &str = "Rename list";
+pub(crate) const DELETE_LIST: &str = "Delete list";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
 pub(crate) const CLOSE_MESSAGE: &str = "Close message";
@@ -438,6 +443,38 @@ pub(crate) fn unsaved(problem: &Problem) -> String {
 pub(crate) fn empty_list(name: &str) -> String {
     format!("{name} is empty")
 }
+
+pub(crate) fn arrange(arrange: Arrange) -> &'static str {
+    match arrange {
+        Arrange::Rename => "Rename",
+        Arrange::Color(color) => list_color(color),
+        Arrange::MoveUp => "Move up",
+        Arrange::MoveDown => "Move down",
+        Arrange::Delete => "Delete",
+    }
+}
+
+pub(crate) fn list_color(color: ListColor) -> &'static str {
+    match color {
+        ListColor::Blue => "Blue",
+        ListColor::Amber => "Amber",
+        ListColor::Violet => "Violet",
+        ListColor::Red => "Red",
+        ListColor::Green => "Green",
+        ListColor::Pink => "Pink",
+    }
+}
+
+pub(crate) fn delete_list(name: &str, people: usize) -> String {
+    let shown = text::shown(name);
+    match people {
+        0 => format!("Delete {shown}? No one is on it."),
+        1 => format!("Delete {shown}? The 1 person on it keeps their label, note and other lists."),
+        _ => format!(
+            "Delete {shown}? The {people} people on it keep their labels, notes and other lists."
+        ),
+    }
+}
 pub(crate) fn control(control: Control) -> &'static str {
     match control {
         Control::Start => "Start",
@@ -764,6 +801,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Source => "Choose adapter and device".to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
         Command::Export => EXPORT_TITLE.to_owned(),
+        Command::NewList => NEW_LIST.to_owned(),
         Command::Show(place @ (Place::History | Place::Devices | Place::Settings)) => {
             format!("Open {}", place.name())
         }
@@ -785,6 +823,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Source
         | Command::Import
         | Command::Export
+        | Command::NewList
         | Command::Show(_)
         | Command::Category(_) => self::command(command),
     }

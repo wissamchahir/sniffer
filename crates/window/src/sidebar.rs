@@ -1,12 +1,18 @@
 use crate::assets::Icon;
+use crate::lists::Naming;
+use crate::parts;
 use crate::peers::{self, Status};
 use crate::saved;
-use crate::shell::Shell;
+use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Context, Div, ElementId, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Role, SharedString,
+    Stateful, canvas, div, prelude::*, px,
+};
 use sniffer_engine::sightings::{Sighting, Sightings};
-use sniffer_engine::storage::{ListColor, NotebookFile, SavedList};
+use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -93,7 +99,7 @@ impl Place {
 }
 
 pub(crate) fn sidebar(
-    chosen: &Place,
+    (chosen, lists_area): (&Place, &Area),
     (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
     sightings: Option<&Sightings>,
     tokens: Tokens,
@@ -163,7 +169,12 @@ pub(crate) fn sidebar(
                 .overflow_y_scroll()
                 .child(heading(wording::SESSION, tokens))
                 .children(session)
-                .child(heading(wording::SAVED, tokens).mt(px(tokens::GAP)))
+                .child(
+                    heading(wording::SAVED, tokens)
+                        .mt(px(tokens::GAP))
+                        .pr(px(tokens::GAP))
+                        .child(new_list(lists_area, tokens, icon_side, context)),
+                )
                 .children(saved)
                 .child(heading(wording::BROWSE, tokens).mt(px(tokens::GAP)))
                 .children(browse),
@@ -181,15 +192,46 @@ pub(crate) fn sidebar(
 
 fn heading(text: &'static str, tokens: Tokens) -> Div {
     div()
-        .debug_selector(|| text.to_owned())
         .flex()
         .flex_none()
         .items_center()
         .h(px(tokens::HEADING_HEIGHT))
-        .px(px(tokens::HEADING_INSET))
+        .pl(px(tokens::HEADING_INSET))
+        .pr(px(tokens::HEADING_INSET))
         .text_size(px(tokens::HEADING_SIZE))
         .text_color(tokens.faint)
-        .child(text)
+        .child(
+            div()
+                .debug_selector(|| text.to_owned())
+                .flex_1()
+                .child(text),
+        )
+}
+
+fn new_list(
+    lists_area: &Area,
+    tokens: Tokens,
+    icon_side: f32,
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let tracked = Rc::clone(lists_area);
+    parts::icon_button(wording::NEW_LIST, Icon::Plus, icon_side, tokens)
+        .h(px(tokens::HEADING_HEIGHT))
+        .w(px(tokens::HEADING_HEIGHT))
+        .relative()
+        .child(
+            canvas(
+                move |bounds, _, _| tracked.set(Some(bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .on_click(
+            context.listener(|shell, event: &ClickEvent, window, shell_context| {
+                shell.open_naming(Naming::New, event.position(), window, shell_context);
+            }),
+        )
 }
 
 fn item(
@@ -202,6 +244,19 @@ fn item(
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let name = place.name();
+    let list = match &place {
+        Place::List(text) => ListName::parse(text).ok(),
+        Place::Everyone
+        | Place::Joined
+        | Place::Left
+        | Place::NoDirectLink
+        | Place::Services
+        | Place::Hidden
+        | Place::AllSaved
+        | Place::History
+        | Place::Devices
+        | Place::Settings => None,
+    };
     let mark_selector = format!("Sidebar {name} {}", mark_word.unwrap_or_default());
     let is_chosen = place == *chosen;
     let selector = name.to_string();
@@ -236,6 +291,14 @@ fn item(
                 .font_family(tokens::MONO)
                 .child(text)
         }))
+        .when_some(list, |item, arranged| {
+            item.on_mouse_down(
+                MouseButton::Right,
+                context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
+                    shell.open_arrange(arranged.clone(), event.position, shell_context);
+                }),
+            )
+        })
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.choose(place.clone(), shell_context);
         }))

@@ -12,6 +12,7 @@ mod columns;
 mod details;
 mod engine;
 mod filters;
+mod lists;
 mod menu;
 mod pages;
 mod palette;

@@ -36,6 +36,7 @@ pub(crate) enum Icon {
     WindowMaximize,
     WindowMinimize,
     WindowRestore,
+    Plus,
 }
 
 impl Icon {
@@ -78,6 +79,7 @@ impl Icon {
             Self::WindowMaximize => "icons/window-maximize.svg",
             Self::WindowMinimize => "icons/window-minimize.svg",
             Self::WindowRestore => "icons/window-restore.svg",
+            Self::Plus => "icons/solid/plus.svg",
         }
     }
 
@@ -112,6 +114,7 @@ impl Icon {
             Self::WindowMaximize => include_bytes!("../assets/icons/window-maximize.svg"),
             Self::WindowMinimize => include_bytes!("../assets/icons/window-minimize.svg"),
             Self::WindowRestore => include_bytes!("../assets/icons/window-restore.svg"),
+            Self::Plus => include_bytes!("../assets/icons/solid/plus.svg"),
         }
     }
 }

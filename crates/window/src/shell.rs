@@ -6,6 +6,7 @@ use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
+use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
 use crate::pages::{self, History};
 use crate::palette::{self, Command, Offered};
@@ -59,6 +60,9 @@ pub(crate) enum Overlay {
     Filter(Option<filters::Field>),
     Columns,
     Heading(Column, Point<Pixels>),
+    Naming(Naming, Point<Pixels>),
+    Arrange(ListName, Point<Pixels>),
+    Delete(ListName, Point<Pixels>),
 }
 
 pub(crate) struct Shell {
@@ -70,6 +74,8 @@ pub(crate) struct Shell {
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
+    list_name: Entity<InputState>,
+    lists_area: Area,
     selected: Option<IpAddr>,
     sort: Option<Sort>,
     pins: Pins,
@@ -200,6 +206,19 @@ impl Shell {
                 },
             )
             .detach();
+        let list_name =
+            context.new(|input| InputState::new(window, input).placeholder(wording::LIST_NAME));
+        context
+            .subscribe_in(
+                &list_name,
+                window,
+                |shell, _, event: &InputEvent, input_window, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        shell.finish_naming(input_window, shell_context);
+                    }
+                },
+            )
+            .detach();
         let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
             Choices::read(&sniffer.window_choices())
         });
@@ -212,6 +231,8 @@ impl Shell {
             settings_search,
             line_target,
             command_search,
+            list_name,
+            lists_area: Area::default(),
             selected: None,
             sort: None,
             pins: Pins::default(),
@@ -316,6 +337,13 @@ impl Shell {
             Command::Source => self.open_picker(window, context),
             Command::Import => self.choose_import(context),
             Command::Export => self.export(context),
+            Command::NewList => {
+                let position = self
+                    .lists_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left());
+                self.open_naming(Naming::New, position, window, context);
+            }
             Command::Show(place) => self.choose(place, context),
             Command::Category(category) => {
                 self.place = Place::Settings;
@@ -942,6 +970,115 @@ impl Shell {
         if !values.is_empty() {
             self.submit(Edit::Set(values), context);
         }
+        context.notify();
+    }
+
+    pub(crate) fn open_naming(
+        &mut self,
+        naming: Naming,
+        position: Point<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let text = match &naming {
+            Naming::New => String::new(),
+            Naming::Rename(list) => list.text().to_owned(),
+        };
+        self.list_name.update(context, |input, input_context| {
+            input.set_value(text, window, input_context);
+            input.focus(window, input_context);
+        });
+        self.overlay = Some(Overlay::Naming(naming, position));
+        context.notify();
+    }
+
+    pub(crate) fn finish_naming(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(Overlay::Naming(naming, _)) = &self.overlay else {
+            return;
+        };
+        let typed = self.list_name.read(context).value();
+        let to = match ListName::parse(&typed) {
+            Ok(to) => to,
+            Err(error) => {
+                self.message = Some(wording::unsaved(&error.into()).into());
+                context.notify();
+                return;
+            }
+        };
+        let edit = match naming {
+            Naming::New => Edit::MakeList(to),
+            Naming::Rename(list) => {
+                if self.place == Place::List(list.text().to_owned().into()) {
+                    self.place = Place::List(to.text().to_owned().into());
+                }
+                Edit::RenameList {
+                    list: list.clone(),
+                    to,
+                }
+            }
+        };
+        self.submit(edit, context);
+        self.overlay = None;
+        window.focus(&self.focus, context);
+        context.notify();
+    }
+
+    pub(crate) fn open_arrange(
+        &mut self,
+        list: ListName,
+        position: Point<Pixels>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Arrange(list, position));
+        context.notify();
+    }
+
+    pub(crate) fn arrange(
+        &mut self,
+        list: &ListName,
+        arrange: Arrange,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let position = match &self.overlay {
+            Some(Overlay::Arrange(_, shown)) => *shown,
+            _ => Point::default(),
+        };
+        let place = self
+            .engine
+            .lists()
+            .iter()
+            .position(|saved| saved.name == *list)
+            .unwrap_or_default();
+        self.overlay = None;
+        let moved = |to: usize| Edit::MoveList {
+            list: list.clone(),
+            to,
+        };
+        match arrange {
+            Arrange::Rename => {
+                self.open_naming(Naming::Rename(list.clone()), position, window, context);
+            }
+            Arrange::Color(color) => self.submit(
+                Edit::ColorList {
+                    list: list.clone(),
+                    color,
+                },
+                context,
+            ),
+            Arrange::MoveUp => self.submit(moved(place.saturating_sub(1)), context),
+            Arrange::MoveDown => self.submit(moved(place.saturating_add(1)), context),
+            Arrange::Delete => self.overlay = Some(Overlay::Delete(list.clone(), position)),
+        }
+        context.notify();
+    }
+
+    pub(crate) fn delete_list(&mut self, list: &ListName, context: &mut Context<'_, Self>) {
+        self.submit(Edit::DeleteList(list.clone()), context);
+        if self.place == Place::List(list.text().to_owned().into()) {
+            self.place = Place::AllSaved;
+        }
+        self.overlay = None;
         context.notify();
     }
 
@@ -1599,7 +1736,7 @@ impl Render for Shell {
             )
         } else {
             sidebar::sidebar(
-                &self.place,
+                (&self.place, &self.lists_area),
                 (self.engine.notebook().ok(), self.engine.lists()),
                 self.engine.view().map(|view| &view.sightings),
                 tokens,
@@ -1614,6 +1751,23 @@ impl Render for Shell {
             Overlay::Row(shown) => {
                 menu::layer(*shown, self.choices(shown.address), tokens, context)
             }
+            Overlay::Naming(naming, position) => {
+                lists::naming_layer((naming, *position), &self.list_name, tokens, context)
+            }
+            Overlay::Arrange(list, position) => lists::arrange_layer(
+                (list, *position),
+                self.engine.lists(),
+                (tokens, icon_side),
+                context,
+            ),
+            Overlay::Delete(list, position) => lists::delete_layer(
+                (list, *position),
+                self.engine
+                    .notebook()
+                    .map_or(0, |notebook| saved::count(notebook, Some(list.text()))),
+                tokens,
+                context,
+            ),
             Overlay::Palette(chosen) => palette::layer(
                 &self.commands(context),
                 *chosen,
