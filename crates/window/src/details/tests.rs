@@ -102,6 +102,9 @@ fn typing_a_label_and_a_note_saves_them(app: &mut TestAppContext) {
     click(window, ROW);
     type_into(window, "Field Label", "Rival");
     type_into(window, "Field Note", "Sends a lot");
+    shell.update(window, |view, view_context| {
+        view.show_all_columns(view_context);
+    });
     refresh(&shell, window);
     let saved = notes(&shell, window);
     assert_eq!(saved.label.as_deref(), Some("Rival"));

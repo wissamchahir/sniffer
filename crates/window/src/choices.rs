@@ -107,7 +107,7 @@ impl Choice for Rows {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
     pub(crate) accent: Accent,
@@ -121,9 +121,13 @@ impl Choices {
             .iter()
             .copied()
             .filter(|column| {
-                saved.iter().any(|(name, value)| {
-                    name.text() == column_name(*column) && value.text() == HIDDEN
-                })
+                saved
+                    .iter()
+                    .find(|(name, _)| name.text() == column_name(*column))
+                    .map_or_else(
+                        || column.is_hidden_at_first(),
+                        |(_, value)| value.text() == HIDDEN,
+                    )
             })
             .collect();
         Self {
@@ -133,6 +137,20 @@ impl Choices {
             hidden,
         }
     }
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self::read(&BTreeMap::new())
+    }
+}
+
+pub(crate) fn hidden_at_first() -> BTreeSet<Column> {
+    Column::VARIANTS
+        .iter()
+        .copied()
+        .filter(|column| column.is_hidden_at_first())
+        .collect()
 }
 
 pub(crate) fn column_saved(column: Column, is_hidden: bool) -> Option<SettingValue> {

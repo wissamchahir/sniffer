@@ -154,6 +154,7 @@ pub(crate) const COLUMNS: &str = "Columns";
 pub(crate) const COLUMNS_DOES: &str = "Shows or hides the columns of the peer table.";
 pub(crate) const CHOOSE_COLUMNS: &str = "Choose columns";
 pub(crate) const SHOW_ALL: &str = "Show all";
+pub(crate) const RESET: &str = "Reset";
 pub(crate) const UNPIN_ALL: &str = "Unpin all";
 pub(crate) const PIN_LIMIT: &str = "You can pin up to 3 columns.";
 

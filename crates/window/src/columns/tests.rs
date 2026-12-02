@@ -17,28 +17,43 @@ fn right_click(window: &mut VisualTestContext, text: &'static str) {
 }
 
 #[gpui::test]
-fn the_chooser_hides_a_column_keeps_it_hidden_and_shows_all_again(app: &mut TestAppContext) {
+fn the_chooser_hides_a_column_keeps_it_hidden_shows_all_and_resets(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
-    assert!(is_drawn(window, "heading Note"));
+    assert!(is_drawn(window, "heading Label"));
+    assert!(!is_drawn(window, "heading Note"));
     click(window, "Columns");
     assert!(is_drawn(window, "Column Address On"));
-    click(window, "Column Note On");
     assert!(is_drawn(window, "Column Note Off"));
-    assert!(!is_drawn(window, "heading Note"));
+    click(window, "Column Label On");
+    assert!(is_drawn(window, "Column Label Off"));
+    assert!(!is_drawn(window, "heading Label"));
     click(window, "Column Address On");
     assert!(is_drawn(window, "heading Address"));
-    let saved = shell.read_with(window, |view, _| {
-        view.engine()
-            .sniffer()
-            .expect("the engine runs")
-            .window_choices()
-    });
+    let saved = |opened: &mut VisualTestContext| {
+        shell.read_with(opened, |view, _| {
+            view.engine()
+                .sniffer()
+                .expect("the engine runs")
+                .window_choices()
+        })
+    };
     let word = |text| WindowWord::parse(text).expect("a word");
-    assert_eq!(saved.get(&word("column-note")), Some(&word("hidden")));
+    assert_eq!(
+        saved(window).get(&word("column-label")),
+        Some(&word("hidden"))
+    );
     click(window, "Show all");
     assert!(is_drawn(window, "Column Note On"));
     assert!(is_drawn(window, "heading Note"));
+    click(window, "Reset");
+    assert!(is_drawn(window, "Column Note Off"));
+    assert!(is_drawn(window, "Column Label On"));
+    assert!(!is_drawn(window, "heading Note"));
+    assert!(is_drawn(window, "heading Label"));
+    let after = saved(window);
+    assert_eq!(after.get(&word("column-label")), Some(&word("shown")));
+    assert_eq!(after.get(&word("column-note")), Some(&word("hidden")));
 }
 
 #[gpui::test]

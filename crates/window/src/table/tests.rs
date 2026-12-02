@@ -105,7 +105,10 @@ fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
             .wait_for(|capture| capture.peer_count == 5)
     });
     assert!(has_heard, "the capture kept every peer");
-    shell.update(window, |view, _| view.engine_mut().settle());
+    shell.update(window, |view, view_context| {
+        view.engine_mut().settle();
+        view.show_all_columns(view_context);
+    });
     window.executor().advance_clock(STATISTICS_INTERVAL);
     window.run_until_parked();
     (shell, window)

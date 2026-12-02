@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{Choice as _, Choices, column_saved};
+use crate::choices::{self, Choice as _, Choices, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -994,6 +994,18 @@ impl Shell {
         if !values.is_empty() {
             self.submit(Edit::Set(values), context);
         }
+        context.notify();
+    }
+
+    pub(crate) fn reset_columns(&mut self, context: &mut Context<'_, Self>) {
+        let values: Vec<SettingValue> = Column::VARIANTS
+            .iter()
+            .filter_map(|&column| column_saved(column, column.is_hidden_at_first()))
+            .collect();
+        self.choices.hidden = choices::hidden_at_first();
+        self.sort = None;
+        self.pins = Pins::default();
+        self.submit(Edit::Set(values), context);
         context.notify();
     }
 

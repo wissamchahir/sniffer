@@ -98,6 +98,10 @@ impl Column {
         }
     }
 
+    pub(crate) fn is_hidden_at_first(self) -> bool {
+        matches!(self, Self::Type | Self::Received | Self::Sent | Self::Note)
+    }
+
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Address => "address",
