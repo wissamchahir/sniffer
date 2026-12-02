@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::picker::Pick;
+use crate::picker::{self, Pick};
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
@@ -9,7 +9,7 @@ use gpui::{
 use sniffer_engine::devices::{DeviceChoice, Neighbourhood};
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::storage::{NotebookFile, PeerSummary};
-use sniffer_engine::text::{self, HardwareAddress};
+use sniffer_engine::text;
 use std::cmp::Reverse;
 
 #[cfg(test)]
@@ -155,20 +155,10 @@ pub(crate) fn devices(
     let rows = [all]
         .into_iter()
         .chain(neighbourhood.neighbours.iter().map(|neighbour| {
-            let hardware = HardwareAddress(neighbour.hardware).to_string();
-            let name = neighbour
-                .maker
-                .as_ref()
-                .map_or_else(|| hardware.clone(), |maker| text::shown(&maker.value));
-            let detail = [hardware]
-                .into_iter()
-                .chain(neighbour.addresses.iter().map(ToString::to_string))
-                .collect::<Vec<_>>()
-                .join(", ");
             (
                 DeviceChoice::Device(neighbour.hardware),
-                SharedString::from(name),
-                SharedString::from(detail),
+                SharedString::from(picker::device_name(neighbour)),
+                SharedString::from(picker::device_detail(neighbour)),
             )
         }))
         .zip(0_u64..)

@@ -53,6 +53,10 @@ fn the_picker_lists_the_devices_and_the_adapters_with_the_automatic_one_chosen(
     ] {
         assert!(is_drawn(window, shown), "{shown} is drawn");
     }
+    assert!(is_drawn(
+        window,
+        "detail of 00:00:5E:00:53:01: 192.168.137.23"
+    ));
     let tops: Vec<_> = [
         "Heading Device",
         "Pick All devices",

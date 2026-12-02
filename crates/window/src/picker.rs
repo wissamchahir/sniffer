@@ -313,15 +313,19 @@ pub(crate) fn panel(
         }))
 }
 
-fn device_name(neighbour: &Neighbour) -> String {
+pub(crate) fn device_name(neighbour: &Neighbour) -> String {
     neighbour.maker.as_ref().map_or_else(
         || HardwareAddress(neighbour.hardware).to_string(),
         |maker| text::shown(&maker.value),
     )
 }
 
-fn device_detail(neighbour: &Neighbour) -> String {
-    [HardwareAddress(neighbour.hardware).to_string()]
+pub(crate) fn device_detail(neighbour: &Neighbour) -> String {
+    let hardware = neighbour
+        .maker
+        .as_ref()
+        .map(|_| HardwareAddress(neighbour.hardware).to_string());
+    hardware
         .into_iter()
         .chain(neighbour.addresses.iter().map(ToString::to_string))
         .collect::<Vec<_>>()
@@ -339,6 +343,7 @@ fn choice(
 ) -> Stateful<Div> {
     let selector = format!("Pick {name}");
     let state_selector = format!("{name} {}", wording::chosen(is_on));
+    let detail_selector = format!("detail of {name}: {detail}");
     div()
         .id(id)
         .debug_selector(|| selector)
@@ -373,6 +378,7 @@ fn choice(
                 )
                 .child(
                     div()
+                        .debug_selector(|| detail_selector)
                         .truncate()
                         .font_family(tokens::MONO)
                         .text_size(px(DETAIL_SIZE))
