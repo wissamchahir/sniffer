@@ -299,8 +299,8 @@ impl Sniffer {
         self.storage.read(|stored| stored.choice().clone())
     }
 
-    pub fn everyone(&self) -> Result<Vec<PeerSummary>, Problem> {
-        ask(&self.storage, StorageCommand::Everyone)
+    pub fn everyone(&self) -> Pending<Vec<PeerSummary>> {
+        send(&self.storage, StorageCommand::Everyone)
     }
 
     pub fn history(&self, peer: IpAddr) -> Result<Option<PeerHistory>, Problem> {

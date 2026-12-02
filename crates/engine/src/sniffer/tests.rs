@@ -1191,6 +1191,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
     assert!(
         again
             .everyone()
+            .wait()
             .expect("everyone reads")
             .iter()
             .any(|peer| peer.address == IpAddr::from(GOOGLE))
