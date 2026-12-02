@@ -12,7 +12,7 @@ use sniffer_engine::sightings::Sightings;
 use sniffer_engine::sniffer::{Need, Parts, Sniffer};
 use sniffer_engine::storage::{
     Edit, Export, ExportFailure, ImportMode, ImportReport, NotebookFile, Pending, Problem,
-    read_bounded,
+    SavedList, read_bounded,
 };
 #[cfg(test)]
 use sniffer_engine::testing::{Rings, until};
@@ -128,6 +128,7 @@ pub(crate) struct Running {
     places: PlaceColumns,
     is_loading_cities: bool,
     notebook: Result<NotebookFile, Problem>,
+    lists: Vec<SavedList>,
     saved: Sightings,
     charts: Charts,
     line: Quality,
@@ -142,6 +143,7 @@ impl Running {
             places: sniffer.columns(),
             is_loading_cities: sniffer.is_loading_cities(),
             notebook: Err(Problem::Stopped),
+            lists: Vec::new(),
             saved: Sightings::default(),
             charts: sniffer.charts(),
             line: sniffer.line(),
@@ -173,9 +175,11 @@ impl Running {
             .as_ref()
             .map_or_else(|_| Vec::new(), saved_addresses);
         let saved = self.sniffer.sightings_of(&addresses);
-        let is_new = notebook != self.notebook || saved != self.saved;
+        let lists = self.sniffer.saved_lists().unwrap_or_default();
+        let is_new = notebook != self.notebook || saved != self.saved || lists != self.lists;
         self.notebook = notebook;
         self.saved = saved;
+        self.lists = lists;
         is_new
     }
 }
@@ -241,6 +245,13 @@ impl Engine {
         match self {
             Self::Running(running) => running.notebook.as_ref().map_err(Clone::clone),
             Self::Unstarted(_) | Self::Stopped => Err(Problem::Stopped),
+        }
+    }
+
+    pub(crate) fn lists(&self) -> &[SavedList] {
+        match self {
+            Self::Running(running) => &running.lists,
+            Self::Unstarted(_) | Self::Stopped => &[],
         }
     }
 

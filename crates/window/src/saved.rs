@@ -1,3 +1,4 @@
+use crate::assets::Icon;
 use crate::peers::Status;
 use crate::search::Query;
 use crate::shell::Shell;
@@ -9,7 +10,7 @@ use gpui::{
 };
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::sightings::{Sighting, Sightings};
-use sniffer_engine::storage::NotebookFile;
+use sniffer_engine::storage::{NotebookFile, SavedList};
 use sniffer_engine::text;
 use sniffer_engine::watch::View;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +74,7 @@ impl Column {
 
 pub(crate) struct Saved<'shell> {
     pub(crate) notebook: &'shell NotebookFile,
+    pub(crate) lists: &'shell [SavedList],
     pub(crate) sightings: Option<&'shell Sightings>,
     pub(crate) view: Option<&'shell View>,
     pub(crate) list: Option<&'shell str>,
@@ -146,14 +148,14 @@ impl Saved<'_> {
         }
     }
 
-    fn other_lists(&self, address: IpAddr) -> Vec<&str> {
-        self.notebook
-            .lists
-            .get(&address)
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .filter(|name| Some(*name) != self.list)
+    fn other_lists(&self, address: IpAddr) -> Vec<&SavedList> {
+        let joined = self.notebook.lists.get(&address);
+        self.lists
+            .iter()
+            .filter(|list| {
+                let name = list.name.text();
+                Some(name) != self.list && joined.is_some_and(|names| names.contains(name))
+            })
             .collect()
     }
 
@@ -189,17 +191,12 @@ impl Saved<'_> {
             Column::Lists(_) => self
                 .other_lists(address)
                 .into_iter()
-                .map(text::shown)
+                .map(|list| text::shown(list.name.text()))
                 .collect::<Vec<_>>()
                 .join(", "),
             Column::Note => text_of(&self.notebook.notes),
         }
     }
-}
-
-pub(crate) fn list_names(notebook: &NotebookFile) -> Vec<String> {
-    let names: BTreeSet<&String> = notebook.lists.values().flatten().collect();
-    names.into_iter().cloned().collect()
 }
 
 pub(crate) fn count(notebook: &NotebookFile, list: Option<&str>) -> usize {
@@ -269,8 +266,9 @@ pub(crate) fn table(
         "saved",
         count,
         context.processor(
-            move |shell: &mut Shell, range: Range<usize>, _: &mut Window, row_context| {
-                shell.saved_rows(&rows, range, row_context)
+            move |shell: &mut Shell, range: Range<usize>, window: &mut Window, row_context| {
+                let icon_side = tokens::icon_side(window.scale_factor());
+                shell.saved_rows(&rows, (range, icon_side), row_context)
             },
         ),
     )
@@ -304,7 +302,7 @@ pub(crate) fn row(
     saved: &Saved<'_>,
     (row, place): (Row, usize),
     is_selected: bool,
-    tokens: Tokens,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let frame = div()
@@ -335,6 +333,28 @@ pub(crate) fn row(
         Row::Person(address) => {
             let cells = saved.columns().into_iter().map(|column| {
                 let text = saved.cell(column, address);
+                let marks = match column {
+                    Column::Lists(_) => saved
+                        .other_lists(address)
+                        .into_iter()
+                        .map(|list| {
+                            let selector = format!(
+                                "Mark {address} {} {}",
+                                list.name.text(),
+                                list.color.word()
+                            );
+                            Icon::List
+                                .draw(tokens.list(list.color), icon_side)
+                                .debug_selector(|| selector)
+                        })
+                        .collect(),
+                    Column::Label
+                    | Column::Address
+                    | Column::Country
+                    | Column::Network
+                    | Column::City
+                    | Column::Note => Vec::new(),
+                };
                 let selector = format!("{} of {address}: {text}", wording::saved_heading(column));
                 column
                     .sized(cell())
@@ -349,6 +369,8 @@ pub(crate) fn row(
                         !matches!(column, Column::Label | Column::Address),
                         |quiet| quiet.text_color(tokens.muted),
                     )
+                    .gap(px(tokens::FACT_INSET))
+                    .children(marks)
                     .child(div().min_w_0().truncate().child(text))
             });
             frame

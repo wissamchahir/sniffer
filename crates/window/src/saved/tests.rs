@@ -2,6 +2,7 @@ use crate::tests::{
     capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, save,
 };
 use gpui::{TestAppContext, VisualTestContext, px, size};
+use sniffer_engine::storage::{Edit, ListColor, ListName};
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -80,6 +81,37 @@ fn a_list_shows_its_members_and_only_the_other_lists_they_are_in(app: &mut TestA
     assert!(is_drawn(window, "Not here 1"));
     assert!(!is_drawn(window, "heading Also in"));
     assert!(!is_drawn(window, "heading Lists"));
+}
+
+#[gpui::test]
+fn a_list_color_marks_it_in_the_sidebar_the_lists_column_and_the_details(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[HERE])), 1);
+    save(
+        &shell,
+        window,
+        vec![
+            listed(AWAY, "Friends"),
+            listed(AWAY, "Crew"),
+            Edit::ColorList {
+                list: ListName::parse("Crew").expect("a list name"),
+                color: ListColor::Green,
+            },
+        ],
+    );
+    click(window, "All saved");
+    for mark in [
+        "Sidebar Friends blue",
+        "Sidebar Crew green",
+        "Mark 9.9.9.9 Friends blue",
+        "Mark 9.9.9.9 Crew green",
+        "Lists of 9.9.9.9: Friends, Crew",
+    ] {
+        assert!(is_drawn(window, mark), "{mark}");
+    }
+    click(window, "Address of 9.9.9.9: 9.9.9.9");
+    assert!(is_drawn(window, "Details Friends blue"));
+    assert!(is_drawn(window, "Details Crew green"));
 }
 
 #[gpui::test]

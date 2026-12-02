@@ -1,5 +1,6 @@
 use gpui::{App, FontFeatures, Hsla, Rgba, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode};
+use sniffer_engine::storage::ListColor;
 use std::borrow::Cow;
 use std::sync::Arc;
 use strum::VariantArray;
@@ -163,11 +164,16 @@ impl Tokens {
         }
     }
 
-    pub(crate) fn list(self, place: usize) -> Hsla {
-        self.lists
-            .get(place.checked_rem(self.lists.len()).unwrap_or_default())
-            .copied()
-            .unwrap_or(self.muted)
+    pub(crate) fn list(self, color: ListColor) -> Hsla {
+        let [blue, amber, violet, red, green, pink] = self.lists;
+        match color {
+            ListColor::Blue => blue,
+            ListColor::Amber => amber,
+            ListColor::Violet => violet,
+            ListColor::Red => red,
+            ListColor::Green => green,
+            ListColor::Pink => pink,
+        }
     }
 
     pub(crate) fn apply(self, appearance: Appearance, app: &mut App) {

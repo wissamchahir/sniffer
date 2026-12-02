@@ -6,7 +6,7 @@ use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Context, Div, ElementId, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
 use sniffer_engine::sightings::{Sighting, Sightings};
-use sniffer_engine::storage::NotebookFile;
+use sniffer_engine::storage::{ListColor, NotebookFile, SavedList};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -72,7 +72,7 @@ impl Place {
         }
     }
 
-    fn mark(&self, tokens: Tokens, list: usize) -> (Icon, Hsla) {
+    fn mark(&self, tokens: Tokens, color: Option<ListColor>) -> (Icon, Hsla) {
         match self {
             Self::Everyone => (Icon::Users, tokens.muted),
             Self::Joined => (Icon::Joined, tokens.accent),
@@ -81,7 +81,10 @@ impl Place {
             Self::Services => (Icon::Service, tokens.faint),
             Self::Hidden => (Icon::EyeOff, tokens.faint),
             Self::AllSaved => (Icon::Notebook, tokens.muted),
-            Self::List(_) => (Icon::List, tokens.list(list)),
+            Self::List(_) => (
+                Icon::List,
+                color.map_or(tokens.muted, |shown| tokens.list(shown)),
+            ),
             Self::History => (Icon::History, tokens.muted),
             Self::Devices => (Icon::Devices, tokens.muted),
             Self::Settings => (Icon::Gear, tokens.muted),
@@ -91,27 +94,29 @@ impl Place {
 
 pub(crate) fn sidebar(
     chosen: &Place,
-    notebook: Option<&NotebookFile>,
+    (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
     sightings: Option<&Sightings>,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
-    let lists = notebook.map_or_else(Vec::new, saved::list_names);
-    let session_places = Place::SESSION.into_iter().map(|place| (place, 0));
-    let saved_places = [(Place::AllSaved, 0)].into_iter().chain(
-        lists
-            .iter()
-            .map(|name| Place::List(SharedString::from(name.clone())))
-            .zip(0..),
-    );
-    let browse_places = Place::BROWSE.into_iter().map(|place| (place, 0));
+    let session_places = Place::SESSION.into_iter().map(|place| (place, None));
+    let saved_places = [(Place::AllSaved, None)]
+        .into_iter()
+        .chain(lists.iter().map(|list| {
+            (
+                Place::List(SharedString::from(list.name.text().to_owned())),
+                Some(list.color),
+            )
+        }));
+    let browse_places = Place::BROWSE.into_iter().map(|place| (place, None));
     let mut entries = session_places
         .chain(saved_places)
         .chain(browse_places)
         .zip(0_u64..)
-        .map(|((place, list), order)| {
-            let mark = place.mark(tokens, list);
+        .map(|((place, color), order)| {
+            let (icon, hue) = place.mark(tokens, color);
+            let mark = (icon, hue, color.map(ListColor::word));
             let count = match &place {
                 Place::AllSaved => notebook.map(|known| saved::count(known, None)),
                 Place::List(name) => notebook.map(|known| saved::count(known, Some(name))),
@@ -139,7 +144,8 @@ pub(crate) fn sidebar(
         .take(lists.len().saturating_add(1))
         .collect();
     let browse: Vec<_> = entries.collect();
-    let settings = Place::Settings.mark(tokens, 0);
+    let (settings_icon, settings_hue) = Place::Settings.mark(tokens, None);
+    let settings = (settings_icon, settings_hue, None);
     div()
         .flex()
         .flex_col()
@@ -188,7 +194,7 @@ fn heading(text: &'static str, tokens: Tokens) -> Div {
 
 fn item(
     (place, order): (Place, u64),
-    (icon, color): (Icon, Hsla),
+    (icon, color, mark_word): (Icon, Hsla, Option<&'static str>),
     count: Option<usize>,
     chosen: &Place,
     tokens: Tokens,
@@ -196,6 +202,7 @@ fn item(
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let name = place.name();
+    let mark_selector = format!("Sidebar {name} {}", mark_word.unwrap_or_default());
     let is_chosen = place == *chosen;
     let selector = name.to_string();
     let counted = count.map(|shown| (shown.to_string(), format!("{name} {shown}")));
@@ -219,7 +226,7 @@ fn item(
             other.hover(move |style| style.bg(tokens.hover))
         })
         .focus_visible(move |style| style.bg(tokens.selected))
-        .child(icon.draw(color, icon_side))
+        .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(counted.map(|(text, count_selector)| {
             div()

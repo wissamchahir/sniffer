@@ -1,5 +1,6 @@
 use super::{Accent, Appearance, Tokens};
 use gpui::{Hsla, Rgba, WindowAppearance};
+use sniffer_engine::storage::ListColor;
 use strum::VariantArray as _;
 
 fn luminance(color: Hsla) -> f32 {
@@ -76,9 +77,13 @@ fn text_and_icons_stay_readable_in_every_theme_and_accent() {
 }
 
 #[test]
-fn each_list_takes_the_next_color_and_the_seventh_starts_again() {
-    let tokens = Tokens::of(Appearance::Light, Accent::default());
-    let colors: Vec<_> = (0..7).map(|place| tokens.list(place)).collect();
-    assert_eq!(&colors[..6], &tokens.lists[..]);
-    assert_eq!(colors[6], tokens.lists[0]);
+fn each_list_color_draws_its_own_list_token() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let tokens = Tokens::of(appearance, Accent::default());
+        let colors: Vec<_> = ListColor::VARIANTS
+            .iter()
+            .map(|color| tokens.list(*color))
+            .collect();
+        assert_eq!(colors, tokens.lists);
+    }
 }

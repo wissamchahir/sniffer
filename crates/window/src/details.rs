@@ -10,9 +10,8 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
-use sniffer_engine::storage::{NotebookFile, Problem};
+use sniffer_engine::storage::{ListColor, NotebookFile, Problem, SavedList};
 use sniffer_engine::text;
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -116,6 +115,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) now: SystemTime,
     pub(crate) has_city: bool,
     pub(crate) notebook: Result<&'shell NotebookFile, Problem>,
+    pub(crate) lists: &'shell [SavedList],
     pub(crate) fields: &'shell Fields,
     pub(crate) icon_side: f32,
 }
@@ -373,11 +373,17 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
             .into_any_element()
     };
     let address = shown.address;
-    let names: BTreeSet<&String> = notebook.lists.values().flatten().collect();
     let joined = notebook.lists.get(&address);
-    let toggles = names.into_iter().zip(0..).map(|(name, place)| {
+    let toggles = shown.lists.iter().zip(0..).map(|(list, place)| {
+        let name = list.name.text();
         let is_on = joined.is_some_and(|lists| lists.contains(name));
-        list_toggle((name, place), is_on, shown.icon_side, tokens, context)
+        list_toggle(
+            (name, list.color, place),
+            is_on,
+            shown.icon_side,
+            tokens,
+            context,
+        )
     });
     vec![
         field(&shown.fields.label, wording::LABEL),
@@ -395,7 +401,7 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
 }
 
 fn list_toggle(
-    (name, place): (&str, usize),
+    (name, color, place): (&str, ListColor, usize),
     is_on: bool,
     icon_side: f32,
     tokens: Tokens,
@@ -423,14 +429,14 @@ fn list_toggle(
             item.hover(move |style| style.bg(tokens.hover))
         })
         .focus_visible(move |style| style.bg(tokens.selected))
-        .child(Icon::List.draw(
-            if is_on {
-                tokens.list(place)
-            } else {
-                tokens.faint
-            },
-            icon_side,
-        ))
+        .child(if is_on {
+            let mark_selector = format!("Details {name} {}", color.word());
+            Icon::List
+                .draw(tokens.list(color), icon_side)
+                .debug_selector(|| mark_selector)
+        } else {
+            Icon::List.draw(tokens.faint, icon_side)
+        })
         .child(shown)
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.toggle_list(&list, shell_context);

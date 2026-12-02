@@ -252,10 +252,9 @@ impl Shell {
         let controls = self.offered();
         let lists = self
             .engine
-            .notebook()
-            .map_or_else(|_| Vec::new(), saved::list_names)
-            .into_iter()
-            .map(|name| Place::List(SharedString::from(name)))
+            .lists()
+            .iter()
+            .map(|list| Place::List(SharedString::from(list.name.text().to_owned())))
             .collect();
         let offered = Offered {
             controls: &controls,
@@ -958,15 +957,13 @@ impl Shell {
             .ok()
             .and_then(|notebook| notebook.lists.get(&address).cloned())
             .unwrap_or_default();
-        let lists = self
-            .engine
-            .notebook()
-            .map_or_else(|_| Vec::new(), saved::list_names)
-            .into_iter()
-            .map(|name| Choice::List {
+        let lists = self.engine.lists().iter().map(|list| {
+            let name = list.name.text().to_owned();
+            Choice::List {
                 is_on: joined.contains(&name),
                 name,
-            });
+            }
+        });
         let is_hidden = self.engine.view().is_some_and(|view| {
             view.sightings
                 .rows
@@ -1233,6 +1230,7 @@ impl Shell {
         };
         Some(Saved {
             notebook: self.engine.notebook().ok()?,
+            lists: self.engine.lists(),
             sightings: self.engine.saved(),
             view: self.engine.view(),
             list,
@@ -1347,7 +1345,7 @@ impl Shell {
     pub(crate) fn saved_rows(
         &self,
         rows: &[Row],
-        range: Range<usize>,
+        (range, icon_side): (Range<usize>, f32),
         context: &Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let query = self.query(context);
@@ -1362,7 +1360,13 @@ impl Shell {
             .map(|(&row, place)| {
                 let is_selected =
                     matches!(row, Row::Person(address) if Some(address) == self.selected);
-                saved::row(&saved, (row, place), is_selected, tokens, context)
+                saved::row(
+                    &saved,
+                    (row, place),
+                    is_selected,
+                    (tokens, icon_side),
+                    context,
+                )
             })
             .collect()
     }
@@ -1473,6 +1477,7 @@ impl Render for Shell {
                     now: current.map_or_else(SystemTime::now, |known| known.now),
                     has_city: is_city_shown(&self.engine),
                     notebook: self.engine.notebook(),
+                    lists: self.engine.lists(),
                     fields: &self.fields,
                     icon_side,
                 },
@@ -1595,7 +1600,7 @@ impl Render for Shell {
         } else {
             sidebar::sidebar(
                 &self.place,
-                self.engine.notebook().ok(),
+                (self.engine.notebook().ok(), self.engine.lists()),
                 self.engine.view().map(|view| &view.sightings),
                 tokens,
                 icon_side,
