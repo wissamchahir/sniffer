@@ -79,6 +79,9 @@ The shortcuts are the prototype's: Command or Ctrl with Shift and P for the pale
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows, and on a Mac the menu bar holds the same commands.
 Outside a text field, the up and down arrows move the selection through the chosen view's rows.
 Escape closes the palette, an import, a menu, a text field's focus, Settings and then the details, in that order.
+History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
+Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
+Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
 Settings replaces the sidebar with Back, a search field and the categories Appearance, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
 A search looks through every category's names and descriptions, and every word must match.
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.

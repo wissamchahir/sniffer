@@ -150,6 +150,11 @@ pub(crate) const SHOW_ALL: &str = "Show all";
 pub(crate) const UNPIN_ALL: &str = "Unpin all";
 pub(crate) const PIN_LIMIT: &str = "You can pin up to 3 columns.";
 
+pub(crate) const NO_HISTORY: &str = "No one met twice";
+pub(crate) const HISTORY_STEPS: &str = "A peer appears here once you meet them in a second sniff.";
+pub(crate) const NO_DEVICES: &str = "No devices found";
+pub(crate) const DEVICES_STEPS: &str = "Sniffer lists the devices that Windows knows on the capture adapter\u{2019}s network and the devices that the capture heard.";
+
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Add => "Add",
@@ -819,4 +824,15 @@ pub(crate) fn always_shown(name: &str) -> String {
 
 pub(crate) fn pin_up_to(name: &str) -> String {
     format!("Pin up to {name}")
+}
+
+pub(crate) fn sniffs(count: u64) -> String {
+    match count {
+        1 => "1 sniff".to_owned(),
+        _ => format!("{} sniffs", text::grouped(count)),
+    }
+}
+
+pub(crate) fn watch(is_on: bool) -> &'static str {
+    if is_on { "Watching" } else { "Watch" }
 }

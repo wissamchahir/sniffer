@@ -132,6 +132,8 @@ fn empty_state(
             wording::empty_list(name).into(),
             wording::HOW_TO_ADD_TO_A_LIST.into(),
         )),
-        Place::History | Place::Devices | Place::Settings => None,
+        Place::History => Some((wording::NO_HISTORY.into(), wording::HISTORY_STEPS.into())),
+        Place::Devices => Some((wording::NO_DEVICES.into(), wording::DEVICES_STEPS.into())),
+        Place::Settings => None,
     }
 }

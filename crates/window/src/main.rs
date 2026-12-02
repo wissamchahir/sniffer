@@ -12,6 +12,7 @@ mod details;
 mod engine;
 mod filters;
 mod menu;
+mod pages;
 mod palette;
 mod panel;
 mod parts;

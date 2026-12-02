@@ -6,6 +6,7 @@ use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::menu::{self, Choice, Menu};
+use crate::pages::{self, History};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
 use crate::parts;
@@ -28,6 +29,8 @@ use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
+use sniffer_engine::sightings::Sightings;
+use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
     Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, Problem, SavedFile, SettingValue,
 };
@@ -76,6 +79,8 @@ pub(crate) struct Shell {
     filters: Filters,
     filter_area: Area,
     columns_area: Area,
+    history: Option<History>,
+    devices: Neighbourhood,
     search: Entity<InputState>,
     import: Option<Import>,
     message: Option<SharedString>,
@@ -213,6 +218,8 @@ impl Shell {
             filters: Filters::default(),
             filter_area: Area::default(),
             columns_area: Area::default(),
+            history: None,
+            devices: Neighbourhood::default(),
             search,
             import: None,
             message: None,
@@ -577,8 +584,68 @@ impl Shell {
     }
 
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
+        match place {
+            Place::History => self.load_history(context),
+            Place::Devices => self.devices = self.neighbourhood(),
+            Place::Everyone
+            | Place::Joined
+            | Place::Left
+            | Place::NoDirectLink
+            | Place::Services
+            | Place::Hidden
+            | Place::AllSaved
+            | Place::List(_)
+            | Place::Settings => {}
+        }
         self.place = place;
         context.notify();
+    }
+
+    fn neighbourhood(&self) -> Neighbourhood {
+        self.engine
+            .sniffer()
+            .and_then(|sniffer| {
+                let capture = sniffer.capture();
+                let adapter = capture.source.found()?;
+                Some(sniffer.neighbours(adapter))
+            })
+            .unwrap_or_default()
+    }
+
+    fn load_history(&self, context: &Context<'_, Self>) {
+        let Some(pending) = self.engine.sniffer().map(Sniffer::everyone) else {
+            return;
+        };
+        context
+            .spawn(async move |shell, application| {
+                let found = application
+                    .background_executor()
+                    .spawn(async move { pending.wait() })
+                    .await;
+                let _shown = shell.update(application, |opened, shell_context| {
+                    match found {
+                        Ok(summaries) => {
+                            let addresses: Vec<IpAddr> =
+                                summaries.iter().map(|summary| summary.address).collect();
+                            let sightings = opened
+                                .engine
+                                .sniffer()
+                                .map_or_else(Sightings::default, |sniffer| {
+                                    sniffer.sightings_of(&addresses)
+                                });
+                            opened.history = Some(History {
+                                summaries,
+                                sightings,
+                            });
+                        }
+                        Err(problem) => {
+                            opened.message = Some(wording::notebook_problem(&problem).into());
+                        }
+                    }
+                    shell_context.notify();
+                });
+            })
+            .detach();
     }
 
     pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
@@ -723,15 +790,7 @@ impl Shell {
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         window.focus(&self.focus, context);
-        let neighbourhood = self
-            .engine
-            .sniffer()
-            .and_then(|sniffer| {
-                let capture = sniffer.capture();
-                let adapter = capture.source.found()?;
-                Some(sniffer.neighbours(adapter))
-            })
-            .unwrap_or_default();
+        let neighbourhood = self.neighbourhood();
         self.overlay = Some(Overlay::Picker(neighbourhood));
         context.notify();
     }
@@ -1213,6 +1272,25 @@ impl Shell {
         tokens: Tokens,
         context: &Context<'_, Self>,
     ) -> Option<Stateful<Div>> {
+        match &self.place {
+            Place::History => {
+                return pages::history(self.history.as_ref()?, self.engine.notebook().ok(), tokens);
+            }
+            Place::Devices => {
+                let chosen = self.engine.view()?.capture.device_choice;
+                let icon_side = tokens::icon_side(window.scale_factor());
+                return pages::devices(&self.devices, chosen, tokens, icon_side, context);
+            }
+            Place::Everyone
+            | Place::Joined
+            | Place::Left
+            | Place::NoDirectLink
+            | Place::Services
+            | Place::Hidden
+            | Place::AllSaved
+            | Place::List(_)
+            | Place::Settings => {}
+        }
         let query = self.query(context);
         if let Some(saved) = self.saved(&query) {
             return saved::table(&saved, tokens, context);
