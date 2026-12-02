@@ -40,16 +40,45 @@ fn a_dark_system_appearance_gives_the_dark_tokens() {
 }
 
 #[test]
-fn text_and_the_accent_stay_readable_on_the_panel_in_every_theme() {
+fn text_and_icons_stay_readable_in_every_theme_and_accent() {
     for appearance in [Appearance::Light, Appearance::Dark] {
         for accent in Accent::VARIANTS {
             let tokens = Tokens::of(appearance, *accent);
-            for (name, color) in [("text", tokens.text), ("faint", tokens.faint)] {
+            let words = [
+                ("text", tokens.text),
+                ("muted", tokens.muted),
+                ("faint", tokens.faint),
+            ];
+            for (name, color) in words {
                 let ratio = contrast(color, tokens.panel);
                 assert!(ratio >= 4.5, "{name} in {appearance:?} is {ratio}:1");
             }
-            let ratio = contrast(tokens.accent, tokens.panel);
-            assert!(ratio >= 3.0, "{accent:?} in {appearance:?} is {ratio}:1");
+            let marks = [
+                ("accent", tokens.accent),
+                ("unlinked", tokens.unlinked),
+                ("muted", tokens.muted),
+                ("faint", tokens.faint),
+            ]
+            .into_iter()
+            .chain(tokens.lists.map(|color| ("list", color)));
+            for (name, color) in marks {
+                for (under, background) in [("panel", tokens.panel), ("selected", tokens.selected)]
+                {
+                    let ratio = contrast(color, background);
+                    assert!(
+                        ratio >= 3.0,
+                        "{name} on {under} with {accent:?} in {appearance:?} is {ratio}:1"
+                    );
+                }
+            }
         }
     }
+}
+
+#[test]
+fn each_list_takes_the_next_color_and_the_seventh_starts_again() {
+    let tokens = Tokens::of(Appearance::Light, Accent::default());
+    let colors: Vec<_> = (0..7).map(|place| tokens.list(place)).collect();
+    assert_eq!(&colors[..6], &tokens.lists[..]);
+    assert_eq!(colors[6], tokens.lists[0]);
 }

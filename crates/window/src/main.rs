@@ -4,12 +4,15 @@
     reason = "gpui-pre and its own dependencies ask for several versions of the same crates"
 )]
 
+mod assets;
 mod shell;
+mod sidebar;
 #[cfg(test)]
 mod tests;
 mod tokens;
 mod wording;
 
+use assets::Assets;
 use gpui::{
     App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, px, size,
@@ -40,15 +43,17 @@ fn open(app: &mut App) -> Result<WindowHandle<Root>> {
 }
 
 fn main() {
-    gpui_platform::application().run(|app: &mut App| {
-        app.on_window_closed(|application, _| {
-            if application.windows().is_empty() {
-                application.quit();
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(|app: &mut App| {
+            app.on_window_closed(|application, _| {
+                if application.windows().is_empty() {
+                    application.quit();
+                }
+            })
+            .detach();
+            if open(app).is_err() {
+                app.quit();
             }
-        })
-        .detach();
-        if open(app).is_err() {
-            app.quit();
-        }
-    });
+        });
 }

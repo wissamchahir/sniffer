@@ -1,6 +1,7 @@
 use super::Shell;
+use crate::sidebar::Place;
 use crate::tokens::Appearance;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Root, Theme, ThemeMode};
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -45,4 +46,64 @@ fn the_window_writes_in_inter_and_jetbrains_mono(app: &mut TestAppContext) {
         )
     });
     assert_eq!(families, ("Inter".to_owned(), "JetBrains Mono".to_owned()));
+}
+
+#[gpui::test]
+fn the_sidebar_shows_session_saved_with_each_list_browse_and_settings_last(
+    app: &mut TestAppContext,
+) {
+    let (shell, window) = open(app);
+    shell.update(window, |view, view_context| {
+        view.lists = vec!["Friends".into(), "Avoid".into()];
+        view_context.notify();
+    });
+    window.run_until_parked();
+    let entries = [
+        "Session",
+        "Everyone",
+        "Joined",
+        "Left",
+        "No reply",
+        "Services and relays",
+        "Hidden",
+        "Saved",
+        "All saved",
+        "Friends",
+        "Avoid",
+        "Browse",
+        "History",
+        "Devices",
+        "Settings",
+    ];
+    let tops: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            window
+                .debug_bounds(entry)
+                .unwrap_or_else(|| panic!("{entry} is drawn"))
+                .top()
+        })
+        .collect();
+    assert!(tops.is_sorted(), "the entries go down in order: {tops:?}");
+}
+
+#[gpui::test]
+fn clicking_an_entry_chooses_it(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place.clone()),
+        Place::Everyone
+    );
+    for (entry, place) in [
+        ("No reply", Place::NoReply),
+        ("All saved", Place::AllSaved),
+        ("Settings", Place::Settings),
+    ] {
+        let middle = window
+            .debug_bounds(entry)
+            .expect("the entry is drawn")
+            .center();
+        window.simulate_click(middle, Modifiers::none());
+        assert_eq!(shell.read_with(window, |view, _| view.place.clone()), place);
+    }
 }

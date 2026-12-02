@@ -1,0 +1,95 @@
+use gpui::{AssetSource, Hsla, Result, SharedString, Svg, prelude::*, px, svg};
+use std::borrow::Cow;
+use strum::VariantArray;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum Icon {
+    Devices,
+    EyeOff,
+    Gear,
+    History,
+    Joined,
+    Left,
+    List,
+    Notebook,
+    Service,
+    Unlinked,
+    Users,
+    WindowClose,
+    WindowMaximize,
+    WindowMinimize,
+    WindowRestore,
+}
+
+impl Icon {
+    pub(crate) fn draw(self, color: Hsla, side: f32) -> Svg {
+        svg()
+            .path(self.path())
+            .flex_none()
+            .size(px(side))
+            .text_color(color)
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::Devices => "icons/solid/devices.svg",
+            Self::EyeOff => "icons/solid/eye-off.svg",
+            Self::Gear => "icons/solid/gear.svg",
+            Self::History => "icons/solid/history.svg",
+            Self::Joined => "icons/solid/joined.svg",
+            Self::Left => "icons/solid/left.svg",
+            Self::List => "icons/solid/list.svg",
+            Self::Notebook => "icons/solid/notebook.svg",
+            Self::Service => "icons/solid/service.svg",
+            Self::Unlinked => "icons/solid/unlinked.svg",
+            Self::Users => "icons/solid/users.svg",
+            Self::WindowClose => "icons/window-close.svg",
+            Self::WindowMaximize => "icons/window-maximize.svg",
+            Self::WindowMinimize => "icons/window-minimize.svg",
+            Self::WindowRestore => "icons/window-restore.svg",
+        }
+    }
+
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Devices => include_bytes!("../assets/icons/solid/devices.svg"),
+            Self::EyeOff => include_bytes!("../assets/icons/solid/eye-off.svg"),
+            Self::Gear => include_bytes!("../assets/icons/solid/gear.svg"),
+            Self::History => include_bytes!("../assets/icons/solid/history.svg"),
+            Self::Joined => include_bytes!("../assets/icons/solid/joined.svg"),
+            Self::Left => include_bytes!("../assets/icons/solid/left.svg"),
+            Self::List => include_bytes!("../assets/icons/solid/list.svg"),
+            Self::Notebook => include_bytes!("../assets/icons/solid/notebook.svg"),
+            Self::Service => include_bytes!("../assets/icons/solid/service.svg"),
+            Self::Unlinked => include_bytes!("../assets/icons/solid/unlinked.svg"),
+            Self::Users => include_bytes!("../assets/icons/solid/users.svg"),
+            Self::WindowClose => include_bytes!("../assets/icons/window-close.svg"),
+            Self::WindowMaximize => include_bytes!("../assets/icons/window-maximize.svg"),
+            Self::WindowMinimize => include_bytes!("../assets/icons/window-minimize.svg"),
+            Self::WindowRestore => include_bytes!("../assets/icons/window-restore.svg"),
+        }
+    }
+}
+
+pub(crate) struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(Icon::VARIANTS
+            .iter()
+            .find(|icon| icon.path() == path)
+            .map(|icon| Cow::Borrowed(icon.bytes())))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(Icon::VARIANTS
+            .iter()
+            .map(|icon| icon.path())
+            .filter(|found| found.starts_with(path))
+            .map(SharedString::from)
+            .collect())
+    }
+}

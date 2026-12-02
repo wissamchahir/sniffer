@@ -37,6 +37,7 @@ The `profiling` profile inherits `release` with full debug information, no strip
   It packs the country file and the GeoNames cities file with gzip, and the engine inflates each the first time a lookup reaches it.
   It leaves the network file unpacked, because every `watch` opens it, and inflating it measured 7 MB more working memory than the exe saved on disk.
 - The build date that dates the built-in data is `SOURCE_DATE_EPOCH` when it is set, and otherwise the start of the day the build script last ran.
+- `crates/window/src/assets.rs` embeds each pixel icon the window draws from `crates/window/assets/icons/`, and the window buttons that gpui-component asks for on Windows.
 - `crates/window/src/tokens.rs` embeds Inter and JetBrains Mono from `crates/window/assets/fonts/`, where each font keeps its SIL Open Font License file.
 - SQLite isn't a crate: on Windows the engine links Windows' own `winsqlite3.dll`, and elsewhere the system's SQLite, for the tests.
   On Windows 11 Pro 10.0.26200 on 2026-11-26, `winsqlite3.dll` is SQLite 3.51.1, the version `sqlite3_libversion()` returned in PowerShell through `Add-Type -Namespace Probe -Name Sqlite -MemberDefinition '[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] public static extern System.IntPtr sqlite3_libversion();'` and `[Runtime.InteropServices.Marshal]::PtrToStringAnsi([Probe.Sqlite]::sqlite3_libversion())`.

@@ -11,6 +11,15 @@ pub(crate) const SANS: &str = "Inter";
 pub(crate) const MONO: &str = "JetBrains Mono";
 pub(crate) const TEXT_SIZE: f32 = 13.0;
 pub(crate) const LINE_HEIGHT: f32 = 18.0;
+pub(crate) const HEADING_SIZE: f32 = 12.0;
+pub(crate) const BAR_HEIGHT: f32 = 44.0;
+pub(crate) const GAP: f32 = 8.0;
+pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;
+pub(crate) const ITEM_HEIGHT: f32 = 28.0;
+pub(crate) const HEADING_HEIGHT: f32 = 26.0;
+pub(crate) const HEADING_INSET: f32 = 16.0;
+const ICON_DOTS: f32 = 12.0;
+const ICON_SIDE: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Appearance {
@@ -40,10 +49,15 @@ pub(crate) enum Accent {
 pub(crate) struct Tokens {
     pub(crate) background: Hsla,
     pub(crate) panel: Hsla,
+    pub(crate) hover: Hsla,
+    pub(crate) selected: Hsla,
     pub(crate) rule: Hsla,
     pub(crate) text: Hsla,
+    pub(crate) muted: Hsla,
     pub(crate) faint: Hsla,
     pub(crate) accent: Hsla,
+    pub(crate) unlinked: Hsla,
+    pub(crate) lists: [Hsla; 6],
 }
 
 impl Tokens {
@@ -62,20 +76,53 @@ impl Tokens {
             Appearance::Dark => Self {
                 background: gray(0.15),
                 panel: gray(0.2),
+                hover: gray(0.24),
+                selected: gray(0.28),
                 rule: gray(1.0).opacity(0.1),
                 text: gray(0.95),
+                muted: gray(0.76),
                 faint: gray(0.65),
                 accent: accent_color,
+                unlinked: oklch(0.74, 0.1, 240.0),
+                lists: [
+                    (240.0, 0.1),
+                    (75.0, 0.14),
+                    (315.0, 0.16),
+                    (25.0, 0.16),
+                    (150.0, 0.14),
+                    (350.0, 0.14),
+                ]
+                .map(|(hue, chroma)| oklch(0.76, chroma, hue)),
             },
             Appearance::Light => Self {
                 background: gray(1.0),
                 panel: gray(0.962),
+                hover: gray(0.94),
+                selected: gray(0.905),
                 rule: gray(0.0).opacity(0.12),
                 text: gray(0.18),
+                muted: gray(0.4),
                 faint: gray(0.5),
                 accent: accent_color,
+                unlinked: oklch(0.52, 0.12, 245.0),
+                lists: [
+                    (245.0, 0.12),
+                    (65.0, 0.13),
+                    (315.0, 0.2),
+                    (25.0, 0.19),
+                    (150.0, 0.13),
+                    (350.0, 0.18),
+                ]
+                .map(|(hue, chroma)| oklch(0.54, chroma, hue)),
             },
         }
+    }
+
+    pub(crate) fn list(self, place: usize) -> Hsla {
+        self.lists
+            .get(place.checked_rem(self.lists.len()).unwrap_or_default())
+            .copied()
+            .unwrap_or(self.muted)
     }
 
     pub(crate) fn apply(self, appearance: Appearance, app: &mut App) {
@@ -101,6 +148,10 @@ impl Tokens {
             theme.title_bar_border = self.panel;
         });
     }
+}
+
+pub(crate) fn icon_side(scale: f32) -> f32 {
+    (ICON_SIDE * scale / ICON_DOTS).round().max(1.0) * ICON_DOTS / scale
 }
 
 pub(crate) fn tabular() -> FontFeatures {
