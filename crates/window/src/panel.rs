@@ -1,0 +1,70 @@
+use crate::sidebar::Place;
+use crate::tokens::{self, Tokens};
+use crate::wording;
+use gpui::{Div, FontWeight, SharedString, div, prelude::*, px};
+
+pub(crate) fn panel(place: &Place, tokens: Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .bg(tokens.background)
+        .border_1()
+        .border_color(tokens.rule)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(tokens::HEADER_HEIGHT))
+                .px(px(tokens::HEADER_INSET))
+                .border_b_1()
+                .border_color(tokens.rule)
+                .font_weight(FontWeight::MEDIUM)
+                .child(place.name()),
+        )
+        .children(empty_state(place).map(|(title, steps)| {
+            let (title_selector, steps_selector) = (title.to_string(), steps.to_owned());
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(tokens::GAP))
+                .p(px(tokens::EMPTY_INSET))
+                .text_center()
+                .child(
+                    div()
+                        .debug_selector(|| title_selector)
+                        .text_size(px(tokens::EMPTY_TITLE_SIZE))
+                        .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| steps_selector)
+                        .text_color(tokens.muted)
+                        .child(steps),
+                )
+        }))
+}
+
+fn empty_state(place: &Place) -> Option<(SharedString, &'static str)> {
+    match place {
+        Place::Everyone
+        | Place::Joined
+        | Place::Left
+        | Place::NoReply
+        | Place::Services
+        | Place::Hidden => Some((wording::READY.into(), wording::READY_STEPS)),
+        Place::AllSaved => Some((wording::NO_ONE_SAVED.into(), wording::HOW_TO_SAVE)),
+        Place::List(name) => Some((
+            wording::empty_list(name).into(),
+            wording::HOW_TO_ADD_TO_A_LIST,
+        )),
+        Place::History | Place::Devices | Place::Settings => None,
+    }
+}

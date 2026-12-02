@@ -107,3 +107,55 @@ fn clicking_an_entry_chooses_it(app: &mut TestAppContext) {
         assert_eq!(shell.read_with(window, |view, _| view.place.clone()), place);
     }
 }
+
+fn is_drawn(window: &mut VisualTestContext, text: &'static str) -> bool {
+    window.debug_bounds(text).is_some()
+}
+
+fn choose(window: &mut VisualTestContext, entry: &'static str) {
+    let middle = window
+        .debug_bounds(entry)
+        .expect("the entry is drawn")
+        .center();
+    window.simulate_click(middle, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_window_opens_on_everyone_ready_to_capture(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    assert!(is_drawn(window, "Ready to capture"));
+    assert!(is_drawn(
+        window,
+        "Start a capture, and then join a game on your console."
+    ));
+}
+
+#[gpui::test]
+fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    shell.update(window, |view, view_context| {
+        view.lists = vec!["Friends".into()];
+        view_context.notify();
+    });
+    window.run_until_parked();
+    choose(window, "All saved");
+    assert!(is_drawn(window, "No one is saved"));
+    assert!(is_drawn(
+        window,
+        "To save someone, give them a label or a note, or add them to a list."
+    ));
+    assert!(!is_drawn(window, "Ready to capture"));
+    choose(window, "Friends");
+    assert!(is_drawn(window, "Friends is empty"));
+    assert!(is_drawn(
+        window,
+        "To add someone, right-click them in another view and select this list."
+    ));
+    choose(window, "Left");
+    assert!(is_drawn(window, "Ready to capture"));
+    assert!(!is_drawn(window, "Friends is empty"));
+    choose(window, "History");
+    assert!(!is_drawn(window, "Ready to capture"));
+    assert!(!is_drawn(window, "No one is saved"));
+}

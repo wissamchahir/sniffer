@@ -1,3 +1,4 @@
+use crate::panel;
 use crate::sidebar::{self, Place};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{Context, IntoElement, Render, SharedString, Window, div, prelude::*, px};
@@ -60,14 +61,7 @@ impl Render for Shell {
             .h_full()
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .bg(tokens.background)
-                    .border_1()
-                    .border_color(tokens.rule),
-            );
+            .child(panel::panel(&self.place, tokens));
         div()
             .flex()
             .flex_col()

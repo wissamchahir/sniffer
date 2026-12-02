@@ -5,6 +5,7 @@
 )]
 
 mod assets;
+mod panel;
 mod shell;
 mod sidebar;
 #[cfg(test)]

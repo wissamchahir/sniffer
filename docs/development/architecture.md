@@ -22,6 +22,7 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 `crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
 The window follows the system's light or dark appearance.
 Its sidebar lists Session, Saved and Browse, with Settings at the bottom, and shows no counts until the window reads the engine.
+The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
 
 ## The engine stays one crate
 

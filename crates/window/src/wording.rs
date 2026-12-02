@@ -15,3 +15,14 @@ pub(crate) const ALL_SAVED: &str = "All saved";
 pub(crate) const HISTORY: &str = "History";
 pub(crate) const DEVICES: &str = "Devices";
 pub(crate) const SETTINGS: &str = "Settings";
+pub(crate) const READY: &str = "Ready to capture";
+pub(crate) const READY_STEPS: &str = "Start a capture, and then join a game on your console.";
+pub(crate) const NO_ONE_SAVED: &str = "No one is saved";
+pub(crate) const HOW_TO_SAVE: &str =
+    "To save someone, give them a label or a note, or add them to a list.";
+pub(crate) const HOW_TO_ADD_TO_A_LIST: &str =
+    "To add someone, right-click them in another view and select this list.";
+
+pub(crate) fn empty_list(name: &str) -> String {
+    format!("{name} is empty")
+}

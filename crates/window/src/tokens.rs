@@ -18,6 +18,11 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;
 pub(crate) const ITEM_HEIGHT: f32 = 28.0;
 pub(crate) const HEADING_HEIGHT: f32 = 26.0;
 pub(crate) const HEADING_INSET: f32 = 16.0;
+pub(crate) const HEADER_HEIGHT: f32 = 40.0;
+pub(crate) const HEADER_INSET: f32 = 12.0;
+pub(crate) const EMPTY_TITLE_SIZE: f32 = 18.0;
+pub(crate) const EMPTY_TITLE_LINE_HEIGHT: f32 = 24.0;
+pub(crate) const EMPTY_INSET: f32 = 24.0;
 const ICON_DOTS: f32 = 12.0;
 const ICON_SIDE: f32 = 18.0;
 
