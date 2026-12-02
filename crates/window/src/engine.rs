@@ -1,5 +1,6 @@
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
+use sniffer_engine::hiding::{HideError, Outcome, Target};
 use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::replay::Replay;
 use sniffer_engine::service::StartError;
@@ -237,6 +238,15 @@ impl Engine {
             Self::Running(running) => Some(running.sniffer.edit(edit)),
             Self::Unstarted(_) | Self::Stopped => None,
         }
+    }
+
+    pub(crate) fn hide(&mut self, address: IpAddr) -> Result<Vec<Outcome>, HideError> {
+        let Self::Running(running) = self else {
+            return Err(HideError::Unsaved(Problem::Stopped));
+        };
+        let hidden = running.sniffer.hide(vec![Target::Address(address)], &[]);
+        running.look();
+        hidden
     }
 
     pub(crate) fn unstarted(&self) -> Option<&Unstarted> {

@@ -2,6 +2,7 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
+use crate::menu::{self, Choice, Menu};
 use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort};
@@ -11,8 +12,9 @@ use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Render,
-    ScrollEvent, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, ClipboardItem, Context, Div, FocusHandle, IntoElement, KeyDownEvent,
+    MouseMoveEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use sniffer_engine::setting::PlaceColumn;
@@ -38,6 +40,7 @@ pub(crate) struct Shell {
     pins: Pins,
     focus: FocusHandle,
     fields: Fields,
+    menu: Option<Menu>,
     message: Option<SharedString>,
 }
 
@@ -106,6 +109,7 @@ impl Shell {
             pins: Pins::default(),
             focus: context.focus_handle(),
             fields,
+            menu: None,
             message: None,
         };
         shell.tokens().apply(shell.appearance, context);
@@ -245,6 +249,84 @@ impl Shell {
             .detach();
     }
 
+    pub(crate) fn open_menu(
+        &mut self,
+        address: IpAddr,
+        position: Point<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.select(address, window, context);
+        self.menu = Some(Menu { address, position });
+        context.notify();
+    }
+
+    pub(crate) fn close_menu(&mut self, context: &mut Context<'_, Self>) {
+        self.menu = None;
+        context.notify();
+    }
+
+    fn choices(&self, address: IpAddr) -> Vec<Choice> {
+        let joined = self
+            .engine
+            .notebook()
+            .ok()
+            .and_then(|notebook| notebook.lists.get(&address).cloned())
+            .unwrap_or_default();
+        let lists = self
+            .engine
+            .notebook()
+            .map_or_else(|_| Vec::new(), saved::list_names)
+            .into_iter()
+            .map(|name| Choice::List {
+                is_on: joined.contains(&name),
+                name,
+            });
+        let is_hidden = self.engine.view().is_some_and(|view| {
+            view.sightings
+                .rows
+                .iter()
+                .any(|sighting| sighting.address == address && sighting.is_hidden())
+        });
+        [Choice::Copy, Choice::Label]
+            .into_iter()
+            .chain(lists)
+            .chain([Choice::NewList])
+            .chain((!is_hidden).then_some(Choice::Hide))
+            .collect()
+    }
+
+    pub(crate) fn choose_from_menu(
+        &mut self,
+        address: IpAddr,
+        choice: &Choice,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.menu = None;
+        match choice {
+            Choice::Copy => {
+                context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+            }
+            Choice::Label => self.fields.label.update(context, |input, input_context| {
+                input.focus(window, input_context);
+            }),
+            Choice::List { name, .. } => self.toggle_list(name, context),
+            Choice::NewList => self
+                .fields
+                .new_list
+                .update(context, |input, input_context| {
+                    input.focus(window, input_context);
+                }),
+            Choice::Hide => {
+                if let Err(error) = self.engine.hide(address) {
+                    self.message = Some(wording::unhidden(address, &error).into());
+                }
+            }
+        }
+        context.notify();
+    }
+
     fn close_message(&mut self, context: &mut Context<'_, Self>) {
         self.message = None;
         context.notify();
@@ -256,7 +338,12 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        if event.keystroke.key == "escape" && self.selected.is_some() {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        if self.menu.is_some() {
+            self.close_menu(context);
+        } else if self.selected.is_some() {
             self.close_details(window, context);
         }
     }
@@ -536,9 +623,14 @@ impl Render for Shell {
                     ))
                     .children(details),
             );
+        let menu_layer = self
+            .menu
+            .map(|shown| menu::layer(shown, self.choices(shown.address), tokens, context));
         div()
             .track_focus(&self.focus)
             .on_key_down(context.listener(Self::press))
+            .relative()
+            .children(menu_layer)
             .flex()
             .flex_col()
             .size_full()

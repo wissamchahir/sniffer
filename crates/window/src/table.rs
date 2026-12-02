@@ -514,7 +514,15 @@ pub(crate) fn row(
             .children(band(layout, across, [left, middle]))
             .on_click(context.listener(move |shell, _, window, shell_context| {
                 shell.select(address, window, shell_context);
-            })),
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                context.listener(
+                    move |shell, event: &MouseDownEvent, window, shell_context| {
+                        shell.open_menu(address, event.position, window, shell_context);
+                    },
+                ),
+            ),
     )
 }
 

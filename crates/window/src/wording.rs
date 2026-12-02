@@ -1,15 +1,18 @@
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
+use crate::menu::Choice;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::hiding::{HideError, Refusal};
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{EditError, Problem, TextKind};
 use sniffer_engine::text;
+use std::net::IpAddr;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -151,6 +154,32 @@ fn text_kind(kind: TextKind) -> &'static str {
         TextKind::Label => "label",
         TextKind::Note => "note",
         TextKind::ListName => "list name",
+    }
+}
+
+pub(crate) fn choice(choice: &Choice) -> String {
+    match choice {
+        Choice::Copy => COPY_ADDRESS.to_owned(),
+        Choice::Label => "Label".to_owned(),
+        Choice::List { name, is_on: false } => format!("Add to {}", text::shown(name)),
+        Choice::List { name, is_on: true } => format!("Remove from {}", text::shown(name)),
+        Choice::NewList => "Add to a new list".to_owned(),
+        Choice::Hide => "Hide".to_owned(),
+    }
+}
+
+pub(crate) fn unhidden(address: IpAddr, error: &HideError) -> String {
+    match error {
+        HideError::Refused(Refusal::Unconfirmed { .. }) => format!(
+            "Sniffer didn't hide {address}, because it's in a Game server network, where game relays live. To hide it anyway, use sniffer types with --hide-address and --confirm."
+        ),
+        HideError::Refused(Refusal::Stray(_)) => format!("Sniffer didn't hide {address}."),
+        HideError::Unsaved(problem) => {
+            format!(
+                "Sniffer didn't hide {address}. {}",
+                notebook_problem(problem)
+            )
+        }
     }
 }
 

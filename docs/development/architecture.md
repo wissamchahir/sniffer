@@ -54,6 +54,8 @@ Without session numbers, every address in the open capture counts as here now.
 Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
 A list's table shows Also in instead of Lists, and only while someone in the list is in another list too.
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
+Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
+Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.
 
 ## The engine stays one crate
 

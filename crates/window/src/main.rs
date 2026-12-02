@@ -8,6 +8,7 @@ mod assets;
 mod bar;
 mod details;
 mod engine;
+mod menu;
 mod panel;
 mod parts;
 mod peers;

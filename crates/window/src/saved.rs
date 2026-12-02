@@ -3,7 +3,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful, Window, div,
+    prelude::*, px, uniform_list,
 };
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -363,6 +364,14 @@ pub(crate) fn row(
                 .on_click(context.listener(move |shell, _, window, shell_context| {
                     shell.select(address, window, shell_context);
                 }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    context.listener(
+                        move |shell, event: &MouseDownEvent, window, shell_context| {
+                            shell.open_menu(address, event.position, window, shell_context);
+                        },
+                    ),
+                )
                 .into_any_element()
         }
     }

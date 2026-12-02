@@ -1,0 +1,103 @@
+use crate::shell::Shell;
+use crate::tokens::{self, Tokens};
+use crate::wording;
+use gpui::{
+    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
+    anchored, deferred, div, prelude::*, px,
+};
+use std::net::IpAddr;
+
+#[cfg(test)]
+mod tests;
+
+const MENU_WIDTH: f32 = 240.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Copy,
+    Label,
+    List { name: String, is_on: bool },
+    NewList,
+    Hide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Menu {
+    pub(crate) address: IpAddr,
+    pub(crate) position: Point<Pixels>,
+}
+
+pub(crate) fn layer(
+    menu: Menu,
+    choices: Vec<Choice>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let entries = choices.into_iter().zip(0_u64..).map(|(choice, order)| {
+        let text = wording::choice(&choice);
+        entry(text, order, tokens).on_click(context.listener(
+            move |shell, _, window, shell_context| {
+                shell.choose_from_menu(menu.address, &choice, window, shell_context);
+            },
+        ))
+    });
+    let panel = div()
+        .id("menu")
+        .role(Role::Menu)
+        .occlude()
+        .w(px(MENU_WIDTH))
+        .py(px(tokens::FACT_INSET))
+        .bg(tokens.background)
+        .border_1()
+        .border_color(tokens.rule)
+        .children(entries);
+    let shade = div()
+        .id("menu-shade")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, _, _, shell_context| shell.close_menu(shell_context)),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            context.listener(|shell, _, _, shell_context| shell.close_menu(shell_context)),
+        );
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(deferred(shade).with_priority(1))
+        .child(
+            deferred(
+                anchored()
+                    .position(menu.position)
+                    .snap_to_window_with_margin(Edges::all(px(tokens::GAP)))
+                    .child(panel),
+            )
+            .with_priority(2),
+        )
+        .into_any_element()
+}
+
+fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
+    let selector = format!("Menu {text}");
+    div()
+        .id(ElementId::NamedInteger("menu-entry".into(), order))
+        .debug_selector(|| selector)
+        .role(Role::MenuItem)
+        .aria_label(text.clone())
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .h(px(tokens::ITEM_HEIGHT))
+        .px(px(tokens::HEADER_INSET))
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.hover))
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(div().min_w_0().truncate().child(text))
+}
