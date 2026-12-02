@@ -63,6 +63,25 @@ impl PlaceColumns {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowWord(String);
+
+impl WindowWord {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let is_word = !text.is_empty()
+            && text.chars().all(|letter| {
+                letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-'
+            });
+        is_word.then(|| Self(text.to_owned()))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Adapter,
@@ -146,7 +165,7 @@ impl Setting {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Kind, PlaceColumn, PlaceColumns, Setting};
+    use super::{Kind, PlaceColumn, PlaceColumns, Setting, WindowWord};
     use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Choice};
     use crate::devices::DeviceChoice;
@@ -247,6 +266,19 @@ mod tests {
             }))
         );
         assert_eq!(Setting::ZoneColumn.edit("shown"), None);
+    }
+
+    #[test]
+    fn takes_a_window_word_of_small_letters_digits_and_hyphens_only() {
+        for word in ["dark", "column-note", "rows2"] {
+            assert_eq!(
+                WindowWord::parse(word).map(|parsed| parsed.text().to_owned()),
+                Some(word.to_owned())
+            );
+        }
+        for text in ["", "Dark", "two words", "dark\n", "caf\u{e9}"] {
+            assert_eq!(WindowWord::parse(text), None);
+        }
     }
 
     #[test]

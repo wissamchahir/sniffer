@@ -87,7 +87,7 @@ Everything you wrote on the PC: labels, notes, lists, hide rules and settings, i
 _Avoid_: Database, profile
 
 **Setting**:
-A value the notebook keeps by name for this PC: the adapter, device and mirroring choices, the line target, the lookups switch, each place column's switch and each alert switch; in code, one `SettingValue`.
+A value the notebook keeps by name for this PC: the adapter, device and mirroring choices, the line target, the lookups switch, each place column's switch, each alert switch and the window's own choices; in code, one `SettingValue`.
 _Avoid_: Option, preference, config
 
 **History**:

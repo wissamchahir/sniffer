@@ -1,7 +1,8 @@
 use crate::alerts::{AlertKind, AlertSettings};
 use crate::mirroring::Mirroring;
+use crate::setting::WindowWord;
 use crate::storage::database::DatabaseFailure;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
@@ -610,6 +611,32 @@ fn reads_the_line_target_or_the_default() {
         Ok(())
     );
     assert_eq!(opened(&database).settings.line_target(), ipv6);
+}
+
+#[test]
+fn keeps_each_window_choice_by_name_and_skips_one_it_cannot_read() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    let word = |text| WindowWord::parse(text).expect("a word");
+    for (name, value) in [("theme", "light"), ("rows", "compact"), ("theme", "dark")] {
+        let choice = SettingValue::Window {
+            name: word(name),
+            value: word(value),
+        };
+        assert_eq!(edit(&database, &Edit::from(choice)), Ok(()));
+    }
+    database
+        .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+        .expect("an insert")
+        .run(&[Value::Text("window-accent"), Value::Text("Bright Red")])
+        .expect("SQLite stores the row");
+    assert_eq!(
+        opened(&database).settings.window(),
+        &BTreeMap::from([
+            (word("rows"), word("compact")),
+            (word("theme"), word("dark"))
+        ])
+    );
 }
 
 #[test]

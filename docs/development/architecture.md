@@ -170,7 +170,7 @@ A test in the GTA Online member fails when the game's or its maker's name appear
 | State                                                                 | Kept in                                    | Survives a restart |
 | --------------------------------------------------------------------- | ------------------------------------------ | ------------------ |
 | The peer table, the session model, your line, and the alerts' memory  | Memory                                     | No                 |
-| Labels, lists, notes, hide rules, choices, switches and the line target | `Sniffer.sqlite`                         | Yes                |
+| Labels, lists, notes, hide rules, choices, switches, the line target and the window's choices | `Sniffer.sqlite`                         | Yes                |
 | History                                                               | `History.sqlite`                           | Yes                |
 | Downloaded lists, RDAP answers and DNS answers                        | `%LOCALAPPDATA%\Sniffer\Cache\`            | Yes                |
 | When each service and run started, stopped or failed                  | `Sniffer.log`, capped at `LOG_CEILING`     | Yes                |

@@ -160,6 +160,9 @@ The engine reads the names from that file on the first call, and a code the file
 
 `setting::Setting` lists the settings a user can change by name, and a new version adds settings and never renames or removes one.
 `Setting::edit(text)` turns a value into the `storage::Edit` that saves it, or `None` when the text isn't of the setting's kind.
+`Sniffer::is_lookups_enabled`, `alert_settings`, `columns`, `line_target`, `choice`, `device_choice` and `mirroring` read the saved values, so a window shows them while it runs a `Sniffer`.
+A window keeps its own choices, such as its theme, as `SettingValue::Window` pairs of `WindowWord`s, and `Sniffer::window_choices` reads them back.
+The engine stores each pair under its name and never reads its meaning, and `sniffer settings` doesn't list them.
 
 ## Storage
 

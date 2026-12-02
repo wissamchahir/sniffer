@@ -9,6 +9,7 @@ mod reply;
 mod saved_file;
 mod service;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -16,7 +17,7 @@ use crate::adapter::Choice;
 use crate::alerts::{AlertSettings, switch_word};
 use crate::devices::DeviceChoice;
 use crate::mirroring::Mirroring;
-use crate::setting::{PlaceColumns, Setting};
+use crate::setting::{PlaceColumns, Setting, WindowWord};
 
 #[cfg(any(test, feature = "testing"))]
 use crate::folders::Folders;
@@ -127,6 +128,11 @@ impl Stored {
     #[must_use]
     pub fn alerts(&self) -> AlertSettings {
         self.settings.alerts()
+    }
+
+    #[must_use]
+    pub fn window_choices(&self) -> BTreeMap<WindowWord, WindowWord> {
+        self.settings.window().clone()
     }
 
     pub(crate) fn readable(&self) -> Result<(), Problem> {

@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
 use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
+use crate::alerts::AlertKind;
 use crate::block::Subnet;
 use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::{
@@ -31,7 +32,7 @@ use crate::service::{
     self, Cause, Changes, FinishError, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::Owner;
-use crate::setting::Setting;
+use crate::setting::{Setting, WindowWord};
 use crate::sizes::Sizes;
 use crate::special::Registry;
 use crate::storage::{
@@ -1315,6 +1316,37 @@ fn saves_an_edit_that_another_thread_waits_for() {
         sniffer.notebook_file().map(|notebook| notebook.labels),
         Ok(BTreeMap::from([(IpAddr::V4(FRIEND), "Rival".to_owned())]))
     );
+    drop(sniffer.stop());
+}
+
+#[test]
+fn reads_the_switches_and_window_choices_its_edits_saved() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the engine starts");
+    assert!(sniffer.is_lookups_enabled());
+    assert!(!sniffer.alert_settings().has_any());
+    assert_eq!(sniffer.window_choices(), BTreeMap::new());
+    let theme = WindowWord::parse("theme").expect("a word");
+    let dark = WindowWord::parse("dark").expect("a word");
+    let saved = sniffer.edit(Edit::Set(vec![
+        SettingValue::Lookups(false),
+        SettingValue::Alert {
+            kind: AlertKind::LineLoss,
+            is_enabled: true,
+        },
+        SettingValue::Window {
+            name: theme.clone(),
+            value: dark.clone(),
+        },
+    ]));
+    assert_eq!(saved.wait(), Ok(()));
+    assert!(!sniffer.is_lookups_enabled());
+    assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
+    assert!(!sniffer.alert_settings().is_enabled(AlertKind::NewPeer));
+    assert_eq!(sniffer.window_choices(), BTreeMap::from([(theme, dark)]));
     drop(sniffer.stop());
 }
 

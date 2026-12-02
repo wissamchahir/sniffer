@@ -5,7 +5,7 @@ mod waiting;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -42,7 +42,7 @@ use crate::service::{
     Waited, start,
 };
 use crate::session::{Numbers, Owner, Owners, Session, SessionService};
-use crate::setting::{PlaceColumns, Setting};
+use crate::setting::{PlaceColumns, Setting, WindowWord};
 use crate::sightings::{
     Listed, LookedUp, Measured, Notebook, Remembered, RowContext, SessionSighting, Sighting,
     Sightings, give_rate_factors, listings, owned_texts, sourced_maps,
@@ -357,6 +357,21 @@ impl Sniffer {
     #[must_use]
     pub fn device_choice(&self) -> DeviceChoice {
         self.storage.read(Stored::device_choice)
+    }
+
+    #[must_use]
+    pub fn is_lookups_enabled(&self) -> bool {
+        self.storage.read(Stored::is_lookups_enabled)
+    }
+
+    #[must_use]
+    pub fn alert_settings(&self) -> AlertSettings {
+        self.storage.read(Stored::alerts)
+    }
+
+    #[must_use]
+    pub fn window_choices(&self) -> BTreeMap<WindowWord, WindowWord> {
+        self.storage.read(Stored::window_choices)
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
