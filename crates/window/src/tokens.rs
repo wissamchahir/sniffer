@@ -23,6 +23,8 @@ pub(crate) const HEADER_INSET: f32 = 12.0;
 pub(crate) const EMPTY_TITLE_SIZE: f32 = 18.0;
 pub(crate) const EMPTY_TITLE_LINE_HEIGHT: f32 = 24.0;
 pub(crate) const EMPTY_INSET: f32 = 24.0;
+pub(crate) const DETAILS_WIDTH: f32 = 336.0;
+pub(crate) const FACT_INSET: f32 = 4.0;
 const ICON_DOTS: f32 = 12.0;
 const ICON_SIDE: f32 = 18.0;
 

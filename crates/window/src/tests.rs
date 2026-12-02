@@ -1,6 +1,11 @@
 use crate::engine::Engine;
-use gpui::{AppContext as _, TestAppContext, px, size};
-use sniffer_engine::testing::{TestCapture, TestEngine};
+use crate::shell::Shell;
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_component::Root;
+use sniffer_engine::capture::Observation;
+use sniffer_engine::datagram::{Datagram, Direction};
+use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
+use std::net::IpAddr;
 
 pub(crate) fn engine(capture: TestCapture) -> Engine {
     Engine::running(
@@ -11,6 +16,89 @@ pub(crate) fn engine(capture: TestCapture) -> Engine {
     )
 }
 
+pub(crate) fn hearing(addresses: &[IpAddr]) -> TestCapture {
+    let packets = addresses
+        .iter()
+        .flat_map(|&address| {
+            [Direction::Sent, Direction::Received].map(|direction| {
+                Observation::Datagram(Datagram {
+                    direction,
+                    ..Datagram::sample(address)
+                })
+            })
+        })
+        .collect();
+    TestCapture::with(vec![wi_fi()], Opening::Delivers(packets))
+}
+
+pub(crate) fn engine_keeping(scratch: &Scratch, capture: TestCapture) -> Engine {
+    Engine::running(
+        TestEngine::default()
+            .keeping(scratch)
+            .capturing(capture)
+            .build()
+            .expect("the engine starts"),
+    )
+}
+
+pub(crate) fn open_on(
+    app: &mut TestAppContext,
+    engine: Engine,
+) -> (Entity<Shell>, &mut VisualTestContext) {
+    let root = app
+        .update(|opened| crate::open(opened, engine))
+        .expect("the window opens");
+    let shell = root
+        .update(app, |opened: &mut Root, _, _| {
+            opened.view().clone().downcast::<Shell>()
+        })
+        .expect("the window is there")
+        .expect("the window shows the shell");
+    let window = VisualTestContext::from_window(root.into(), app).into_mut();
+    shell.update(window, |view, view_context| {
+        view.engine_mut().settle();
+        view_context.notify();
+    });
+    window.run_until_parked();
+    (shell, window)
+}
+
+pub(crate) fn capturing(
+    app: &mut TestAppContext,
+    engine: Engine,
+    peers: usize,
+) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (shell, window) = open_on(app, engine);
+    click(window, "Start");
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| capture.peer_count == peers)
+    });
+    assert!(has_heard, "the capture kept every peer");
+    refresh(&shell, window);
+    (shell, window)
+}
+
+pub(crate) fn refresh(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    shell.update(window, |view, view_context| {
+        view.engine_mut().settle();
+        view_context.notify();
+    });
+    window.run_until_parked();
+}
+
+pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_click(middle, Modifiers::none());
+    window.run_until_parked();
+}
+
+pub(crate) fn is_drawn(window: &mut VisualTestContext, text: &'static str) -> bool {
+    window.debug_bounds(text).is_some()
+}
 #[gpui::test]
 fn the_window_opens_at_1440_by_900(app: &mut TestAppContext) {
     app.update(|opened| crate::open(opened, engine(TestCapture::opened())))

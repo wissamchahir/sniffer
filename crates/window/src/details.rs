@@ -1,0 +1,437 @@
+use crate::assets::Icon;
+use crate::parts;
+use crate::shell::Shell;
+use crate::tokens::{self, Tokens};
+use crate::wording;
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Role, SharedString, Stateful,
+    Toggled, Window, div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputState};
+use sniffer_engine::sightings::Sighting;
+use sniffer_engine::source::Source;
+use sniffer_engine::storage::{NotebookFile, Problem};
+use sniffer_engine::text;
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+use std::time::SystemTime;
+
+#[cfg(test)]
+mod tests;
+
+const FACT_NAME_WIDTH: f32 = 96.0;
+const SOURCE_SIZE: f32 = 11.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Location,
+    Network,
+    Traffic,
+    Notes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fact {
+    Country,
+    City,
+    Network,
+    Organization,
+    Type,
+    Hostname,
+    Received,
+    Sent,
+    LastPacket,
+    Stayed,
+    SeenBefore,
+}
+
+impl Fact {
+    fn section(self) -> Section {
+        match self {
+            Self::Country | Self::City => Section::Location,
+            Self::Network | Self::Organization | Self::Type | Self::Hostname => Section::Network,
+            Self::Received | Self::Sent | Self::LastPacket | Self::Stayed | Self::SeenBefore => {
+                Section::Traffic
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Field {
+    Label,
+    Note,
+}
+
+pub(crate) struct Fields {
+    pub(crate) label: Entity<InputState>,
+    pub(crate) note: Entity<InputState>,
+    pub(crate) new_list: Entity<InputState>,
+}
+
+impl Fields {
+    pub(crate) fn new(window: &mut Window, context: &mut Context<'_, Shell>) -> Self {
+        let mut field = |placeholder: &'static str| {
+            context.new(|input| InputState::new(window, input).placeholder(placeholder))
+        };
+        Self {
+            label: field(wording::LABEL),
+            note: field(wording::NOTE),
+            new_list: field(wording::NEW_LIST),
+        }
+    }
+
+    pub(crate) fn input(&self, field: Field) -> &Entity<InputState> {
+        match field {
+            Field::Label => &self.label,
+            Field::Note => &self.note,
+        }
+    }
+
+    pub(crate) fn fill(&self, notes: [&str; 2], window: &mut Window, app: &mut App) {
+        let [label, note] = notes;
+        for (input, text) in [
+            (&self.label, label),
+            (&self.note, note),
+            (&self.new_list, ""),
+        ] {
+            let value = SharedString::from(text.to_owned());
+            input.update(app, |state, input_context| {
+                state.set_value(value, window, input_context);
+            });
+        }
+    }
+}
+
+pub(crate) struct FactRow {
+    pub(crate) fact: Fact,
+    pub(crate) value: String,
+    pub(crate) source: Option<Source>,
+}
+
+pub(crate) struct Shown<'shell> {
+    pub(crate) address: IpAddr,
+    pub(crate) sighting: Option<&'shell Sighting>,
+    pub(crate) is_in_capture: bool,
+    pub(crate) now: SystemTime,
+    pub(crate) has_city: bool,
+    pub(crate) notebook: Result<&'shell NotebookFile, Problem>,
+    pub(crate) fields: &'shell Fields,
+    pub(crate) icon_side: f32,
+}
+
+pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec<FactRow> {
+    let row = |fact: Fact, value: Option<String>, source: Option<Source>| {
+        value.map(|known| FactRow {
+            fact,
+            value: known,
+            source,
+        })
+    };
+    let traffic = sighting.traffic;
+    let city = sighting
+        .place
+        .as_ref()
+        .and_then(|place| place.city.as_deref().or(place.region.as_deref()))
+        .filter(|_| has_city)
+        .map(text::shown);
+    [
+        row(
+            Fact::Country,
+            sighting
+                .country
+                .as_ref()
+                .map(|country| country.name().unwrap_or(&country.code).to_owned()),
+            sighting.country_source,
+        ),
+        row(Fact::City, city, sighting.place_source),
+        row(
+            Fact::Network,
+            sighting.network.as_ref().map(wording::network),
+            sighting.network_source,
+        ),
+        row(
+            Fact::Organization,
+            sighting.organization.as_deref().map(text::shown),
+            sighting.organization_source,
+        ),
+        row(
+            Fact::Type,
+            Some(wording::ip_type(sighting.classification.ip_type()).to_owned()),
+            sighting.classification_source,
+        ),
+        row(
+            Fact::Hostname,
+            sighting
+                .hostname
+                .as_ref()
+                .map(|hostname| text::shown(hostname.name())),
+            sighting.hostname_source,
+        ),
+        row(
+            Fact::Received,
+            traffic.map(|known| text::size(known.received.bytes)),
+            None,
+        ),
+        row(
+            Fact::Sent,
+            traffic.map(|known| text::size(known.sent.bytes)),
+            None,
+        ),
+        row(
+            Fact::LastPacket,
+            traffic.map(|known| {
+                wording::since_text(now.duration_since(known.last_packet).unwrap_or_default())
+            }),
+            None,
+        ),
+        row(
+            Fact::Stayed,
+            sighting
+                .session
+                .map(|session| wording::minutes_and_seconds(session.stayed)),
+            None,
+        ),
+        row(
+            Fact::SeenBefore,
+            sighting.seen_before.map(|times| match times {
+                0 => wording::NEVER.to_owned(),
+                _ => text::grouped(times),
+            }),
+            None,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
+    let address = shown.address;
+    let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
+        facts(sighting, shown.now, shown.has_city)
+    });
+    let sections = [Section::Location, Section::Network, Section::Traffic]
+        .into_iter()
+        .filter_map(|section| {
+            let members: Vec<AnyElement> = rows
+                .iter()
+                .filter(|row| row.fact.section() == section)
+                .map(|row| fact(row, tokens))
+                .collect();
+            (!members.is_empty()).then(|| block(section, members, tokens))
+        });
+    let header = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(tokens::GAP))
+        .h(px(tokens::HEADER_HEIGHT))
+        .pl(px(tokens::HEADER_INSET))
+        .pr(px(tokens::GAP))
+        .border_b_1()
+        .border_color(tokens.rule)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(tokens::MONO)
+                .font_weight(FontWeight::MEDIUM)
+                .child(address.to_string()),
+        )
+        .child(
+            parts::button(wording::COPY_ADDRESS, tokens).on_click(context.listener(
+                move |_, _, _, shell_context| {
+                    shell_context
+                        .write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+                },
+            )),
+        )
+        .child(
+            parts::icon_button(
+                wording::CLOSE_DETAILS,
+                Icon::WindowClose,
+                shown.icon_side,
+                tokens,
+            )
+            .on_click(context.listener(|shell, _, window, shell_context| {
+                shell.close_details(window, shell_context);
+            })),
+        );
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(tokens::DETAILS_WIDTH))
+        .h_full()
+        .bg(tokens.background)
+        .border_1()
+        .border_color(tokens.rule)
+        .child(header)
+        .child(
+            div()
+                .id("details-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .when(!shown.is_in_capture, |away| {
+                    away.child(
+                        div()
+                            .p(px(tokens::HEADER_INSET))
+                            .border_b_1()
+                            .border_color(tokens.rule)
+                            .text_color(tokens.muted)
+                            .child(wording::NOT_IN_THE_CAPTURE),
+                    )
+                })
+                .children(sections)
+                .child(block(Section::Notes, notes(shown, tokens, context), tokens)),
+        )
+}
+
+fn block(section: Section, rows: Vec<AnyElement>, tokens: Tokens) -> Div {
+    let name = wording::section(section);
+    div()
+        .flex()
+        .flex_col()
+        .pb(px(tokens::GAP))
+        .border_b_1()
+        .border_color(tokens.rule)
+        .child(
+            div()
+                .debug_selector(|| format!("Section {name}"))
+                .flex()
+                .items_center()
+                .h(px(tokens::ITEM_HEIGHT))
+                .px(px(tokens::HEADER_INSET))
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+        )
+        .children(rows)
+}
+
+fn fact(row: &FactRow, tokens: Tokens) -> AnyElement {
+    let name = wording::fact(row.fact);
+    let value = row.value.clone();
+    let selector = format!("Details {name}: {value}");
+    let source = row.source.map(wording::source);
+    div()
+        .flex()
+        .gap(px(tokens::HEADER_INSET))
+        .px(px(tokens::HEADER_INSET))
+        .py(px(tokens::FACT_INSET))
+        .child(
+            div()
+                .flex_none()
+                .w(px(FACT_NAME_WIDTH))
+                .text_color(tokens.muted)
+                .child(name),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().debug_selector(|| selector).child(value))
+                .children(source.map(|text| {
+                    let source_selector = format!("Source {name}: {text}");
+                    div()
+                        .debug_selector(|| source_selector)
+                        .text_size(px(SOURCE_SIZE))
+                        .text_color(tokens.faint)
+                        .child(text)
+                })),
+        )
+        .into_any_element()
+}
+
+fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec<AnyElement> {
+    let notebook = match &shown.notebook {
+        Ok(notebook) => *notebook,
+        Err(problem) => {
+            let text = wording::notebook_problem(problem);
+            let selector = text.clone();
+            return vec![
+                div()
+                    .debug_selector(|| selector)
+                    .px(px(tokens::HEADER_INSET))
+                    .text_color(tokens.muted)
+                    .child(text)
+                    .into_any_element(),
+            ];
+        }
+    };
+    let field = |input: &Entity<InputState>, name: &'static str| {
+        div()
+            .debug_selector(|| format!("Field {name}"))
+            .mx(px(tokens::HEADER_INSET))
+            .mt(px(tokens::FACT_INSET))
+            .border_1()
+            .border_color(tokens.rule)
+            .child(Input::new(input).aria_label(name).appearance(false))
+            .into_any_element()
+    };
+    let address = shown.address;
+    let names: BTreeSet<&String> = notebook.lists.values().flatten().collect();
+    let joined = notebook.lists.get(&address);
+    let toggles = names.into_iter().zip(0..).map(|(name, place)| {
+        let is_on = joined.is_some_and(|lists| lists.contains(name));
+        list_toggle((name, place), is_on, shown.icon_side, tokens, context)
+    });
+    vec![
+        field(&shown.fields.label, wording::LABEL),
+        field(&shown.fields.note, wording::NOTE),
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(tokens::FACT_INSET))
+            .px(px(tokens::HEADER_INSET))
+            .pt(px(tokens::GAP))
+            .children(toggles)
+            .into_any_element(),
+        field(&shown.fields.new_list, wording::NEW_LIST),
+    ]
+}
+
+fn list_toggle(
+    (name, place): (&str, usize),
+    is_on: bool,
+    icon_side: f32,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let shown = text::shown(name);
+    let list = name.to_owned();
+    let selector = format!("List {shown}");
+    div()
+        .id(("details-list", place))
+        .debug_selector(|| selector)
+        .role(Role::CheckBox)
+        .aria_label(shown.clone())
+        .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .gap(px(tokens::FACT_INSET))
+        .h(px(tokens::ITEM_HEIGHT))
+        .px(px(tokens::GAP))
+        .cursor_pointer()
+        .text_color(if is_on { tokens.text } else { tokens.muted })
+        .when(is_on, |item| item.bg(tokens.selected))
+        .when(!is_on, |item| {
+            item.hover(move |style| style.bg(tokens.hover))
+        })
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(Icon::List.draw(
+            if is_on {
+                tokens.list(place)
+            } else {
+                tokens.faint
+            },
+            icon_side,
+        ))
+        .child(shown)
+        .on_click(context.listener(move |shell, _, _, shell_context| {
+            shell.toggle_list(&list, shell_context);
+        }))
+}

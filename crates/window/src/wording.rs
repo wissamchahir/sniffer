@@ -1,8 +1,13 @@
+use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::peers::{Column, Value};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
+use sniffer_engine::folders::FolderError;
 use sniffer_engine::lists::ip_types::IpType;
+use sniffer_engine::location::NetworkName;
+use sniffer_engine::source::Source;
+use sniffer_engine::storage::{EditError, Problem, TextKind};
 use sniffer_engine::text;
 use std::time::Duration;
 
@@ -35,6 +40,105 @@ pub(crate) const HOW_TO_SAVE: &str =
     "To save someone, give them a label or a note, or add them to a list.";
 pub(crate) const HOW_TO_ADD_TO_A_LIST: &str =
     "To add someone, right-click them in another view and select this list.";
+pub(crate) const NEVER: &str = "Never";
+pub(crate) const NOT_IN_THE_CAPTURE: &str = "This address isn't in the current capture.";
+pub(crate) const LABEL: &str = "Label";
+pub(crate) const NOTE: &str = "Note";
+pub(crate) const NEW_LIST: &str = "New list";
+pub(crate) const COPY_ADDRESS: &str = "Copy address";
+pub(crate) const CLOSE_DETAILS: &str = "Close details";
+pub(crate) const CLOSE_MESSAGE: &str = "Close message";
+
+pub(crate) fn section(section: Section) -> &'static str {
+    match section {
+        Section::Location => "Location",
+        Section::Network => "Network",
+        Section::Traffic => "Traffic",
+        Section::Notes => "Your notes",
+    }
+}
+
+pub(crate) fn fact(fact: Fact) -> &'static str {
+    match fact {
+        Fact::Country => "Country",
+        Fact::City => "City",
+        Fact::Network => "Network",
+        Fact::Organization => "Organization",
+        Fact::Type => "IP type",
+        Fact::Hostname => "Hostname",
+        Fact::Received => "Received",
+        Fact::Sent => "Sent",
+        Fact::LastPacket => "Last packet",
+        Fact::Stayed => "Stayed",
+        Fact::SeenBefore => "Seen before",
+    }
+}
+
+pub(crate) fn source(source: Source) -> String {
+    format!("From {}, {}", source.origin, text::date(source.as_of))
+}
+
+pub(crate) fn network(network: &NetworkName) -> String {
+    let number = network.number.number();
+    if network.name.is_empty() {
+        format!("AS{number}")
+    } else {
+        format!("{} (AS{number})", text::shown(&network.name))
+    }
+}
+
+pub(crate) fn notebook_problem(problem: &Problem) -> String {
+    match problem {
+        Problem::NoFolders(FolderError::Unnamed) => {
+            "This window runs without Sniffer's folders, so it has no notebook to save labels, notes and lists in.".to_owned()
+        }
+        Problem::NoFolders(FolderError::Windows(_)) => {
+            "Sniffer can't find its folders, so it can't open your notebook.".to_owned()
+        }
+        Problem::Held => {
+            "Another Sniffer is using your notebook. Close it, and then open this window again."
+                .to_owned()
+        }
+        Problem::Newer { .. } => {
+            "A newer Sniffer saved your notebook, so this one leaves it as it is.".to_owned()
+        }
+        Problem::Edit(error) => edit_error(error),
+        Problem::Corrupt { file, kept_as } => format!(
+            "Sniffer couldn't read {file}, so it kept it as {kept_as} and started a new notebook."
+        ),
+        Problem::Failed(_) => "Sniffer couldn't use your notebook.".to_owned(),
+        Problem::Stopped => "Sniffer's storage stopped, so your notebook is closed.".to_owned(),
+    }
+}
+
+fn edit_error(error: &EditError) -> String {
+    match error {
+        EditError::EmptyListName => "A list name needs at least one letter or number.".to_owned(),
+        EditError::NotOnList => "That address isn't on that list.".to_owned(),
+        EditError::DuplicateRule | EditError::NoSuchRule | EditError::RuleNotReturned => {
+            "Sniffer couldn't change the hide rule.".to_owned()
+        }
+        EditError::TooLong { kind, longest } => {
+            format!("The {} is longer than {longest} bytes.", text_kind(*kind))
+        }
+        EditError::Failed(_) => "Sniffer couldn't write to your notebook.".to_owned(),
+    }
+}
+
+fn text_kind(kind: TextKind) -> &'static str {
+    match kind {
+        TextKind::Label => "label",
+        TextKind::Note => "note",
+        TextKind::ListName => "list name",
+    }
+}
+
+pub(crate) fn unsaved(problem: &Problem) -> String {
+    format!(
+        "Sniffer didn't save your change. {}",
+        notebook_problem(problem)
+    )
+}
 
 pub(crate) fn empty_list(name: &str) -> String {
     format!("{name} is empty")
@@ -156,13 +260,13 @@ pub(crate) fn cell(value: &Value) -> String {
         Value::Since(since) => since.map_or_else(String::new, since_text),
         Value::SeenBefore(count) => match count {
             None => String::new(),
-            Some(0) => "Never".to_owned(),
+            Some(0) => NEVER.to_owned(),
             Some(times) => text::grouped(*times),
         },
     }
 }
 
-fn ip_type(ip_type: IpType) -> &'static str {
+pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
     match ip_type {
         IpType::Local => "Local",
         IpType::GameServer => "Game server",
@@ -177,7 +281,7 @@ fn ip_type(ip_type: IpType) -> &'static str {
     }
 }
 
-fn minutes_and_seconds(stayed: Duration) -> String {
+pub(crate) fn minutes_and_seconds(stayed: Duration) -> String {
     let seconds = stayed.as_secs();
     format!(
         "{}:{:02}",
@@ -186,7 +290,7 @@ fn minutes_and_seconds(stayed: Duration) -> String {
     )
 }
 
-fn since_text(since: Duration) -> String {
+pub(crate) fn since_text(since: Duration) -> String {
     match since.as_secs() {
         0 => "now".to_owned(),
         seconds if seconds < SECONDS_PER_MINUTE => format!("{seconds} s"),

@@ -1,0 +1,142 @@
+use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, refresh};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use sniffer_engine::source::built_at;
+use sniffer_engine::storage::PeerNotes;
+use sniffer_engine::testing::{Scratch, TestEngine};
+use sniffer_engine::text;
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr};
+
+use crate::engine::Engine;
+use crate::shell::Shell;
+
+const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
+
+fn notes(shell: &Entity<Shell>, window: &VisualTestContext) -> PeerNotes {
+    shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .notes(RESOLVER)
+            .expect("the notebook reads")
+    })
+}
+
+fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
+    click(window, field);
+    window.simulate_input(text);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn selecting_a_row_shows_the_engines_facts_with_their_sources(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    assert!(!is_drawn(window, "Close details"));
+    click(window, ROW);
+    for fact in [
+        "Section Location",
+        "Details Country: United States",
+        "Section Network",
+        "Details Network: Google LLC (AS15169)",
+        "Details IP type: Hosting",
+        "Section Traffic",
+        "Details Received: 100 B",
+        "Details Sent: 100 B",
+        "Details Seen before: Never",
+        "Section Your notes",
+        "Field Label",
+        "Field Note",
+        "Field New list",
+    ] {
+        assert!(is_drawn(window, fact), "{fact} is drawn");
+    }
+    let source: &'static str = format!(
+        "Source Country: From DB-IP dbip-country-lite, {}",
+        text::date(built_at())
+    )
+    .leak();
+    assert!(is_drawn(window, source), "{source} is drawn");
+    assert!(!is_drawn(
+        window,
+        "This address isn't in the current capture."
+    ));
+}
+
+#[gpui::test]
+fn escape_closes_the_details(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    assert!(is_drawn(window, "Close details"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Close details"));
+}
+
+#[gpui::test]
+fn the_close_button_closes_the_details(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    click(window, "Close details");
+    assert!(!is_drawn(window, "Section Your notes"));
+    assert_eq!(shell.read_with(window, |view, _| view.selected()), None);
+}
+
+#[gpui::test]
+fn copy_address_copies_the_address(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    click(window, "Copy address");
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("8.8.8.8".to_owned())
+    );
+}
+
+#[gpui::test]
+fn typing_a_label_and_a_note_saves_them(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    type_into(window, "Field Label", "Rival");
+    type_into(window, "Field Note", "Sends a lot");
+    refresh(&shell, window);
+    let saved = notes(&shell, window);
+    assert_eq!(saved.label.as_deref(), Some("Rival"));
+    assert_eq!(saved.note.as_deref(), Some("Sends a lot"));
+    assert!(is_drawn(window, "Label of 8.8.8.8: Rival"));
+    assert!(is_drawn(window, "Note of 8.8.8.8: Sends a lot"));
+}
+
+#[gpui::test]
+fn a_new_list_adds_the_peer_and_its_toggle_takes_it_off(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    type_into(window, "Field New list", "Friends");
+    refresh(&shell, window);
+    assert_eq!(
+        notes(&shell, window).lists,
+        BTreeSet::from(["Friends".to_owned()])
+    );
+    click(window, "List Friends");
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).lists, BTreeSet::new());
+}
+
+#[gpui::test]
+fn a_window_without_a_notebook_says_why_in_your_notes(app: &mut TestAppContext) {
+    let sniffer = TestEngine::default()
+        .capturing(hearing(&[RESOLVER]))
+        .build()
+        .expect("the engine starts");
+    let (_, window) = capturing(app, Engine::running(sniffer), 1);
+    click(window, ROW);
+    assert!(is_drawn(
+        window,
+        "Sniffer can't find its folders, so it can't open your notebook."
+    ));
+    assert!(!is_drawn(window, "Field Label"));
+}

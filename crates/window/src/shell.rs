@@ -1,16 +1,25 @@
+use crate::assets::Icon;
 use crate::bar;
+use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::panel;
+use crate::parts;
 use crate::peers::{Column, Sort};
 use crate::sidebar::{self, Place};
 use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Tokens};
+use crate::wording;
 use gpui::{
-    Context, Div, IntoElement, MouseMoveEvent, Render, ScrollEvent, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    Context, Div, FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Render, ScrollEvent,
+    SharedString, Stateful, Window, div, prelude::*, px,
 };
+use gpui_component::input::InputEvent;
+use sniffer_engine::setting::PlaceColumn;
+use sniffer_engine::storage::{Edit, ListName, NonEmptyText, Pending};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::ops::Range;
+use std::time::SystemTime;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +36,9 @@ pub(crate) struct Shell {
     selected: Option<IpAddr>,
     sort: Option<Sort>,
     pins: Pins,
+    focus: FocusHandle,
+    fields: Fields,
+    message: Option<SharedString>,
 }
 
 impl Shell {
@@ -59,6 +71,31 @@ impl Shell {
                 }
             })
             .detach();
+        let fields = Fields::new(window, context);
+        for field in [Field::Label, Field::Note] {
+            context
+                .subscribe_in(
+                    fields.input(field),
+                    window,
+                    move |shell, _, event: &InputEvent, _, shell_context| {
+                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                            shell.save(field, shell_context);
+                        }
+                    },
+                )
+                .detach();
+        }
+        context
+            .subscribe_in(
+                &fields.new_list,
+                window,
+                |shell, _, event: &InputEvent, input_window, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        shell.add_to_new_list(input_window, shell_context);
+                    }
+                },
+            )
+            .detach();
         let shell = Self {
             engine,
             appearance: Appearance::of(window.appearance()),
@@ -68,6 +105,9 @@ impl Shell {
             selected: None,
             sort: None,
             pins: Pins::default(),
+            focus: context.focus_handle(),
+            fields,
+            message: None,
         };
         shell.tokens().apply(shell.appearance, context);
         shell
@@ -83,9 +123,143 @@ impl Shell {
         context.notify();
     }
 
-    pub(crate) fn select(&mut self, address: IpAddr, context: &mut Context<'_, Self>) {
+    pub(crate) fn select(
+        &mut self,
+        address: IpAddr,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.save_all(context);
         self.selected = Some(address);
+        let notebook = self.engine.notebook().ok();
+        let text = |texts: Option<&BTreeMap<IpAddr, String>>| {
+            texts
+                .and_then(|known| known.get(&address))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let label = text(notebook.map(|known| &known.labels));
+        let note = text(notebook.map(|known| &known.notes));
+        self.fields.fill([&label, &note], window, context);
+        window.focus(&self.focus, context);
         context.notify();
+    }
+
+    pub(crate) fn close_details(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.save_all(context);
+        self.selected = None;
+        window.focus(&self.focus, context);
+        context.notify();
+    }
+
+    pub(crate) fn toggle_list(&self, name: &str, context: &Context<'_, Self>) {
+        let Some(peer) = self.selected else {
+            return;
+        };
+        let Ok(list) = ListName::parse(name) else {
+            return;
+        };
+        let is_on = self.engine.notebook().is_ok_and(|notebook| {
+            notebook
+                .lists
+                .get(&peer)
+                .is_some_and(|lists| lists.contains(name))
+        });
+        let edit = if is_on {
+            Edit::RemoveFromList { list, peer }
+        } else {
+            Edit::AddToList { list, peer }
+        };
+        self.submit(edit, context);
+    }
+
+    fn add_to_new_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(peer) = self.selected else {
+            return;
+        };
+        let name = self.fields.new_list.read(context).value();
+        match ListName::parse(&name) {
+            Ok(list) => {
+                self.submit(Edit::AddToList { list, peer }, context);
+                self.fields
+                    .new_list
+                    .update(context, |input, input_context| {
+                        input.set_value("", window, input_context);
+                    });
+            }
+            Err(error) => {
+                self.message = Some(wording::unsaved(&error.into()).into());
+                context.notify();
+            }
+        }
+    }
+
+    fn save_all(&self, context: &Context<'_, Self>) {
+        self.save(Field::Label, context);
+        self.save(Field::Note, context);
+    }
+
+    fn save(&self, field: Field, context: &Context<'_, Self>) {
+        let Some(peer) = self.selected else {
+            return;
+        };
+        let Ok(notebook) = self.engine.notebook() else {
+            return;
+        };
+        let typed = self.fields.input(field).read(context).value();
+        let texts = match field {
+            Field::Label => &notebook.labels,
+            Field::Note => &notebook.notes,
+        };
+        let text = NonEmptyText::parse(&typed);
+        if texts.get(&peer).map(String::as_str) == text.as_ref().map(NonEmptyText::text) {
+            return;
+        }
+        let edit = match field {
+            Field::Label => Edit::Label { peer, text },
+            Field::Note => Edit::Note { peer, text },
+        };
+        self.submit(edit, context);
+    }
+
+    fn submit(&self, edit: Edit, context: &Context<'_, Self>) {
+        if let Some(pending) = self.engine.edit(edit) {
+            Self::answer(pending, context);
+        }
+    }
+
+    fn answer(pending: Pending<()>, context: &Context<'_, Self>) {
+        context
+            .spawn(async move |shell, application| {
+                let saved = application
+                    .background_executor()
+                    .spawn(async move { pending.wait() })
+                    .await;
+                let _answered = shell.update(application, |opened, shell_context| {
+                    if let Err(problem) = saved {
+                        opened.message = Some(wording::unsaved(&problem).into());
+                    }
+                    opened.engine.refresh();
+                    shell_context.notify();
+                });
+            })
+            .detach();
+    }
+
+    fn close_message(&mut self, context: &mut Context<'_, Self>) {
+        self.message = None;
+        context.notify();
+    }
+
+    fn press(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        if event.keystroke.key == "escape" && self.selected.is_some() {
+            self.close_details(window, context);
+        }
     }
 
     pub(crate) fn start_divider(&mut self, context: &mut Context<'_, Self>) {
@@ -125,10 +299,16 @@ impl Shell {
     }
 
     fn layout(&self, window: &Window) -> Layout {
+        let details = if self.selected.is_some() {
+            tokens::DETAILS_WIDTH + tokens::GAP
+        } else {
+            0.0
+        };
         let room = f32::from(window.viewport_size().width)
             - tokens::SIDEBAR_WIDTH
             - tokens::GAP
-            - PANEL_BORDERS;
+            - PANEL_BORDERS
+            - details;
         Layout::of(self.engine.places(), self.pins.pinned, room)
     }
 
@@ -194,39 +374,117 @@ impl Shell {
     pub(crate) fn selected(&self) -> Option<IpAddr> {
         self.selected
     }
+
+    pub(crate) fn engine(&self) -> &Engine {
+        &self.engine
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
+        let current = self.engine.view();
+        let details = self.selected.map(|address| {
+            let in_capture = current.and_then(|known| {
+                known
+                    .sightings
+                    .rows
+                    .iter()
+                    .find(|row| row.address == address)
+            });
+            let saved = self
+                .engine
+                .saved()
+                .and_then(|known| known.rows.iter().find(|row| row.address == address));
+            details::details(
+                &details::Shown {
+                    address,
+                    sighting: in_capture.or(saved),
+                    is_in_capture: in_capture.is_some(),
+                    now: current.map_or_else(SystemTime::now, |known| known.now),
+                    has_city: is_city_shown(&self.engine),
+                    notebook: self.engine.notebook(),
+                    fields: &self.fields,
+                    icon_side,
+                },
+                tokens,
+                context,
+            )
+        });
+        let message = self.message.clone().map(|text| {
+            let selector = text.to_string();
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(tokens::GAP))
+                .min_h(px(tokens::HEADER_HEIGHT))
+                .pl(px(tokens::HEADER_INSET))
+                .pr(px(tokens::GAP))
+                .bg(tokens.background)
+                .border_1()
+                .border_color(tokens.rule)
+                .child(
+                    div()
+                        .debug_selector(|| selector)
+                        .flex_1()
+                        .min_w_0()
+                        .child(text),
+                )
+                .child(
+                    parts::icon_button(
+                        wording::CLOSE_MESSAGE,
+                        Icon::WindowClose,
+                        icon_side,
+                        tokens,
+                    )
+                    .on_click(context.listener(
+                        |shell, _, _, shell_context| {
+                            shell.close_message(shell_context);
+                        },
+                    )),
+                )
+        });
         let main_panel = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .h_full()
+            .gap(px(tokens::GAP))
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
-            .child(panel::panel(
-                &self.place,
-                self.engine.unstarted(),
-                self.engine.view().and_then(|view| {
-                    table::table(
-                        view,
-                        &Shown {
-                            place: &self.place,
-                            layout: self.layout(window),
-                            sort: self.sort,
-                            pins: self.pins,
-                        },
+            .children(message)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(tokens::GAP))
+                    .child(panel::panel(
+                        &self.place,
+                        self.engine.unstarted(),
+                        self.engine.view().and_then(|view| {
+                            table::table(
+                                view,
+                                &Shown {
+                                    place: &self.place,
+                                    layout: self.layout(window),
+                                    sort: self.sort,
+                                    pins: self.pins,
+                                },
+                                tokens,
+                                context,
+                            )
+                        }),
                         tokens,
-                        context,
-                    )
-                }),
-                tokens,
-            ));
+                    ))
+                    .children(details),
+            );
         div()
+            .track_focus(&self.focus)
+            .on_key_down(context.listener(Self::press))
             .flex()
             .flex_col()
             .size_full()
@@ -258,4 +516,10 @@ impl Render for Shell {
                     .child(main_panel),
             )
     }
+}
+
+fn is_city_shown(engine: &Engine) -> bool {
+    let places = engine.places();
+    (places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
+        && !engine.is_loading_cities()
 }

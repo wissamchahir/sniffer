@@ -5,8 +5,9 @@ use sniffer_engine::replay::Replay;
 use sniffer_engine::service::StartError;
 use sniffer_engine::session::Numbers;
 use sniffer_engine::setting::PlaceColumns;
+use sniffer_engine::sightings::Sightings;
 use sniffer_engine::sniffer::{Need, Parts, Sniffer};
-use sniffer_engine::storage::read_bounded;
+use sniffer_engine::storage::{Edit, NotebookFile, Pending, Problem, read_bounded};
 #[cfg(test)]
 use sniffer_engine::testing::{Rings, until};
 use sniffer_engine::watch::{NEW_PEER_WAIT, View, Watcher};
@@ -14,6 +15,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::BufReader;
 use std::mem;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::str;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -118,17 +120,50 @@ pub(crate) struct Running {
     watcher: Watcher,
     view: View,
     places: PlaceColumns,
+    is_loading_cities: bool,
+    notebook: Result<NotebookFile, Problem>,
+    saved: Sightings,
     looks: u128,
 }
 
 impl Running {
+    fn new(sniffer: Sniffer) -> Self {
+        let mut watcher = Watcher::default();
+        let view = watcher.look(&sniffer, None);
+        let mut running = Self {
+            places: sniffer.columns(),
+            is_loading_cities: sniffer.is_loading_cities(),
+            notebook: Err(Problem::Stopped),
+            saved: Sightings::default(),
+            sniffer,
+            watcher,
+            view,
+            looks: 0,
+        };
+        running.read_notebook();
+        running
+    }
+
     fn look(&mut self) -> bool {
         self.looks = 0;
         let view = self.watcher.look(&self.sniffer, None);
         self.places = self.sniffer.columns();
+        self.is_loading_cities = self.sniffer.is_loading_cities();
         let is_new =
             view.revision != self.view.revision || second(view.now) != second(self.view.now);
         self.view = view;
+        self.read_notebook() || is_new
+    }
+
+    fn read_notebook(&mut self) -> bool {
+        let notebook = self.sniffer.notebook_file();
+        let addresses: Vec<IpAddr> = notebook
+            .as_ref()
+            .map_or_else(|_| Vec::new(), saved_addresses);
+        let saved = self.sniffer.sightings_of(&addresses);
+        let is_new = notebook != self.notebook || saved != self.saved;
+        self.notebook = notebook;
+        self.saved = saved;
         is_new
     }
 }
@@ -159,16 +194,7 @@ impl Engine {
     }
 
     pub(crate) fn running(sniffer: Sniffer) -> Self {
-        let mut watcher = Watcher::default();
-        let view = watcher.look(&sniffer, None);
-        let places = sniffer.columns();
-        Self::Running(Box::new(Running {
-            sniffer,
-            watcher,
-            view,
-            places,
-            looks: 0,
-        }))
+        Self::Running(Box::new(Running::new(sniffer)))
     }
 
     pub(crate) fn view(&self) -> Option<&View> {
@@ -182,6 +208,34 @@ impl Engine {
         match self {
             Self::Running(running) => running.places,
             Self::Unstarted(_) | Self::Stopped => PlaceColumns::default(),
+        }
+    }
+
+    pub(crate) fn is_loading_cities(&self) -> bool {
+        match self {
+            Self::Running(running) => running.is_loading_cities,
+            Self::Unstarted(_) | Self::Stopped => false,
+        }
+    }
+
+    pub(crate) fn notebook(&self) -> Result<&NotebookFile, Problem> {
+        match self {
+            Self::Running(running) => running.notebook.as_ref().map_err(Clone::clone),
+            Self::Unstarted(_) | Self::Stopped => Err(Problem::Stopped),
+        }
+    }
+
+    pub(crate) fn saved(&self) -> Option<&Sightings> {
+        match self {
+            Self::Running(running) => Some(&running.saved),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn edit(&self, edit: Edit) -> Option<Pending<()>> {
+        match self {
+            Self::Running(running) => Some(running.sniffer.edit(edit)),
+            Self::Unstarted(_) | Self::Stopped => None,
         }
     }
 
@@ -225,6 +279,12 @@ impl Engine {
             }
         }
         running.look();
+    }
+
+    pub(crate) fn refresh(&mut self) {
+        if let Self::Running(running) = self {
+            running.look();
+        }
     }
 
     pub(crate) fn stop(&mut self) {
@@ -303,6 +363,19 @@ fn replay(path: &Path) -> Result<Replay, Unstarted> {
         |name| name.to_string_lossy().into_owned(),
     );
     Ok(Replay::as_recorded(name, datagrams))
+}
+
+fn saved_addresses(notebook: &NotebookFile) -> Vec<IpAddr> {
+    let mut addresses: Vec<IpAddr> = notebook
+        .labels
+        .keys()
+        .chain(notebook.notes.keys())
+        .chain(notebook.lists.keys())
+        .copied()
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
 }
 
 fn second(time: SystemTime) -> u64 {

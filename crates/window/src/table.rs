@@ -512,8 +512,8 @@ pub(crate) fn row(
                 other.hover(move |style| style.bg(tokens.hover))
             })
             .children(band(layout, across, [left, middle]))
-            .on_click(context.listener(move |shell, _, _, shell_context| {
-                shell.select(address, shell_context);
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.select(address, window, shell_context);
             })),
     )
 }

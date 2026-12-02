@@ -44,6 +44,10 @@ The limit of 3, the 240 pixels and the column widths are the maintainer's choice
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
+Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
+Escape or the details' close button closes them.
+Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
+A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
 
 ## The engine stays one crate
 
