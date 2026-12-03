@@ -196,6 +196,7 @@ pub(crate) const COUNTS_EVERY_DEVICE: &str = "Counts every device";
 pub(crate) const NO_ADAPTER: &str = "No adapter";
 pub(crate) const AUTOMATIC: &str = "Automatic";
 pub(crate) const NO_AUTOMATIC_ADAPTER: &str = "Finds no adapter to pick";
+pub(crate) const SEARCH_SOURCES: &str = "Search devices and adapters";
 pub(crate) const CHANGE_ADAPTER: &str = "Change adapter\u{2026}";
 const CHANGE_ADAPTER_SYNONYMS: &str = "choose adapter and device source";
 pub(crate) const ADAPTER_AND_DEVICE: &str = "Adapter and device";

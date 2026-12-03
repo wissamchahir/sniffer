@@ -31,7 +31,9 @@ pub(crate) use action::{
     PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
     ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
 };
-pub(crate) use question::{Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text};
+pub(crate) use question::{
+    Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text, matches,
+};
 
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,7 @@ const ROW_HEIGHT: f32 = 32.0;
 const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
+const PICKER_FIELD_CONTEXT: &str = "picker > Input";
 pub(crate) const WINDOW_CONTEXT: &str = "window";
 const ROWS_SHOWN: u16 = 12;
 const LARGER_WITH_SHIFT: &str = if cfg!(target_os = "macos") {
@@ -116,8 +119,8 @@ impl Step {
         }
     }
 
-    fn binding(self, keys: &'static str) -> KeyBinding {
-        let context = Some(FIELD_CONTEXT);
+    fn binding(self, keys: &'static str, field: &'static str) -> KeyBinding {
+        let context = Some(field);
         match self {
             Self::Next => KeyBinding::new(keys, ListNext, context),
             Self::Previous => KeyBinding::new(keys, ListPrevious, context),
@@ -660,9 +663,9 @@ pub(crate) fn bind(app: &mut App) {
     ]);
     app.bind_keys(PageNumber::VARIANTS.iter().map(|page| page.binding()));
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
-        step.keys(System::CURRENT)
-            .iter()
-            .map(|keys| step.binding(keys))
+        step.keys(System::CURRENT).iter().flat_map(|keys| {
+            [FIELD_CONTEXT, PICKER_FIELD_CONTEXT].map(|field| step.binding(keys, field))
+        })
     }));
     if System::CURRENT == System::Mac {
         app.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

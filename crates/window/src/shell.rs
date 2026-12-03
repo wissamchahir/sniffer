@@ -20,7 +20,7 @@ use crate::palette::{
 use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
-use crate::picker::{self, Pick};
+use crate::picker::{self, Act, Pick, Picker};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
@@ -73,7 +73,7 @@ pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
 #[derive(Clone, Debug)]
 pub(crate) enum Overlay {
     Row(Menu),
-    Picker(Neighbourhood),
+    Picker(Picker),
     Palette(Palette),
     Filter(Option<filters::Field>),
     Columns,
@@ -98,6 +98,7 @@ pub(crate) struct Shell {
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
+    source_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
     lists_area: Area,
     is_saved_heading_hovered: bool,
@@ -268,6 +269,21 @@ impl Shell {
                 },
             )
             .detach();
+        let source_search = context
+            .new(|input| InputState::new(window, input).placeholder(wording::SEARCH_SOURCES));
+        context
+            .subscribe(
+                &source_search,
+                |shell, _, event: &InputEvent, shell_context| {
+                    if matches!(event, InputEvent::Change)
+                        && let Some(Overlay::Picker(picker)) = &mut shell.overlay
+                    {
+                        picker.highlighted = 0;
+                        shell_context.notify();
+                    }
+                },
+            )
+            .detach();
         let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
             Choices::read(&sniffer.window_choices())
         });
@@ -292,6 +308,7 @@ impl Shell {
             line_target,
             command_search,
             command_scroll: ScrollHandle::new(),
+            source_search,
             rows_scroll: UniformListScrollHandle::new(),
             lists_area: Area::default(),
             is_saved_heading_hovered: false,
@@ -1144,6 +1161,17 @@ impl Shell {
             context.notify();
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Picker(_))) {
+            let is_bare = !keystroke.modifiers.modified();
+            match key {
+                "escape" if is_bare => self.close_picker(window, context),
+                "enter" if is_bare => self.act_on_highlighted(window, context),
+                _ => return,
+            }
+            context.stop_propagation();
+            context.notify();
+            return;
+        }
         if let Some(Overlay::Palette(palette)) = &self.overlay {
             let is_bare = !keystroke.modifiers.modified();
             let is_empty = self.command_search.read(context).value().is_empty();
@@ -1195,6 +1223,15 @@ impl Shell {
     }
 
     fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
+        if let Some(Overlay::Picker(picker)) = &self.overlay {
+            let count = picker::acts(&self.picker_sections(picker, context)).len();
+            let next = step.moved(picker.highlighted, count, palette::page());
+            if let Some(Overlay::Picker(moved)) = &mut self.overlay {
+                moved.highlighted = next;
+            }
+            context.notify();
+            return;
+        }
         let count = self.palette_rows(context).len();
         if let Some(Overlay::Palette(palette)) = &mut self.overlay {
             let next = step.moved(palette.chosen(), count, palette::page());
@@ -1846,10 +1883,54 @@ impl Shell {
     }
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        window.focus(&self.focus, context);
         let neighbourhood = self.neighbourhood();
-        self.overlay = Some(Overlay::Picker(neighbourhood));
+        self.overlay = Some(Overlay::Picker(Picker {
+            neighbourhood,
+            highlighted: 0,
+        }));
+        self.source_search.update(context, |input, input_context| {
+            input.set_value("", window, input_context);
+            input.focus(window, input_context);
+        });
         context.notify();
+    }
+
+    fn picker_sections(&self, picker: &Picker, context: &App) -> Vec<picker::Section> {
+        self.source(picker.neighbourhood.clone()).shown(
+            self.choices.own(),
+            &self.source_search.read(context).value(),
+        )
+    }
+
+    fn close_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.close_overlay(context);
+        window.focus(&self.focus, context);
+    }
+
+    fn act_on_highlighted(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(Overlay::Picker(picker)) = &self.overlay else {
+            return;
+        };
+        let acts = picker::acts(&self.picker_sections(picker, context));
+        if let Some(act) = acts.get(picker.highlighted.min(acts.len().saturating_sub(1))) {
+            self.act_on_source(act.clone(), window, context);
+        }
+    }
+
+    pub(crate) fn act_on_source(
+        &mut self,
+        act: Act,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        window.focus(&self.focus, context);
+        match act {
+            Act::Pick(pick) => self.pick(pick, context),
+            Act::Mirroring(mirroring) => {
+                self.close_overlay(context);
+                self.change_setting(Change::Mirroring(mirroring), window, context);
+            }
+        }
     }
 
     pub(crate) fn source(&self, neighbourhood: Neighbourhood) -> picker::Source {
@@ -3492,13 +3573,18 @@ impl Render for Shell {
                 tokens,
                 context,
             ),
-            Overlay::Picker(neighbourhood) => menu::popover(
+            Overlay::Picker(shown) => menu::popover(
                 self.source_area
                     .get()
                     .map_or_else(Point::default, |area| area.bottom_left()),
                 picker::panel(
-                    &self.source(neighbourhood.clone()),
-                    (tokens, self.choices.own()),
+                    (
+                        &self.source(shown.neighbourhood.clone()),
+                        &self.picker_sections(shown, context),
+                        shown.highlighted,
+                    ),
+                    &self.source_search,
+                    tokens,
                     icon_side,
                     context,
                 ),

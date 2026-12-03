@@ -1,22 +1,27 @@
 use crate::engine::{Engine, Launch};
 use crate::tests::{click, is_drawn, open_on, refresh};
-use gpui::TestAppContext;
-use sniffer_engine::adapter::{AdapterId, Choice};
+use gpui::{TestAppContext, VisualTestContext};
+use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
 use sniffer_engine::testing::{
-    CONSOLE, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine, WI_FI_ID,
-    hotspot, wi_fi,
+    CONSOLE, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, THIS_COMPUTER, TestCapture,
+    TestEngine, WI_FI_ID, adapter, hotspot, wi_fi,
 };
 use std::ffi::OsString;
 use std::path::Path;
 
 const CONSOLE_HARDWARE: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+const SOURCE: &str = "Source All devices, Microsoft Wi-Fi Direct Virtual Adapter #2";
 
 fn engine(scratch: &Scratch) -> Engine {
+    engine_with(scratch, vec![wi_fi(), hotspot()])
+}
+
+fn engine_with(scratch: &Scratch, adapters: Vec<Adapter>) -> Engine {
     Engine::running(
         TestEngine::default()
             .keeping(scratch)
-            .capturing(TestCapture::with(vec![wi_fi(), hotspot()], Opening::Holds))
+            .capturing(TestCapture::with(adapters, Opening::Holds))
             .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
                 hardware: CONSOLE_HARDWARE,
                 addresses: vec![CONSOLE.into()],
@@ -194,4 +199,138 @@ fn hide_my_own_addresses_too_covers_the_devices_and_adapters_in_the_picker(
         format!("detail of Intel(R) Wi-Fi 6 AX201 160MHz: {COVERED}/24").leak();
     assert!(is_drawn(window, device));
     assert!(is_drawn(window, adapter));
+}
+
+fn top(window: &mut VisualTestContext, shown: &'static str) -> f32 {
+    f32::from(window.debug_bounds(shown).expect("drawn").top())
+}
+
+#[gpui::test]
+fn the_picker_opens_with_its_field_on_top_and_the_first_row_highlighted(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine(&scratch));
+    click(window, SOURCE);
+    assert!(is_drawn(window, "Field Search devices and adapters"));
+    assert!(top(window, "Field Search devices and adapters") < top(window, "Heading Device"));
+    assert!(is_drawn(window, "Highlighted All devices"));
+    assert!(!is_drawn(window, "Highlighted Automatic"));
+}
+
+#[gpui::test]
+fn typing_filters_the_rows_by_their_title_and_second_line_and_return_picks(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine(&scratch));
+    click(window, SOURCE);
+    window.simulate_input("192.168.137");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Pick 00:00:5E:00:53:01"));
+    assert!(is_drawn(
+        window,
+        "Pick Microsoft Wi-Fi Direct Virtual Adapter #2"
+    ));
+    assert!(!is_drawn(window, "Pick All devices"));
+    assert!(!is_drawn(window, "Pick Intel(R) Wi-Fi 6 AX201 160MHz"));
+    assert!(is_drawn(window, "Highlighted 00:00:5E:00:53:01"));
+    window.simulate_keystrokes("backspace backspace backspace backspace backspace backspace backspace backspace backspace backspace backspace");
+    window.simulate_input("ax201");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Heading Device"));
+    assert!(is_drawn(window, "Heading Adapter"));
+    assert!(is_drawn(
+        window,
+        "Highlighted Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Heading Adapter"));
+    assert!(is_drawn(
+        window,
+        "Source All devices, Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert_eq!(sniffer.choice(), Choice::Chosen(AdapterId::of(WI_FI_ID)));
+    });
+}
+
+#[gpui::test]
+fn tab_and_the_arrows_move_the_highlight_and_escape_changes_nothing(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine(&scratch));
+    click(window, SOURCE);
+    window.simulate_keystrokes("tab");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Highlighted 00:00:5E:00:53:01"));
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Highlighted Automatic"));
+    window.simulate_keystrokes("shift-tab up");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Highlighted All devices"));
+    window.simulate_keystrokes("down down down escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Heading Adapter"));
+    assert!(is_drawn(window, SOURCE));
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert_eq!(sniffer.choice(), Choice::Automatic);
+        assert_eq!(sniffer.device_choice(), DeviceChoice::AllDevices);
+    });
+}
+
+#[gpui::test]
+fn typing_what_no_row_holds_says_nothing_matches(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine(&scratch));
+    click(window, SOURCE);
+    window.simulate_input("zzz");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Nothing matches."));
+    assert!(!is_drawn(window, "Heading Device"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(
+        is_drawn(window, "Nothing matches."),
+        "Return with no row keeps the picker open"
+    );
+}
+
+#[gpui::test]
+fn an_adapter_that_cant_be_used_stays_listed_with_its_reason_and_takes_no_highlight(
+    app: &mut TestAppContext,
+) {
+    let unaddressed = Adapter {
+        addresses: Vec::new(),
+        ..adapter(
+            "\\Device\\NPF_{0B1C2D3E-4F50-4617-8293-A4B5C6D7E8F9}",
+            "Realtek USB GbE Family Controller",
+            THIS_COMPUTER,
+        )
+    };
+    let scratch = Scratch::new();
+    let (_, window) = open_on(
+        app,
+        engine_with(&scratch, vec![wi_fi(), hotspot(), unaddressed]),
+    );
+    click(window, SOURCE);
+    window.simulate_input("realtek");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "detail of Realtek USB GbE Family Controller: No IPv4 address"
+    ));
+    assert!(!is_drawn(
+        window,
+        "Highlighted Realtek USB GbE Family Controller"
+    ));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Pick Realtek USB GbE Family Controller"));
+    assert!(is_drawn(
+        window,
+        "Realtek USB GbE Family Controller Not chosen"
+    ));
 }
