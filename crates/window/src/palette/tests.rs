@@ -6,6 +6,7 @@ use crate::sidebar::Place;
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, open_on};
 use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
+use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::net::{IpAddr, Ipv4Addr};
@@ -150,6 +151,15 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         named("ember"),
         ["Set Light colorway to Ember", "Set Dark colorway to Ember"]
     );
+    assert_eq!(named("switch appearance"), ["Switch appearance"]);
+    assert_eq!(
+        named("colorway"),
+        [
+            "Change colorway\u{2026}",
+            "Set Light colorway to Ember",
+            "Set Dark colorway to Ember"
+        ]
+    );
     assert_eq!(named("city"), ["Turn on City"]);
     assert_eq!(
         named("developer"),
@@ -223,6 +233,34 @@ fn hide_my_own_addresses_too_is_a_command_only_while_hide_addresses_is_on(
         shell.read_with(window, |view, _| view.window_choices().own_addresses),
         OwnAddresses::Hidden
     );
+}
+
+#[gpui::test]
+fn the_palette_switches_appearance_and_opens_the_colorway_of_the_mode_on_screen(
+    app: &mut TestAppContext,
+) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    let mode = |shown: &mut VisualTestContext| shown.update(|_, opened| Theme::global(opened).mode);
+    assert_eq!(mode(window), ThemeMode::Light);
+    press(window, Keys::Palette);
+    window.simulate_input("switch appearance");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Switch appearance"));
+    key(window, "enter");
+    assert_eq!(mode(window), ThemeMode::Dark);
+    press(window, Keys::Palette);
+    window.simulate_input("change colorway");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Change colorway\u{2026}"));
+    key(window, "enter");
+    assert!(is_drawn(window, "Title Appearance"));
+    assert!(is_drawn(window, "Highlighted Dark colorway"));
+    assert!(!is_drawn(window, "Highlighted Light colorway"));
+    press(window, Keys::Palette);
+    window.simulate_input("switch appearance");
+    window.run_until_parked();
+    key(window, "enter");
+    assert_eq!(mode(window), ThemeMode::Light);
 }
 
 #[gpui::test]

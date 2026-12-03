@@ -608,6 +608,17 @@ impl Shell {
                 let text = self.choices.text.after(resize);
                 self.change_setting(Change::TextSize(text), window, context);
             }
+            Command::SwitchAppearance => {
+                let theme = match self.appearance() {
+                    Appearance::Light => choices::Theme::Dark,
+                    Appearance::Dark => choices::Theme::Light,
+                };
+                self.change_setting(Change::Theme(theme), window, context);
+            }
+            Command::ChangeColorway => {
+                self.choose(Place::Settings, context);
+                self.open_setting(Key::Colorway(self.appearance()), window, context);
+            }
         }
         context.notify();
     }

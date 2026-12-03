@@ -159,6 +159,8 @@ pub(crate) enum Command {
     Zoom,
     TextSize(Resize),
     Navigate(Way),
+    SwitchAppearance,
+    ChangeColorway,
 }
 
 pub(crate) struct Offered<'shell> {
@@ -227,7 +229,9 @@ impl Command {
             | Self::Details(_)
             | Self::Charts(_)
             | Self::Addresses(_)
-            | Self::Setting(_) => None,
+            | Self::Setting(_)
+            | Self::SwitchAppearance
+            | Self::ChangeColorway => None,
         }
     }
 }
@@ -467,6 +471,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::TextSize(Resize::Decrease),
             Command::TextSize(Resize::Reset),
         ])
+        .chain([Command::SwitchAppearance, Command::ChangeColorway])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.ways.iter().copied().map(Command::Navigate))
         .chain(offered.has_selection.then_some(Command::Copy))

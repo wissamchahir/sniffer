@@ -1432,6 +1432,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::TextSize(Resize::Reset) => "Reset text size".to_owned(),
         Command::Navigate(Way::Back) => "Navigate back".to_owned(),
         Command::Navigate(Way::Forward) => "Navigate forward".to_owned(),
+        Command::SwitchAppearance => "Switch appearance".to_owned(),
+        Command::ChangeColorway => "Change colorway\u{2026}".to_owned(),
     }
 }
 
@@ -1460,7 +1462,9 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Setting(_)
         | Command::Zoom
         | Command::TextSize(_)
-        | Command::Navigate(_) => self::command(command),
+        | Command::Navigate(_)
+        | Command::SwitchAppearance
+        | Command::ChangeColorway => self::command(command),
     }
 }
 
