@@ -77,6 +77,8 @@ const LIGHT_LISTS: [(f32, f32); 6] = [
     (350.0, 0.18),
 ];
 const ICON_SIDE: f32 = 18.0;
+const READABLE: f32 = 4.5;
+const SHADE_STEPS: u16 = 200;
 const SMALL_ICON_SIDE: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -114,6 +116,7 @@ pub(crate) struct Tokens {
     pub(crate) muted: Hsla,
     pub(crate) faint: Hsla,
     pub(crate) accent: Hsla,
+    pub(crate) accent_text: Hsla,
     pub(crate) solid: Hsla,
     pub(crate) on_solid: Hsla,
     pub(crate) unlinked: Hsla,
@@ -178,7 +181,7 @@ impl Tokens {
             (Accent::Marble, Appearance::Dark) => (gray(0.95), gray(0.15)),
             (Accent::Marble, Appearance::Light) => (gray(0.2), gray(1.0)),
         };
-        match appearance {
+        let tokens = match appearance {
             Appearance::Dark => Self {
                 background: gray(0.15),
                 panel: gray(0.2),
@@ -189,6 +192,7 @@ impl Tokens {
                 muted: gray(0.76),
                 faint: gray(0.65),
                 accent: accent_color,
+                accent_text: accent_color,
                 solid,
                 on_solid,
                 unlinked: oklch(0.74, 0.1, 240.0),
@@ -204,11 +208,16 @@ impl Tokens {
                 muted: gray(0.4),
                 faint: gray(0.5),
                 accent: accent_color,
+                accent_text: accent_color,
                 solid,
                 on_solid,
                 unlinked: oklch(0.52, 0.12, 245.0),
                 appearance,
             },
+        };
+        Self {
+            accent_text: readable(tokens.accent, tokens.background),
+            ..tokens
         }
     }
 
@@ -294,6 +303,65 @@ pub(crate) fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.otf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
     ]
+}
+
+pub(crate) fn readable(color: Hsla, background: Hsla) -> Hsla {
+    if contrast(color, background) >= READABLE {
+        return color;
+    }
+    let (lightness, chroma, hue) = lightness_chroma_hue(color);
+    (1..=SHADE_STEPS)
+        .flat_map(|step| {
+            let away = f32::from(step) / f32::from(SHADE_STEPS);
+            [lightness - away, lightness + away]
+        })
+        .filter(|shade| (0.0..=1.0).contains(shade))
+        .map(|shade| oklch(shade, chroma, hue))
+        .find(|shade| contrast(*shade, background) >= READABLE)
+        .unwrap_or_else(|| {
+            [gray(0.0), gray(1.0)]
+                .into_iter()
+                .max_by(|one, two| {
+                    contrast(*one, background).total_cmp(&contrast(*two, background))
+                })
+                .unwrap_or(color)
+        })
+}
+
+pub(crate) fn contrast(first: Hsla, second: Hsla) -> f32 {
+    let (one, two) = (luminance(first), luminance(second));
+    (one.max(two) + 0.05) / (one.min(two) + 0.05)
+}
+
+fn luminance(color: Hsla) -> f32 {
+    let [red, green, blue] = linear(color);
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+fn linear(color: Hsla) -> [f32; 3] {
+    let rgba = Rgba::from(color);
+    [rgba.r, rgba.g, rgba.b].map(|channel| {
+        if channel <= 0.040_45 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
+fn lightness_chroma_hue(color: Hsla) -> (f32, f32, f32) {
+    let [red, green, blue] = linear(color);
+    let long = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
+    let medium = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
+    let short = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
+    let lightness = 0.210_454_26 * long + 0.793_617_8 * medium - 0.004_072_047 * short;
+    let green_red = 1.977_998_5 * long - 2.428_592_2 * medium + 0.450_593_7 * short;
+    let blue_yellow = 0.025_904_037 * long + 0.782_771_77 * medium - 0.808_675_77 * short;
+    (
+        lightness,
+        green_red.hypot(blue_yellow),
+        blue_yellow.atan2(green_red).to_degrees(),
+    )
 }
 
 fn strong(appearance: Appearance) -> Hsla {

@@ -990,7 +990,7 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
                                 .flex_none()
                                 .mt(px(PAGE_INSET / 2.0))
                                 .cursor_pointer()
-                                .text_color(tokens.accent)
+                                .text_color(tokens.accent_text)
                                 .hover(Styled::underline)
                                 .focus_visible(Styled::underline)
                                 .child(wording::ADVANCED_SETTINGS)

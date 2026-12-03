@@ -20,6 +20,7 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 
 `sniffer-window` draws every control itself with GPUI and gpui-component.
 `crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
+`tokens::readable` moves a text color that falls under WCAG's 4.5:1 against its background to the nearest OKLCH lightness of the same chroma and hue that reaches it, and `Tokens::accent_text` is the accent moved that way for links and other accent text.
 The window follows the system's light or dark appearance unless Settings chooses Light or Dark.
 Its sidebar groups the Session views, the Saved views, and History and Devices under Browse, with Settings at the bottom.
 The Session views are Everyone, Joined, Left, No direct link, Services and relays, and Hidden.

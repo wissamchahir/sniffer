@@ -1,24 +1,7 @@
-use super::{Accent, Appearance, Tokens};
-use gpui::{Hsla, Rgba, WindowAppearance};
+use super::{Accent, Appearance, Tokens, contrast, gray, lightness_chroma_hue, oklch, readable};
+use gpui::WindowAppearance;
 use sniffer_engine::storage::ListColor;
 use strum::VariantArray as _;
-
-fn luminance(color: Hsla) -> f32 {
-    let rgba = Rgba::from(color);
-    let linear = |channel: f32| {
-        if channel <= 0.040_45 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(rgba.r) + 0.7152 * linear(rgba.g) + 0.0722 * linear(rgba.b)
-}
-
-fn contrast(first: Hsla, second: Hsla) -> f32 {
-    let (one, two) = (luminance(first), luminance(second));
-    (one.max(two) + 0.05) / (one.min(two) + 0.05)
-}
 
 #[test]
 fn a_dark_system_appearance_gives_the_dark_tokens() {
@@ -99,5 +82,48 @@ fn each_list_color_draws_its_own_list_token() {
             .map(|color| tokens.list(*color))
             .collect();
         assert_eq!(colors, tokens.lists());
+    }
+}
+
+#[test]
+fn readable_text_keeps_its_color_and_unreadable_text_moves_to_the_nearest_readable_shade() {
+    let white = gray(1.0);
+    let readable_blue = oklch(0.48, 0.2, 266.0);
+    assert_eq!(readable(readable_blue, white), readable_blue);
+    let pale_green = oklch(0.86, 0.1, 128.0);
+    assert!(contrast(pale_green, white) < 4.5);
+    let moved = readable(pale_green, white);
+    assert!(contrast(moved, white) >= 4.5, "the shade is readable");
+    let (lightness, _, hue) = lightness_chroma_hue(moved);
+    let (_, _, first_hue) = lightness_chroma_hue(pale_green);
+    assert!((hue - first_hue).abs() < 3.0, "the shade keeps its hue");
+    assert!(lightness < 0.86, "the shade darkens on white");
+    let (_, chroma, _) = lightness_chroma_hue(moved);
+    let lighter = oklch(lightness + 0.01, chroma, hue);
+    assert!(
+        contrast(lighter, white) < 4.5,
+        "no readable shade sits nearer the color"
+    );
+    let dark = gray(0.15);
+    let deep_blue = oklch(0.3, 0.15, 266.0);
+    let raised = readable(deep_blue, dark);
+    assert!(contrast(raised, dark) >= 4.5);
+    assert!(
+        lightness_chroma_hue(raised).0 > 0.3,
+        "the shade brightens on dark"
+    );
+}
+
+#[test]
+fn accent_text_is_readable_on_the_background_in_every_theme_and_accent() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for accent in Accent::VARIANTS {
+            let tokens = Tokens::of(appearance, *accent);
+            let ratio = contrast(tokens.accent_text, tokens.background);
+            assert!(
+                ratio >= 4.5,
+                "{accent:?} text in {appearance:?} is {ratio}:1"
+            );
+        }
     }
 }

@@ -299,7 +299,7 @@ pub(crate) fn chips(
                         .gap(px(CHIPS_GAP))
                         .px(px(CHIP_INSET))
                         .cursor_pointer()
-                        .hover(move |style| style.text_color(tokens.accent))
+                        .hover(move |style| style.text_color(tokens.accent_text))
                         .child(div().flex_none().text_color(tokens.muted).child(name))
                         .child(div().min_w_0().truncate().child(text))
                         .on_click(context.listener(move |shell, _, _, shell_context| {
