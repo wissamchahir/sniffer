@@ -9,7 +9,7 @@ use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Role, Stateful,
-    Window, div, prelude::*, px, uniform_list,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -236,6 +236,7 @@ pub(crate) fn people(notebook: &NotebookFile, list: Option<&str>) -> Vec<IpAddr>
 
 pub(crate) fn table(
     saved: &Saved<'_>,
+    scroll: &UniformListScrollHandle,
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Option<Stateful<Div>> {
@@ -275,6 +276,7 @@ pub(crate) fn table(
             },
         ),
     )
+    .track_scroll(scroll)
     .w_full()
     .flex_1()
     .min_h_0();

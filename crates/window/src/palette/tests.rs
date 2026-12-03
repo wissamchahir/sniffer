@@ -260,15 +260,15 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
 
 #[test]
 fn a_page_moves_twelve_rows_and_no_step_leaves_the_list() {
-    assert_eq!(Step::PageDown.moved(0, 30), 12);
-    assert_eq!(Step::PageDown.moved(20, 30), 29);
-    assert_eq!(Step::PageUp.moved(20, 30), 8);
-    assert_eq!(Step::PageUp.moved(5, 30), 0);
-    assert_eq!(Step::Next.moved(29, 30), 29);
-    assert_eq!(Step::Previous.moved(0, 30), 0);
-    assert_eq!(Step::Last.moved(3, 30), 29);
-    assert_eq!(Step::First.moved(3, 30), 0);
-    assert_eq!(Step::Next.moved(0, 0), 0);
+    assert_eq!(Step::PageDown.moved(0, 30, 12), 12);
+    assert_eq!(Step::PageDown.moved(20, 30, 12), 29);
+    assert_eq!(Step::PageUp.moved(20, 30, 12), 8);
+    assert_eq!(Step::PageUp.moved(5, 30, 12), 0);
+    assert_eq!(Step::Next.moved(29, 30, 12), 29);
+    assert_eq!(Step::Previous.moved(0, 30, 12), 0);
+    assert_eq!(Step::Last.moved(3, 30, 12), 29);
+    assert_eq!(Step::First.moved(3, 30, 12), 0);
+    assert_eq!(Step::Next.moved(0, 0, 12), 0);
 }
 
 #[gpui::test]

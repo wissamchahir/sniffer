@@ -10,8 +10,8 @@ use crate::tokens::{self, Tokens};
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, KeyBinding, Menu, MenuItem, MouseButton, Role,
-    ScrollHandle, deferred, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem, Modifiers,
+    MouseButton, Role, ScrollHandle, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
@@ -57,6 +57,29 @@ pub(crate) enum Step {
 }
 
 impl Step {
+    pub(crate) fn in_table(keystroke: &Keystroke, system: System) -> Option<Self> {
+        let modifiers = Modifiers {
+            function: false,
+            ..keystroke.modifiers
+        };
+        let is_bare = !modifiers.modified();
+        let is_secondary = match system {
+            System::Mac => modifiers.platform,
+            System::Windows => modifiers.control,
+        };
+        let is_bare_or_secondary =
+            is_bare || (is_secondary && modifiers.number_of_modifiers() == 1);
+        match keystroke.key.as_str() {
+            "down" if is_bare => Some(Self::Next),
+            "up" if is_bare => Some(Self::Previous),
+            "pagedown" if is_bare => Some(Self::PageDown),
+            "pageup" if is_bare => Some(Self::PageUp),
+            "home" if is_bare_or_secondary => Some(Self::First),
+            "end" if is_bare_or_secondary => Some(Self::Last),
+            _ => None,
+        }
+    }
+
     pub(crate) fn keys(self, system: System) -> &'static [&'static str] {
         match (self, system) {
             (Self::Next, _) => &["down", "tab", "ctrl-n", "ctrl-j"],
@@ -82,9 +105,8 @@ impl Step {
         }
     }
 
-    pub(crate) fn moved(self, chosen: usize, count: usize) -> usize {
+    pub(crate) fn moved(self, chosen: usize, count: usize, page: usize) -> usize {
         let last = count.saturating_sub(1);
-        let page = usize::from(ROWS_SHOWN);
         match self {
             Self::Next => chosen.saturating_add(1).min(last),
             Self::Previous => chosen.saturating_sub(1),
@@ -208,6 +230,10 @@ impl Keys {
             (System::Windows, true) => format!("Ctrl+Shift+{key}"),
         }
     }
+}
+
+pub(crate) fn page() -> usize {
+    usize::from(ROWS_SHOWN)
 }
 
 fn rows_height() -> f32 {

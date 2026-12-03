@@ -12,8 +12,8 @@ use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, Window, canvas, div, prelude::*, px,
-    uniform_list,
+    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, UniformListScrollHandle, Window, canvas,
+    div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::NotebookFile;
@@ -255,6 +255,7 @@ pub(crate) struct Peer<'view> {
 
 pub(crate) struct Shown {
     pub(crate) rows: Vec<usize>,
+    pub(crate) scroll: UniformListScrollHandle,
     pub(crate) layout: Layout,
     pub(crate) sort: Option<Sort>,
     pub(crate) pins: Pins,
@@ -339,6 +340,7 @@ pub(crate) fn table(
 ) -> Option<Stateful<Div>> {
     let Shown {
         rows,
+        scroll,
         layout: shown_layout,
         sort,
         pins,
@@ -376,6 +378,7 @@ pub(crate) fn table(
             },
         ),
     )
+    .track_scroll(&scroll)
     .w_full()
     .flex_1()
     .min_h_0();

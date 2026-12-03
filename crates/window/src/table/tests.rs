@@ -26,6 +26,12 @@ const NUMBERS: &str = "## Session numbers\n\n\
     - Voice smallest: not measured, no party chat\n\
     - Voice largest: not measured, no party chat\n\
     - Relaying above: not measured, no peer relay\n";
+const TO_THE_LAST_ROW: &str = if cfg!(target_os = "macos") {
+    "cmd-end"
+} else {
+    "ctrl-end"
+};
+
 const PLAYER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
 const EARLY_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 20);
 const LATE_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 21);
@@ -492,4 +498,50 @@ fn dragging_a_heading_onto_another_moves_its_column_there_and_keeps_the_order(
             ][..]
         )
     );
+}
+
+fn press(window: &mut VisualTestContext, keys: &str) {
+    window.simulate_keystrokes(keys);
+    window.run_until_parked();
+}
+
+fn is_row_drawn(window: &mut VisualTestContext, address: IpAddr) -> bool {
+    let selector: &'static str = format!("Address of {address}: {address}").leak();
+    window.debug_bounds(selector).is_some()
+}
+
+#[gpui::test]
+fn the_end_home_and_page_keys_move_through_the_table_and_keep_the_row_in_view(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let peers: Vec<IpAddr> = (1..=80)
+        .map(|third| IpAddr::V4(Ipv4Addr::new(8, 8, third, 8)))
+        .collect();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&peers)), 80);
+    let selected = |drawn: &mut VisualTestContext| {
+        shell
+            .read_with(drawn, |view, _| view.selected())
+            .expect("a row is selected")
+    };
+    press(window, TO_THE_LAST_ROW);
+    let last = selected(window);
+    assert!(is_row_drawn(window, last), "{last} scrolled into view");
+    press(window, "home");
+    let first = selected(window);
+    assert_ne!(first, last);
+    assert!(is_row_drawn(window, first), "{first} scrolled into view");
+    assert!(!is_row_drawn(window, last), "{last} scrolled away");
+    press(window, "down");
+    let second = selected(window);
+    press(window, "home");
+    press(window, "pagedown");
+    let paged = selected(window);
+    assert!(
+        ![first, second, last].contains(&paged),
+        "{paged} is a page down"
+    );
+    assert!(is_row_drawn(window, paged), "{paged} scrolled into view");
+    press(window, "pageup");
+    assert_eq!(selected(window), first);
 }

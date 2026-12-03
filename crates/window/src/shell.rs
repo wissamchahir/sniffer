@@ -10,7 +10,7 @@ use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
-use crate::palette::{self, Command, Offered, Step};
+use crate::palette::{self, Command, Offered, Step, System};
 use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort, Status};
@@ -28,7 +28,8 @@ use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, ScrollEvent, ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    Render, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString, Stateful,
+    UniformListScrollHandle, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
@@ -84,6 +85,7 @@ pub(crate) struct Shell {
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
+    rows_scroll: UniformListScrollHandle,
     list_name: Entity<InputState>,
     lists_area: Area,
     selected: Option<Selection>,
@@ -257,6 +259,7 @@ impl Shell {
             line_target,
             command_search,
             command_scroll: ScrollHandle::new(),
+            rows_scroll: UniformListScrollHandle::new(),
             list_name,
             lists_area: Area::default(),
             selected: None,
@@ -488,21 +491,44 @@ impl Shell {
             .join("\n")
     }
 
-    fn step(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
+    fn step(&mut self, step: Step, window: &mut Window, context: &mut Context<'_, Self>) {
         let order = self.order(context);
-        let place = self
+        let current = self
             .selected()
             .and_then(|selected| order.iter().position(|address| *address == selected));
-        let next = match place {
-            None => order.first(),
-            Some(found) if is_forward => {
-                order.get(found.saturating_add(1)).or_else(|| order.last())
-            }
-            Some(found) => order.get(found.saturating_sub(1)),
+        let at = match current {
+            Some(found) => step.moved(found, order.len(), self.page()),
+            None if step == Step::Last => order.len().saturating_sub(1),
+            None => 0,
         };
-        if let Some(&address) = next {
-            self.select(address, window, context);
+        let Some(&address) = order.get(at) else {
+            return;
+        };
+        self.select(address, window, context);
+        let query = self.query(context);
+        let shown = match self.saved(&query) {
+            Some(saved) => saved
+                .rows()
+                .iter()
+                .position(|row| *row == Row::Person(address)),
+            None => Some(at),
+        };
+        if let Some(row) = shown {
+            self.rows_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
         }
+    }
+
+    fn page(&self) -> usize {
+        let height = f32::from(self.rows_scroll.0.borrow().base_handle.bounds().size.height);
+        let row_height = self.choices.rows.height();
+        let mut rows = 0_usize;
+        let mut edge = row_height;
+        while edge <= height {
+            rows = rows.saturating_add(1);
+            edge += row_height;
+        }
+        rows.max(1)
     }
 
     fn capture_key(
@@ -512,11 +538,11 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
-            return;
-        }
         let key = keystroke.key.as_str();
         if let Some(Overlay::Palette(chosen)) = self.overlay {
+            if keystroke.modifiers.modified() {
+                return;
+            }
             match key {
                 "escape" => self.close_palette(window, context),
                 "enter" => {
@@ -531,19 +557,22 @@ impl Shell {
             return;
         }
         let is_typing = !self.focus.is_focused(window);
+        let can_step = !is_typing && self.overlay.is_none() && self.import.is_none();
         match key {
-            "escape" => self.escape(is_typing, window, context),
-            "down" | "up" if !is_typing && self.overlay.is_none() && self.import.is_none() => {
-                self.step(key == "down", window, context);
+            "escape" if !keystroke.modifiers.modified() => {
+                self.escape(is_typing, window, context);
             }
-            _ => return,
+            _ => match Step::in_table(keystroke, System::CURRENT) {
+                Some(step) if can_step => self.step(step, window, context),
+                _ => return,
+            },
         }
         context.stop_propagation();
     }
 
     fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
         if let Some(Overlay::Palette(chosen)) = self.overlay {
-            let next = step.moved(chosen, self.commands(context).len());
+            let next = step.moved(chosen, self.commands(context).len(), palette::page());
             self.overlay = Some(Overlay::Palette(next));
             self.command_scroll.scroll_to_item(next);
             context.notify();
@@ -1843,11 +1872,12 @@ impl Shell {
         }
         let query = self.query(context);
         if let Some(saved) = self.saved(&query) {
-            return saved::table(&saved, tokens, context);
+            return saved::table(&saved, &self.rows_scroll, tokens, context);
         }
         table::table(
             Shown {
                 rows: self.peer_rows_shown(self.engine.view()?, &query),
+                scroll: self.rows_scroll.clone(),
                 layout: self.layout(window),
                 sort: self.sort,
                 pins: self.pins,
