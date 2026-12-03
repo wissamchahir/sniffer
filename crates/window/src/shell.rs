@@ -23,7 +23,7 @@ use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Appearance, Inks, Tokens};
-use crate::transfer::{self, Import, Preview};
+use crate::transfer::{self, Format, Import, Preview};
 use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
@@ -365,6 +365,7 @@ impl Shell {
             Command::Source => self.open_picker(window, context),
             Command::Import => self.choose_import(context),
             Command::Export => self.export(context),
+            Command::ExportTable(format) => self.export_table(format, context),
             Command::NewList => {
                 let position = self
                     .lists_area
@@ -679,6 +680,10 @@ impl Shell {
             }
             Change::Export => {
                 self.export(context);
+                None
+            }
+            Change::ExportTable(format) => {
+                self.export_table(format, context);
                 None
             }
         };
@@ -1473,6 +1478,67 @@ impl Shell {
         context.notify();
     }
 
+    fn export_table(&mut self, format: Format, context: &mut Context<'_, Self>) {
+        self.message = None;
+        let Some(view) = self.engine.view() else {
+            self.tell(wording::NO_TABLE.to_owned(), context);
+            return;
+        };
+        let place = if self.place.is_session() {
+            self.place.clone()
+        } else {
+            Place::Everyone
+        };
+        let rows: Vec<Sighting> = table::rows(
+            view,
+            (&place, self.sort),
+            &self.query(context),
+            (self.engine.notebook().ok(), &self.filters),
+        )
+        .into_iter()
+        .filter_map(|index| view.sightings.rows.get(index).cloned())
+        .collect();
+        let peers = rows.iter().filter(|sighting| sighting.is_shown()).count();
+        let text = format.text(
+            &Sightings {
+                rows,
+                ..Sightings::default()
+            },
+            view.now,
+        );
+        let chosen =
+            context.prompt_for_new_path(&transfer::folder(), Some(format.suggested_name()));
+        context
+            .spawn(async move |shell, application| {
+                let path = match chosen.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Err(_)) => {
+                        let _told = shell.update(application, |opened, shell_context| {
+                            opened.tell(wording::NO_SAVE_WINDOW.to_owned(), shell_context);
+                        });
+                        return;
+                    }
+                    Ok(Ok(None)) | Err(_) => return,
+                };
+                let name = transfer::name_of(&path);
+                let saved = application
+                    .background_executor()
+                    .spawn(
+                        async move { SavedFile::at(&path, Policy::Replace).save(text.as_bytes()) },
+                    )
+                    .await;
+                let _told = shell.update(application, |opened, shell_context| {
+                    let told = match saved {
+                        Ok(()) => wording::exported_table(&name, peers),
+                        Err(failure) => wording::unsaved_file(&name, &failure),
+                    };
+                    opened.tell(told, shell_context);
+                });
+            })
+            .detach();
+        context.notify();
+    }
+
     fn tell(&mut self, text: String, context: &mut Context<'_, Self>) {
         self.message = Some(text.into());
         context.notify();
@@ -2217,6 +2283,24 @@ impl Render for Shell {
                 |shell, _: &palette::ToggleSidebar, action_window, shell_context| {
                     let other = shell.choices.sidebar.other();
                     shell.run(Command::Sidebar(other), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ExportTableCsv, action_window, shell_context| {
+                    shell.run(
+                        Command::ExportTable(Format::Csv),
+                        action_window,
+                        shell_context,
+                    );
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ExportTableJson, action_window, shell_context| {
+                    shell.run(
+                        Command::ExportTable(Format::Json),
+                        action_window,
+                        shell_context,
+                    );
                 },
             ))
             .on_action(context.listener(

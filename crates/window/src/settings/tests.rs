@@ -233,7 +233,7 @@ fn reset_layout_returns_the_sidebar_details_and_charts_to_their_defaults(app: &m
         shell.read_with(window, |view, _| view.window_choices()),
         Choices::default()
     );
-    click(window, "Reset");
+    click(window, "Reset layout");
     assert_eq!(
         shell.read_with(window, |view, _| view.window_choices()),
         Choices::default()

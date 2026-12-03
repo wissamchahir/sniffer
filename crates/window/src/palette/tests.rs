@@ -220,7 +220,13 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
         ("Sniffer", vec!["Settings\u{2026}", "-", "Quit Sniffer"]),
         (
             "File",
-            vec!["Import Saved People\u{2026}", "Export Saved People\u{2026}"],
+            vec![
+                "Import Saved People\u{2026}",
+                "Export Saved People\u{2026}",
+                "-",
+                "Export Table as CSV\u{2026}",
+                "Export Table as JSON\u{2026}",
+            ],
         ),
         (
             "Capture",

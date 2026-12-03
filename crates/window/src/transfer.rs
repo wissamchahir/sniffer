@@ -5,11 +5,14 @@ use crate::wording;
 use gpui::{
     AnyElement, Context, Div, FontWeight, MouseButton, Role, deferred, div, prelude::*, px,
 };
+use sniffer_engine::export;
+use sniffer_engine::sightings::Sightings;
 use sniffer_engine::storage::{Counts, ImportFailure, ImportMode, ImportReport, NotebookFile};
 use std::env;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +21,28 @@ pub(crate) const SUGGESTED_NAME: &str = "sniffer-notebook.json";
 const DIALOG_WIDTH: f32 = 480.0;
 const DIALOG_TOP: f32 = 96.0;
 const COUNT_WIDTH: f32 = 76.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Format {
+    Csv,
+    Json,
+}
+
+impl Format {
+    pub(crate) fn suggested_name(self) -> &'static str {
+        match self {
+            Self::Csv => "sniffer-peers.csv",
+            Self::Json => "sniffer-peers.json",
+        }
+    }
+
+    pub(crate) fn text(self, sightings: &Sightings, now: SystemTime) -> String {
+        match self {
+            Self::Csv => export::csv(sightings, now),
+            Self::Json => export::json(sightings, now),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Entries {

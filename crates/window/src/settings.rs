@@ -3,6 +3,7 @@ use crate::choices::{Addresses, Charts, Choices, Details, Rows, Sidebar, SourceL
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
+use crate::transfer::Format;
 use crate::wording;
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, FontWeight, Role, SharedString, Stateful, Toggled,
@@ -81,6 +82,7 @@ pub(crate) enum Change {
     ChooseColumns,
     Import,
     Export,
+    ExportTable(Format),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,6 +351,14 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Button(wording::EXPORT, Change::Export),
         ),
     ]);
+    all.extend([Format::Csv, Format::Json].map(|format| {
+        entry(
+            Category::Data,
+            wording::export_table(format),
+            wording::EXPORT_TABLE_DOES,
+            Control::Button(wording::EXPORT, Change::ExportTable(format)),
+        )
+    }));
     all.extend(
         facts
             .shortcuts
@@ -673,11 +683,16 @@ fn control(
         }
         Control::Button(text, change) => {
             let chosen = change.clone();
-            parts::button(text, tokens)
-                .on_click(context.listener(move |shell, _, window, shell_context| {
-                    shell.change_setting(chosen.clone(), window, shell_context);
-                }))
-                .into_any_element()
+            parts::named_button(
+                ElementId::NamedInteger("setting-button".into(), order),
+                name,
+                (*text).into(),
+                tokens,
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(chosen.clone(), window, shell_context);
+            }))
+            .into_any_element()
         }
         Control::LineTarget => div()
             .debug_selector(|| format!("Field {}", wording::LINE_TARGET))

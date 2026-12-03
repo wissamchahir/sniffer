@@ -111,7 +111,9 @@ A Saved view's header holds Import and Export, which use the system's Open and S
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
-The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, New list, every view and page, and each Settings category.
+Export table as CSV and Export table as JSON, in the palette, the File menu and Settings > Data, save the rows the peer table shows through `export::csv` and `export::json`, the same files `sniffer export` writes.
+They keep the Session view's search and filters, use Everyone from any other page, and leave out hidden peers, as `export` does.
+The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, the two table exports, New list, every view and page, and each Settings category.
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every word typed must be in a command's name, the arrows move the choice, Enter runs it and Escape closes the palette.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address, and with a slash to show or hide the sidebar, as in Rex.

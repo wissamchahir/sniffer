@@ -7,6 +7,7 @@ use crate::settings::Category;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
+use crate::transfer::Format;
 use crate::wording;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, KeyBinding, Menu, MenuItem, MouseButton, Role,
@@ -16,8 +17,8 @@ use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    CopyAddress, ExportNotebook, FilterPeers, FindPeer, ImportNotebook, PauseCapture, Quit,
-    ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
+    CopyAddress, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers, FindPeer,
+    ImportNotebook, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
 };
 
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub(crate) enum Command {
     Source,
     Import,
     Export,
+    ExportTable(Format),
     NewList,
     Show(Place),
     Category(Category),
@@ -102,6 +104,7 @@ impl Command {
             | Self::Source
             | Self::Import
             | Self::Export
+            | Self::ExportTable(_)
             | Self::NewList
             | Self::Show(_)
             | Self::Category(_)
@@ -178,6 +181,9 @@ pub(crate) fn bind(app: &mut App) {
             Menu::new(wording::MENU_FILE).items([
                 MenuItem::action(wording::MENU_IMPORT, ImportNotebook),
                 MenuItem::action(wording::MENU_EXPORT, ExportNotebook),
+                MenuItem::separator(),
+                MenuItem::action(wording::MENU_EXPORT_CSV, ExportTableCsv),
+                MenuItem::action(wording::MENU_EXPORT_JSON, ExportTableJson),
             ]),
             Menu::new(wording::MENU_CAPTURE).items([
                 MenuItem::action(wording::MENU_START_OR_STOP, ToggleCapture),
@@ -248,6 +254,8 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::Source,
             Command::Import,
             Command::Export,
+            Command::ExportTable(Format::Csv),
+            Command::ExportTable(Format::Json),
             Command::NewList,
         ])
         .chain(places.map(Command::Show))

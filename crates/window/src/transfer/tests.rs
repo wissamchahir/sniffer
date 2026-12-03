@@ -1,9 +1,12 @@
+use crate::engine::{Engine, Unstarted};
+use crate::palette::{ExportTableCsv, ShowPalette, ShowSettings};
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, refresh, save,
+    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, open_on, refresh,
+    save,
 };
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::storage::{NotebookFile, PeerNotes};
-use sniffer_engine::testing::Scratch;
+use sniffer_engine::testing::{Scratch, TestCapture};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
@@ -13,6 +16,7 @@ use crate::shell::Shell;
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const FRIEND: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
 const RIVAL: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 4));
+const DOCUMENTATION: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
 const FILE: &str = "{\"format\":\"sniffer-notebook\",\"version\":1,\
     \"labels\":{\"203.0.113.7\":\"Teammate\",\"198.51.100.4\":\"Rival\"},\
     \"notes\":{},\"lists\":{\"198.51.100.4\":[\"Avoid\"]}}";
@@ -172,4 +176,98 @@ fn an_export_saves_a_file_that_imports_as_the_same_notebook(app: &mut TestAppCon
             .expect("the notebook reads")
     });
     assert_eq!(read, saved);
+}
+
+fn export_to(window: &VisualTestContext, path: &Path) {
+    let chosen = path.to_path_buf();
+    window.simulate_new_path_selection(move |_| Some(chosen));
+    window.run_until_parked();
+}
+
+fn run_command(window: &mut VisualTestContext, typed: &str) {
+    window.dispatch_action(ShowPalette);
+    window.run_until_parked();
+    window.simulate_input(typed);
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn export_table_as_csv_in_the_palette_saves_the_rows_the_table_shows(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[RESOLVER, DOCUMENTATION])),
+        2,
+    );
+    run_command(window, "table as csv");
+    let path = scratch.path().join("table.csv");
+    export_to(window, &path);
+    assert!(is_drawn(window, "Exported 2 peers to table.csv."));
+    let text = fs::read_to_string(&path).expect("the export exists");
+    let lines: Vec<&str> = text.split("\r\n").filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines.len(), 3, "a heading line and one line for each peer");
+    assert!(
+        lines
+            .first()
+            .is_some_and(|line| line.starts_with("address,country,"))
+    );
+    let mut addresses: Vec<&str> = lines
+        .iter()
+        .skip(1)
+        .filter_map(|line| line.split(',').next())
+        .collect();
+    addresses.sort_unstable();
+    assert_eq!(addresses, ["203.0.113.9", "8.8.8.8"]);
+}
+
+#[gpui::test]
+fn export_table_as_json_keeps_only_the_filtered_rows(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[RESOLVER, DOCUMENTATION])),
+        2,
+    );
+    let row = window
+        .debug_bounds("Address of 8.8.8.8: 8.8.8.8")
+        .expect("the row is drawn")
+        .center();
+    window.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    click(window, "Menu Show only this country");
+    run_command(window, "table as json");
+    let path = scratch.path().join("table.json");
+    export_to(window, &path);
+    assert!(is_drawn(window, "Exported 1 peer to table.json."));
+    let text = fs::read_to_string(&path).expect("the export exists");
+    assert!(text.starts_with("[{\"address\":\"8.8.8.8\","));
+    assert!(!text.contains("203.0.113.9"));
+}
+
+#[gpui::test]
+fn export_table_in_settings_saves_the_table_even_when_it_is_empty(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    window.dispatch_action(ShowSettings);
+    window.run_until_parked();
+    click(window, "Data");
+    click(window, "Export table as JSON");
+    let path = scratch.path().join("empty.json");
+    export_to(window, &path);
+    assert!(is_drawn(window, "Exported 0 peers to empty.json."));
+    assert_eq!(fs::read_to_string(&path).expect("the export exists"), "[]");
+}
+
+#[gpui::test]
+fn export_table_says_why_when_sniffer_isnt_running(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
+    window.dispatch_action(ExportTableCsv);
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Sniffer can't export the table, because it isn't running."
+    ));
 }

@@ -16,6 +16,8 @@ gpui::actions!(
         ImportNotebook,
         ExportNotebook,
         ToggleSidebar,
+        ExportTableCsv,
+        ExportTableJson,
         Quit
     ]
 );

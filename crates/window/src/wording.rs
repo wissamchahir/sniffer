@@ -12,7 +12,7 @@ use crate::search::Query;
 use crate::settings::Category;
 use crate::sidebar::Place;
 use crate::tokens::Accent;
-use crate::transfer::{Entries, Outcome, Unread};
+use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
@@ -161,6 +161,11 @@ pub(crate) const MENU_SETTINGS: &str = "Settings\u{2026}";
 pub(crate) const MENU_QUIT: &str = "Quit Sniffer";
 pub(crate) const MENU_FILE: &str = "File";
 pub(crate) const MENU_IMPORT: &str = "Import Saved People\u{2026}";
+pub(crate) const MENU_EXPORT_CSV: &str = "Export Table as CSV\u{2026}";
+pub(crate) const MENU_EXPORT_JSON: &str = "Export Table as JSON\u{2026}";
+pub(crate) const EXPORT_TABLE_DOES: &str =
+    "Saves the peers the table shows, with every field Sniffer records for each one, to a file.";
+pub(crate) const NO_TABLE: &str = "Sniffer can't export the table, because it isn't running.";
 pub(crate) const MENU_EXPORT: &str = "Export Saved People\u{2026}";
 pub(crate) const MENU_CAPTURE: &str = "Capture";
 pub(crate) const MENU_START_OR_STOP: &str = "Start or Stop Capture";
@@ -315,6 +320,17 @@ pub(crate) fn unsaved_file(name: &str, failure: &SaveFailure) -> String {
         }
         SaveFailure::Other(_) => format!("Sniffer couldn't save {name}."),
     }
+}
+
+pub(crate) fn export_table(format: Format) -> &'static str {
+    match format {
+        Format::Csv => "Export table as CSV",
+        Format::Json => "Export table as JSON",
+    }
+}
+
+pub(crate) fn exported_table(name: &str, peers: usize) -> String {
+    format!("Exported {} to {name}.", counted(peers, "peer", "peers"))
 }
 
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -1167,6 +1183,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Source => "Choose adapter and device".to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
         Command::Export => EXPORT_TITLE.to_owned(),
+        Command::ExportTable(format) => export_table(*format).to_owned(),
         Command::NewList => NEW_LIST.to_owned(),
         Command::Show(place @ (Place::History | Place::Devices | Place::Settings)) => {
             format!("Open {}", place.name())
@@ -1198,6 +1215,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Source
         | Command::Import
         | Command::Export
+        | Command::ExportTable(_)
         | Command::NewList
         | Command::Show(_)
         | Command::Category(_)
