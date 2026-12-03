@@ -136,7 +136,7 @@ Dragging a row from the table or a saved list onto a list in the sidebar adds th
 The dragged rows show how many people they carry, and Escape cancels the drag so that letting go adds nobody.
 An empty list says how to add people, and while the session has people its Add from session asks in the palette for the ones to add.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
-Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
+Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete list.
 Rename asks for the new name in the palette, and the field starts with the present name.
 Enter on its Rename list row renames the list, and the palette refuses a name as New list does.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
@@ -182,6 +182,8 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - Copy version info, which copies Sniffer's version, the system and the processor architecture
 - Copy debug info, which adds Npcap's version, the capture's state, and the counts of peers, lists and saved people, and never an address, label or note
 
+While a peer is selected, every entry of its row menu is a command with the entry's name, such as Label, Copy row, Show only this country and Hide this address, and runs as the entry does.
+While a list is on screen, Delete list deletes it, and asks first in the Delete question when people are on it.
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.

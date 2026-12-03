@@ -397,6 +397,15 @@ impl Shell {
                 .filter(|&way| self.trail.can_go(way))
                 .collect(),
             people: self.people(),
+            row: self
+                .selected()
+                .map_or_else(Vec::new, |address| self.choices(address)),
+            list: self
+                .engine
+                .lists()
+                .iter()
+                .find(|saved| self.place == Place::List(saved.name.text().to_owned().into()))
+                .map(|saved| saved.name.clone()),
         };
         palette::commands(&offered, scope, &self.command_search.read(context).value())
     }
@@ -845,6 +854,15 @@ impl Shell {
         match command {
             Command::Palette => self.open_palette(Scope::Everything, window, context),
             Command::GoTo => self.ask(palette::Shown::Commands(Scope::GoTo), window, context),
+            Command::Row(choice) => {
+                if let Some(address) = self.selected() {
+                    let position = palette::spot(self.width);
+                    self.choose_from_menu(Menu { address, position }, &choice, window, context);
+                }
+            }
+            Command::DeleteList(list) => {
+                self.ask_delete(&list, palette::spot(self.width), window, context);
+            }
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
             }
@@ -2019,20 +2037,28 @@ impl Shell {
             ),
             Arrange::MoveUp => self.submit(moved(place.saturating_sub(1)), context),
             Arrange::MoveDown => self.submit(moved(place.saturating_add(1)), context),
-            Arrange::Delete => {
-                let people = self
-                    .engine
-                    .notebook()
-                    .map_or(0, |notebook| saved::count(notebook, Some(list.text())));
-                if people == 0 {
-                    self.delete_list(list, context);
-                } else {
-                    self.overlay = Some(Overlay::Delete(list.clone(), position));
-                    window.focus(&self.focus, context);
-                }
-            }
+            Arrange::Delete => self.ask_delete(list, position, window, context),
         }
         context.notify();
+    }
+
+    fn ask_delete(
+        &mut self,
+        list: &ListName,
+        position: Point<Pixels>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let people = self
+            .engine
+            .notebook()
+            .map_or(0, |notebook| saved::count(notebook, Some(list.text())));
+        if people == 0 {
+            self.delete_list(list, context);
+        } else {
+            self.overlay = Some(Overlay::Delete(list.clone(), position));
+            window.focus(&self.focus, context);
+        }
     }
 
     pub(crate) fn delete_list(&mut self, list: &ListName, context: &mut Context<'_, Self>) {

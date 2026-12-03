@@ -701,7 +701,7 @@ pub(crate) fn arrange(arrange: Arrange) -> &'static str {
         Arrange::Color(color) => list_color(color),
         Arrange::MoveUp => "Move up",
         Arrange::MoveDown => "Move down",
-        Arrange::Delete => "Delete",
+        Arrange::Delete => DELETE_LIST,
     }
 }
 
@@ -1718,6 +1718,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::GoToPage(page) => format!("Go to page {}", page.number()),
         Command::CopyVersion => "Copy version info".to_owned(),
         Command::CopyDebug => "Copy debug info".to_owned(),
+        Command::Row(chosen) => choice(chosen),
+        Command::DeleteList(_) => DELETE_LIST.to_owned(),
     }
 }
 
@@ -1757,7 +1759,9 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::GoTo
         | Command::GoToPage(_)
         | Command::CopyVersion
-        | Command::CopyDebug => self::command(command),
+        | Command::CopyDebug
+        | Command::Row(_)
+        | Command::DeleteList(_) => self::command(command),
     }
 }
 

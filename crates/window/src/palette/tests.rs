@@ -4,7 +4,8 @@ use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
 use crate::tests::{
-    capturing, click, engine, engine_keeping, hearing, is_drawn, label, note, open_on, save,
+    capturing, click, engine, engine_keeping, hearing, is_drawn, label, listed, note, open_on,
+    refresh, save,
 };
 use crate::tokens::{Accent, Appearance};
 use crate::wording;
@@ -18,6 +19,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const GOOGLE_ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
 const CLOUDFLARE: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 const START_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Start capture \u{2318}E"
@@ -129,6 +131,8 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         settings: settings::commands(&Facts::default()),
         ways: Vec::new(),
         people: Vec::new(),
+        row: Vec::new(),
+        list: None,
     };
     assert_eq!(
         commands(&offered(false), Scope::Everything, "capture"),
@@ -228,6 +232,8 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         settings: settings::commands(&Facts::default()),
         ways: Vec::new(),
         people: Vec::new(),
+        row: Vec::new(),
+        list: None,
     };
     let named = |query: &str| -> Vec<String> {
         commands(&offered, Scope::Everything, query)
@@ -875,4 +881,100 @@ fn copy_debug_info_counts_peers_but_never_holds_an_address(app: &mut TestAppCont
     for address in [GOOGLE, QUAD, CLOUDFLARE] {
         assert!(!info.contains(&address.to_string()));
     }
+}
+
+#[gpui::test]
+fn every_row_menu_entry_is_a_palette_command_with_the_same_name(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    click(window, GOOGLE_ROW);
+    press(window, Keys::Palette);
+    for command in [
+        "Command Copy address",
+        "Command Copy row",
+        "Command Label",
+        "Command Add to list\u{2026}",
+        "Command Show only this country",
+        "Command Show only this network",
+        "Command Hide this address",
+        "Command Hide this network",
+    ] {
+        assert!(is_drawn(window, command), "{command} is drawn");
+    }
+    window.simulate_input("copy row");
+    window.run_until_parked();
+    key(window, "enter");
+    assert!(copied(window).contains("8.8.8.8"));
+    press(window, Keys::Palette);
+    window.simulate_input("hide this address");
+    window.run_until_parked();
+    key(window, "enter");
+    let is_hidden = shell.read_with(window, |view, _| {
+        view.engine().view().is_some_and(|known| {
+            known
+                .sightings
+                .rows
+                .iter()
+                .any(|sighting| sighting.address == GOOGLE && sighting.is_hidden())
+        })
+    });
+    assert!(is_hidden);
+    press(window, Keys::Palette);
+    window.simulate_input("hide this address");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Command Hide this address"));
+}
+
+#[gpui::test]
+fn delete_list_in_the_palette_deletes_the_list_on_screen(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let named = |name: &str| ListName::parse(name).expect("a list name");
+    save(
+        &shell,
+        window,
+        vec![Edit::MakeList(named("Empty")), listed(QUAD, "Friends")],
+    );
+    let lists = |shown: &mut VisualTestContext| {
+        shell.read_with(shown, |view, _| {
+            view.engine()
+                .lists()
+                .iter()
+                .map(|list| list.name.text().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    press(window, Keys::Palette);
+    window.simulate_input("delete list");
+    window.run_until_parked();
+    assert!(
+        !is_drawn(window, "Command Delete list"),
+        "only a list on screen can be deleted"
+    );
+    key(window, "escape");
+    press(window, Keys::Palette);
+    window.simulate_input("show empty");
+    window.run_until_parked();
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("delete list");
+    window.run_until_parked();
+    key(window, "enter");
+    refresh(&shell, window);
+    assert_eq!(lists(window), ["Friends"]);
+    press(window, Keys::Palette);
+    window.simulate_input("show friends");
+    window.run_until_parked();
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("delete list");
+    window.run_until_parked();
+    key(window, "enter");
+    assert!(is_drawn(
+        window,
+        "Delete Friends? The 1 person on it keeps their label, note and other lists."
+    ));
+    click(window, "Delete list");
+    refresh(&shell, window);
+    assert_eq!(lists(window), Vec::<String>::new());
 }

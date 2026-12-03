@@ -4,6 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
+use crate::menu;
 use crate::peers::Status;
 use crate::settings::{self, Category};
 use crate::shell::Shell;
@@ -14,10 +15,11 @@ use crate::transfer::Format;
 use crate::wording;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem,
-    Modifiers, MouseButton, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*,
-    px,
+    Modifiers, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred,
+    div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
+use sniffer_engine::storage::ListName;
 use std::net::IpAddr;
 use strum::VariantArray as _;
 
@@ -175,6 +177,8 @@ pub(crate) enum Command {
     GoToPage(PageNumber),
     CopyVersion,
     CopyDebug,
+    Row(menu::Choice),
+    DeleteList(ListName),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
@@ -347,6 +351,8 @@ pub(crate) struct Offered<'shell> {
     pub(crate) settings: Vec<settings::Next>,
     pub(crate) ways: Vec<Way>,
     pub(crate) people: Vec<Person>,
+    pub(crate) row: Vec<menu::Choice>,
+    pub(crate) list: Option<ListName>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,7 +413,9 @@ impl Command {
             | Self::GoTo
             | Self::GoToPage(_)
             | Self::CopyVersion
-            | Self::CopyDebug => Group::Commands,
+            | Self::CopyDebug
+            | Self::Row(_)
+            | Self::DeleteList(_) => Group::Commands,
         }
     }
 
@@ -466,7 +474,9 @@ impl Command {
             | Self::CheckCaptureSetup
             | Self::Peer(_)
             | Self::CopyVersion
-            | Self::CopyDebug => None,
+            | Self::CopyDebug
+            | Self::Row(_)
+            | Self::DeleteList(_) => None,
         }
     }
 }
@@ -611,6 +621,10 @@ pub(crate) fn placeholder(shown: &Shown) -> SharedString {
             .prompt()
             .map_or_else(SharedString::default, |asked| asked.placeholder.clone()),
     }
+}
+
+pub(crate) fn spot(width: f32) -> Point<Pixels> {
+    Point::new(px((width - PANEL_WIDTH) / 2.0), px(PANEL_TOP))
 }
 
 pub(crate) fn page() -> usize {
@@ -761,6 +775,14 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
                 .into_iter()
                 .flatten(),
         )
+        .chain(
+            offered
+                .row
+                .iter()
+                .filter(|chosen| !matches!(chosen, menu::Choice::Copy | menu::Choice::AddToList))
+                .cloned()
+                .map(Command::Row),
+        )
         .chain([
             Command::DismissNotice,
             Command::Source,
@@ -770,6 +792,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
             Command::ExportTable(Format::Json),
             Command::NewList,
         ])
+        .chain(offered.list.clone().map(Command::DeleteList))
         .chain(places.map(Command::Show))
         .chain(PageNumber::VARIANTS.iter().copied().map(Command::GoToPage))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))

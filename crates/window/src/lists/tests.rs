@@ -226,14 +226,14 @@ fn deleting_a_list_says_who_it_holds_and_keeps_their_labels(app: &mut TestAppCon
     );
     click(window, "Friends");
     right_click(window, "Friends");
-    click(window, "Menu Delete");
+    click(window, "Menu Delete list");
     let question = "Delete Friends? The 1 person on it keeps their label, note and other lists.";
     assert!(is_drawn(window, question));
     click(window, "Cancel");
     assert!(!is_drawn(window, question));
     assert_eq!(list_names(&shell, window), ["Friends"]);
     right_click(window, "Friends");
-    click(window, "Menu Delete");
+    click(window, "Menu Delete list");
     click(window, "Delete list");
     refresh(&shell, window);
     assert_eq!(list_names(&shell, window), Vec::<String>::new());
@@ -271,12 +271,12 @@ fn an_empty_list_goes_at_once_and_return_confirms_a_full_one(app: &mut TestAppCo
     name_list(&shell, window, "Crew");
     assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
     right_click(window, "Crew");
-    click(window, "Menu Delete");
+    click(window, "Menu Delete list");
     refresh(&shell, window);
     assert!(!is_drawn(window, "Delete Crew? No one is on it."));
     assert_eq!(list_names(&shell, window), ["Friends"]);
     right_click(window, "Friends");
-    click(window, "Menu Delete");
+    click(window, "Menu Delete list");
     assert!(is_drawn(
         window,
         "Delete Friends? The 1 person on it keeps their label, note and other lists."
