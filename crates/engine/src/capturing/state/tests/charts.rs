@@ -65,6 +65,14 @@ impl Run {
         ))));
     }
 
+    fn resume_at(&mut self, millis: u64) {
+        self.resume();
+        self.capturing.keep_time(Moment {
+            instant: self.instant(millis),
+            wall: time(millis),
+        });
+    }
+
     fn seconds_at(&self, millis: u64) -> Timeline<Packets> {
         self.capturing.packet_seconds(self.instant(millis))
     }
@@ -135,6 +143,30 @@ fn a_pause_stops_the_clock_and_a_resume_goes_on_from_where_it_stopped() {
     };
     assert_eq!(run.seconds_at(601_500), resumed);
     assert_eq!(run.peer(PLAYER), resumed);
+}
+
+#[test]
+fn a_resume_starts_the_clock_at_once_as_the_session_does() {
+    let mut run = Run::new();
+    run.hear(1, PLAYER, Direction::Sent, 0);
+    run.pause_at(2_000);
+    run.resume_at(600_000);
+    assert_eq!(run.seconds_at(601_000).last, Second(3));
+    run.hear(2, PLAYER, Direction::Received, 603_000);
+    assert_eq!(
+        run.seconds_at(603_500),
+        Timeline {
+            last: Second(5),
+            values: vec![
+                packets(0, 1),
+                packets(0, 0),
+                packets(0, 0),
+                packets(0, 0),
+                packets(0, 0),
+                packets(1, 0),
+            ],
+        }
+    );
 }
 
 #[test]

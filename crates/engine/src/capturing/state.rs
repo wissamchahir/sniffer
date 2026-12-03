@@ -211,7 +211,9 @@ impl Capturing {
         } else {
             self.paused_at = None;
         }
-        if !matches!(self.state, CaptureState::Capturing { .. }) {
+        if matches!(self.state, CaptureState::Capturing { .. }) {
+            self.tally.clock.resume(now.instant);
+        } else {
             let reading = self.tally.clock.reading_at(now.instant);
             self.tally.clock.freeze(reading);
         }

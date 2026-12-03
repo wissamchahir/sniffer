@@ -120,7 +120,8 @@ The engine reports a kind for every refusal and failure and never the words a pe
 
 `Sniffer::charts` reads the capture's packets received and sent in each second, and the session's joined players in each second, each for its latest `charts::SESSION_SECONDS`.
 Each `Timeline` ends at its clock's current second, so a quiet second counts no packets and keeps the players of the second before.
-Capture time follows the session model's clock rule: it runs from the first packet of each run and stops at a pause, so a pause adds no seconds and a resume goes on from where it stopped.
+Capture time starts at the first packet of a capture and stops at a pause.
+A resume starts it again at once, from where it stopped, as the session model's clock does, so a pause adds no seconds.
 The capture's clock and the session's clock each hear only the packets the peer table keeps.
 The players are the count `Lobby.players` gives, and `players` is `None` without session numbers.
 A new capture starts every timeline over.

@@ -90,6 +90,16 @@ impl Clock {
         }
     }
 
+    pub(crate) fn resume(&mut self, instant: Instant) {
+        if let Self::Stopped {
+            reference: Some(_), ..
+        } = *self
+            && let Some(at) = self.time_at(instant)
+        {
+            self.heard(at, instant);
+        }
+    }
+
     pub(crate) fn reading_at(&self, instant: Instant) -> Duration {
         self.reading(self.time_at(instant).unwrap_or(SystemTime::UNIX_EPOCH))
     }
