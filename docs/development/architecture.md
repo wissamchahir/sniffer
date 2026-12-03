@@ -60,6 +60,7 @@ An empty cell stays last in either order.
 Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
 Right-clicking one of the first 3 headings opens Pin up to that column, Unpin all while columns are pinned, and Choose columns.
+The same menu ends with Zoom table and the three text size commands, each with its shortcut, and pressing one of those shortcuts while the menu is open runs it and closes the menu.
 A column past the third says that 3 is the limit instead.
 The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
@@ -68,6 +69,7 @@ Reset returns every column to that start, unpins them and clears the sort, and k
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 Dragging a heading onto another moves its column to that place, and the order is a window choice that stays after a restart.
+The chooser lists the columns in that order, and each row's up and down arrows move its column one place left or right, as in the prototype.
 Dragging the right edge of a heading resizes its column between 48 and 600 pixels, the prototype's bounds, and the width is a window choice that stays after a restart.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
@@ -152,9 +154,17 @@ Every other setting is a command from `settings::commands`: a switch reads Turn 
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
+Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.
+Move details and Show or Hide charts end the zoom, and the zoom isn't saved.
+Increase, Decrease and Reset text size, on Command or Ctrl with =, - and 0, size the peer and Saved tables' text, row heights, heading heights and default column widths from 10 to 29 pixels, one pixel a step.
+10 pixels is the smallest macOS text style, and 29 is 225 percent of the 13-pixel default, the largest text size Windows offers.
+Command or Ctrl with the wheel over a table does the same, a notch or a trackpad's travel of one line height a step, unless Text size by wheel in Settings > Table is off.
+The text size is a window choice that stays after a restart, and a column width you dragged stays as it is.
+Navigate back and Navigate forward, on Option and Command with [ and ] or Alt with Left and Right, step through the pages, lists, selected peers and filters you looked at, in `crates/window/src/trail.rs`.
+The window keeps the last 50 places each way, the session history Chrome keeps, and the palette offers each only while there is a place to go.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows.
-On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, import and export commands.
+On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, zoom, text size, navigation, import and export commands.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
