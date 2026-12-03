@@ -130,8 +130,10 @@ mod tests {
         RegCreateKeyExW, RegGetValueW, RegSetValueExW, ToastNotificationManager,
     };
 
-    use super::{APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, register, toast_of};
-    use crate::toast::{Blocker, Notice, Refusal};
+    use super::{
+        APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, failed, register, toast_of,
+    };
+    use crate::toast::{Blocker, Notice, Refusal, Step};
 
     fn store_display_name(name: &str) {
         let mut key = HKEY::default();
@@ -240,18 +242,18 @@ mod tests {
             );
             Ok(())
         });
-        let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
-            .and_then(|notifier| notifier.Setting())
-            .expect("Windows reports the setting");
-        match blocker_of(setting) {
-            None => {
-                assert_eq!(outcome, Ok(()));
-                assert_eq!(handed, 1);
-            }
-            Some(blocker) => {
-                assert_eq!(outcome, Err(Refusal::Off(blocker)));
-                assert_eq!(handed, 0);
-            }
-        }
+        let expected =
+            match ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID)) {
+                Err(error) => Err(failed(Step::Notifier, &error)),
+                Ok(notifier) => match notifier.Setting() {
+                    Err(error) => Err(failed(Step::Setting, &error)),
+                    Ok(setting) => match blocker_of(setting) {
+                        Some(blocker) => Err(Refusal::Off(blocker)),
+                        None => Ok(()),
+                    },
+                },
+            };
+        assert_eq!(outcome, expected);
+        assert_eq!(handed, u32::from(expected.is_ok()));
     }
 }
