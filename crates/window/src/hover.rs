@@ -85,7 +85,7 @@ impl Card {
 
 impl Render for Card {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let tokens = self.tokens;
+        let tokens = self.tokens.applied(context);
         let address = self.address;
         if self.is_closed {
             return div().id("card");

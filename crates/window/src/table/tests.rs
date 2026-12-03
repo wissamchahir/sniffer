@@ -4,8 +4,10 @@ use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tests::past_first_run;
 use crate::tests::{
-    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, label, refresh, save, search,
+    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, is_painted, label, refresh, save,
+    search,
 };
+use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px,
@@ -803,4 +805,21 @@ fn a_cut_off_address_shows_in_full_in_a_tooltip_until_hide_addresses_covers_it(
         window,
         "Card 2001:db8:1234:5678:9abc:def0:1234:5678: \u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}"
     ));
+}
+
+#[gpui::test]
+fn a_shown_card_follows_a_change_to_dark(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    hover(window, UNANSWERED_ROW, Duration::from_millis(100));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    let [light, dark] = [Appearance::Light, Appearance::Dark]
+        .map(|appearance| Tokens::of(appearance, Accent::default()).background);
+    assert!(is_painted(window, "Card 203.0.113.30", light));
+    shell.update(window, |view, view_context| {
+        view.follow(Appearance::Dark, view_context);
+    });
+    window.run_until_parked();
+    assert!(is_drawn(window, NO_DIRECT_LINK_CARD), "the card stays");
+    assert!(is_painted(window, "Card 203.0.113.30", dark));
 }

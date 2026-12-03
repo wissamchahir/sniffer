@@ -134,6 +134,7 @@ pub(crate) fn popover(
 ) -> AnyElement {
     let panel = div()
         .id("menu")
+        .debug_selector(|| "Popup".to_owned())
         .role(Role::Menu)
         .occlude()
         .bg(tokens.background)

@@ -1,7 +1,8 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+    AppContext as _, Background, Entity, Hsla, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext, px, size,
 };
 use gpui_component::Root;
 use sniffer_engine::capture::Observation;
@@ -215,4 +216,18 @@ fn the_ready_view_starts_a_capture_from_its_own_start(app: &mut TestAppContext) 
     assert!(has_heard, "the capture started");
     refresh(&shell, window);
     assert!(!is_drawn(window, "Action Ready to capture"));
+}
+
+pub(crate) fn is_painted(window: &mut VisualTestContext, text: &'static str, color: Hsla) -> bool {
+    let bounds = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"));
+    window.update(|drawn, _| {
+        let scale = drawn.scale_factor();
+        let wanted = bounds.scale(scale);
+        drawn
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.bounds == wanted && quad.background == Background::from(color))
+    })
 }

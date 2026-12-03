@@ -1,5 +1,6 @@
 use crate::tests::{
-    capturing, click, engine, engine_keeping, hearing, is_drawn, label, listed, refresh, save,
+    capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, label, listed,
+    refresh, save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::hiding::Target;
@@ -12,6 +13,7 @@ use crate::keymap::{Choice, Combination, Keys};
 use crate::palette::System;
 use crate::settings::Change;
 use crate::shell::Shell;
+use crate::tokens::{Accent, Appearance, Tokens};
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const AWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
@@ -438,4 +440,19 @@ fn a_question_stays_when_the_window_loses_focus(app: &mut TestAppContext) {
         window,
         "Delete Friends? The 1 person on it keeps their label, note and other lists."
     ));
+}
+
+#[gpui::test]
+fn an_open_menu_follows_a_change_to_dark(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    let [light, dark] = [Appearance::Light, Appearance::Dark]
+        .map(|appearance| Tokens::of(appearance, Accent::default()).background);
+    assert!(is_painted(window, "Popup", light));
+    shell.update(window, |view, view_context| {
+        view.follow(Appearance::Dark, view_context);
+    });
+    window.run_until_parked();
+    assert!(is_drawn(window, "Menu Copy address"), "the menu stays open");
+    assert!(is_painted(window, "Popup", dark));
 }

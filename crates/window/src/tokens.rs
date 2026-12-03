@@ -1,5 +1,5 @@
 use crate::choices::FontRole;
-use gpui::{Anchor, App, FontFeatures, Hsla, Rgba, WindowAppearance, px};
+use gpui::{Anchor, App, FontFeatures, Global, Hsla, Rgba, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::storage::ListColor;
 use std::borrow::Cow;
@@ -173,6 +173,8 @@ impl Inks {
     }
 }
 
+impl Global for Tokens {}
+
 impl Tokens {
     pub(crate) fn of(appearance: Appearance, accent: Accent) -> Self {
         let accent_color = match (accent, appearance) {
@@ -281,7 +283,12 @@ impl Tokens {
         }
     }
 
+    pub(crate) fn applied(self, app: &App) -> Self {
+        app.try_global::<Self>().copied().unwrap_or(self)
+    }
+
     pub(crate) fn apply(self, appearance: Appearance, app: &mut App) {
+        app.set_global(self);
         let mode = match appearance {
             Appearance::Light => ThemeMode::Light,
             Appearance::Dark => ThemeMode::Dark,

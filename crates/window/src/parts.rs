@@ -126,8 +126,9 @@ pub(crate) fn tooltip(
             || format!("Tooltip {name}"),
             |written| format!("Tooltip {name} {written}"),
         );
-        Tooltip::element(move |_, _| {
+        Tooltip::element(move |_, drawn| {
             let named = selector.clone();
+            let ink = tokens.applied(drawn).muted;
             div()
                 .debug_selector(|| named)
                 .flex()
@@ -136,7 +137,7 @@ pub(crate) fn tooltip(
                 .children(
                     shown
                         .clone()
-                        .map(|written| div().text_color(tokens.muted).child(written)),
+                        .map(|written| div().text_color(ink).child(written)),
                 )
         })
         .build(window, app)
