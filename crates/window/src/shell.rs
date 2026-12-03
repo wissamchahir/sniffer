@@ -530,7 +530,9 @@ impl Shell {
     }
 
     fn page(&self) -> usize {
-        let height = f32::from(self.rows_scroll.0.borrow().base_handle.bounds().size.height);
+        let height = self.rows_scroll.0.try_borrow().map_or(0.0, |state| {
+            f32::from(state.base_handle.bounds().size.height)
+        });
         let row_height = self.choices.rows.height();
         let mut rows = 0_usize;
         let mut edge = row_height;
