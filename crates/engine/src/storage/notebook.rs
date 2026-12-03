@@ -22,7 +22,7 @@ use self::merge::Noted;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
-pub use peer_lists::{ListColor, SavedList};
+pub use peer_lists::{Attention, ListColor, Mark, SavedList};
 pub(crate) use rules::{change as change_rule, remove as remove_rule};
 pub use settings::SettingValue;
 pub(crate) use settings::Settings;
@@ -127,9 +127,15 @@ const LAYOUT_7: &str = "
     END;
 ";
 
+const LAYOUT_8: &str = "
+    ALTER TABLE lists ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE lists ADD COLUMN is_unseen INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE lists ADD COLUMN seen_through INTEGER;
+";
+
 pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "settings"];
 pub(crate) const LAYOUTS: &[&str] = &[
-    LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7,
+    LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8,
 ];
 
 pub const LONGEST_LABEL: usize = 256;
@@ -215,6 +221,14 @@ pub enum Edit {
         to: ListName,
     },
     DeleteList(ListName),
+    MuteList {
+        list: ListName,
+        is_muted: bool,
+    },
+    MarkList {
+        list: ListName,
+        mark: Mark,
+    },
     Set(Vec<SettingValue>),
 }
 
@@ -364,6 +378,12 @@ fn change(transaction_database: &Database, edit: &Edit) -> Result<Change, EditEr
             peer_lists::rename(transaction_database, list, to).map(Change::List)
         }
         Edit::DeleteList(list) => peer_lists::delete(transaction_database, list).map(Change::List),
+        Edit::MuteList { list, is_muted } => {
+            peer_lists::mute(transaction_database, list, *is_muted).map(Change::List)
+        }
+        Edit::MarkList { list, mark } => {
+            peer_lists::mark(transaction_database, list, *mark).map(Change::List)
+        }
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     }
 }

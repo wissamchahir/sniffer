@@ -50,9 +50,9 @@ use crate::sightings::{
 };
 use crate::special::Registry;
 use crate::storage::{
-    AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportMode,
-    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Pending, Problem,
-    SavedList, StorageService, Stored, ask, send,
+    AddressList, Attention, Command as StorageCommand, Counts, Edit, Export, ExportFailure,
+    ImportMode, ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Pending,
+    Problem, SavedList, StorageService, Stored, ask, send,
 };
 #[cfg(any(test, feature = "testing"))]
 use crate::testing::Rings;
@@ -363,6 +363,10 @@ impl Sniffer {
         self.storage.read(Stored::saved_lists)
     }
 
+    pub fn list_attention(&self) -> Result<BTreeMap<String, Attention>, Problem> {
+        self.storage.read(Stored::list_attention)
+    }
+
     pub fn edit(&self, edit: Edit) -> Pending<()> {
         send(&self.storage, |reply| StorageCommand::Edit(edit, reply))
     }
@@ -530,7 +534,7 @@ impl Sniffer {
     }
 
     fn lists_of(&self, address: IpAddr) -> Option<Vec<String>> {
-        let lists = self.storage.read(|stored| stored.lists.of(address));
+        let lists = self.storage.read(|stored| stored.lists.unmuted_of(address));
         if lists.is_empty() {
             return None;
         }

@@ -30,11 +30,11 @@ pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
 pub use history::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
-use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
-    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, ListName,
-    NonEmptyText, PeerNotes, SavedList, SettingValue, TextKind, has_words,
+    Attention, Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListColor,
+    ListName, Mark, NonEmptyText, PeerNotes, SavedList, SettingValue, TextKind, has_words,
 };
+use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook_file::{
     Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,
     ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, SavedListProblem,
@@ -154,6 +154,11 @@ impl Stored {
     pub fn saved_lists(&self) -> Result<Vec<SavedList>, Problem> {
         self.readable()?;
         Ok(self.lists.saved().to_vec())
+    }
+
+    pub fn list_attention(&self) -> Result<BTreeMap<String, Attention>, Problem> {
+        self.readable()?;
+        Ok(self.lists.attention().clone())
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {

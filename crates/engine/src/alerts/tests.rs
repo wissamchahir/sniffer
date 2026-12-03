@@ -284,6 +284,46 @@ fn tells_when_a_peer_on_one_of_your_lists_joins_with_the_lists_it_is_on() {
 }
 
 #[test]
+fn names_only_unmuted_lists_and_tells_nothing_of_a_peer_whose_lists_are_all_muted() {
+    let scratch = Scratch::new();
+    switched_on(
+        &scratch,
+        &[AlertKind::ListedPeer],
+        &[
+            ("Friends", FRIEND),
+            ("Avoid", FRIEND),
+            ("Avoid", INTERNET_PEER),
+        ],
+    );
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    assert_eq!(
+        storage.edit(Edit::MuteList {
+            list: ListName::parse("Avoid").expect("a list name"),
+            is_muted: true,
+        }),
+        Ok(())
+    );
+    assert_eq!(storage.stop(), Ok(()));
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    heard(&sniffer, &capture, &clock, FRIEND, 1);
+    assert_eq!(
+        told(&sniffer),
+        [Alert::ListedPeer {
+            address: FRIEND.into(),
+            lists: vec!["Friends".to_owned()],
+        }]
+    );
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
 fn tells_a_listed_peer_beside_the_new_peer_only_when_both_alerts_are_on() {
     let scratch = Scratch::new();
     switched_on(

@@ -13,10 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
+    AddressList, Attention, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, ImportMode, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
-    LastSave, ListColor, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, SavedList,
-    SettingValue, StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
+    LastSave, ListColor, ListName, Mark, NonEmptyText, NotebookFile, Problem, ProblemFailure,
+    SavedList, SettingValue, StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Choice};
@@ -681,6 +681,92 @@ fn gives_each_new_list_the_next_color_and_keeps_a_chosen_one_after_a_restart() {
         list_colors(&second),
         [ListColor::Blue, ListColor::Green, ListColor::Violet]
     );
+}
+
+fn attention(sniffer: &Sniffer, name: &str) -> Option<Attention> {
+    sniffer
+        .list_attention()
+        .expect("the notebook reads")
+        .get(name)
+        .copied()
+}
+
+#[test]
+fn keeps_a_lists_mute_and_seen_mark_after_a_restart_and_a_rename() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let earlier = UNIX_EPOCH + Duration::from_micros(1_764_000_000_123_456);
+    let later = earlier + Duration::from_micros(1);
+    assert_eq!(first.edit(Edit::MakeList(list("Friends"))).wait(), Ok(()));
+    assert_eq!(first.edit(Edit::MakeList(list("Crew"))).wait(), Ok(()));
+    assert_eq!(attention(&first, "Friends"), Some(Attention::default()));
+    for edit in [
+        Edit::MuteList {
+            list: list("Friends"),
+            is_muted: true,
+        },
+        Edit::MarkList {
+            list: list("Friends"),
+            mark: Mark::Seen {
+                through: Some(later),
+            },
+        },
+        Edit::MarkList {
+            list: list("Friends"),
+            mark: Mark::Seen {
+                through: Some(earlier),
+            },
+        },
+        Edit::MarkList {
+            list: list("Crew"),
+            mark: Mark::Unseen,
+        },
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    for edit in [
+        Edit::MuteList {
+            list: list("Ghost"),
+            is_muted: true,
+        },
+        Edit::MarkList {
+            list: list("Ghost"),
+            mark: Mark::Unseen,
+        },
+    ] {
+        assert_eq!(
+            first.edit(edit).wait(),
+            Err(Problem::Edit(EditError::NoSuchList))
+        );
+    }
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let friends = Attention {
+        is_muted: true,
+        is_unseen: false,
+        seen_through: Some(later),
+    };
+    assert_eq!(attention(&second, "Friends"), Some(friends));
+    assert_eq!(
+        attention(&second, "Crew"),
+        Some(Attention {
+            is_unseen: true,
+            ..Attention::default()
+        })
+    );
+    assert_eq!(rename(&second, "Friends", "Mates"), Ok(()));
+    assert_eq!(attention(&second, "Mates"), Some(friends));
+    assert_eq!(attention(&second, "Friends"), None);
+    assert_eq!(
+        second
+            .edit(Edit::MarkList {
+                list: list("Crew"),
+                mark: Mark::Seen { through: None },
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(attention(&second, "Crew"), Some(Attention::default()));
 }
 
 fn rename(sniffer: &Sniffer, from: &str, to: &str) -> Result<(), Problem> {

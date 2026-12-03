@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::slice;
+use std::time::{Duration, SystemTime};
 
 use super::{Undo, edit, undo};
 use crate::storage::database::Database;
 use crate::storage::files::File;
 use crate::storage::notebook::{
-    Edit, ListColor, ListName, NonEmptyText, Notes, PeerLists, SettingValue, load,
+    Attention, Edit, ListColor, ListName, Mark, NonEmptyText, Notes, PeerLists, SettingValue, load,
 };
 use crate::testing::{FRIEND, Scratch};
 
@@ -150,6 +151,47 @@ fn brings_back_a_deleted_list_with_its_members_color_and_place() {
         .map(|(peer, _)| *peer)
         .collect();
     assert_eq!(rivals, [STRANGER, FRIEND.into()]);
+}
+
+#[test]
+fn leaves_a_mute_and_a_mark_out_of_undo_and_brings_them_back_with_a_deleted_list() {
+    let scratch = Scratch::new();
+    let database = started(&scratch);
+    let through = SystemTime::UNIX_EPOCH + Duration::from_micros(1_764_000_000_123_456);
+    let attended = [
+        Edit::MuteList {
+            list: name("Rivals"),
+            is_muted: true,
+        },
+        Edit::MarkList {
+            list: name("Rivals"),
+            mark: Mark::Seen {
+                through: Some(through),
+            },
+        },
+        Edit::MarkList {
+            list: name("Rivals"),
+            mark: Mark::Unseen,
+        },
+    ];
+    for case in &attended {
+        assert_eq!(
+            made(&database, slice::from_ref(case)),
+            Undo::default(),
+            "{case:?}"
+        );
+    }
+    let reversing = made(&database, &[Edit::DeleteList(name("Rivals"))]);
+    undo(&database, &reversing).expect("the undo saves");
+    let (_, lists) = state(&database);
+    assert_eq!(
+        lists.attention_of("Rivals"),
+        Attention {
+            is_muted: true,
+            is_unseen: true,
+            seen_through: Some(through),
+        }
+    );
 }
 
 #[test]

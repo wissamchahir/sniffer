@@ -218,11 +218,17 @@ The engine stores each pair under its name and never reads its meaning, and `sni
 - `Edit::RenameList` renames a list and keeps its people, place and color.
 - `Edit::AddToList` and `Edit::RemoveFromList` change several peers in one transaction, and a removal refuses them all when one isn't on the list.
 - `Edit::DeleteList` deletes a list and takes everyone off it, and their labels, notes and other lists stay.
+- `Sniffer::list_attention` reads each saved list's `Attention` by name.
+  An `Attention` says whether the list is muted and whether it is marked unseen, and holds `seen_through`, the latest arrival the user has seen in it.
+  `Edit::MuteList` mutes or unmutes a list, and `Edit::MarkList` with `Mark::Unseen` marks it unseen.
+  `Mark::Seen` clears that mark and moves `seen_through` forward to its time, and never back.
+  `seen_through` keeps every microsecond, so an arrival read again after a restart compares equal to the one the user saw.
+  A list keeps its attention through a restart and a rename, and attention stays out of a notebook file, because it belongs to this PC.
 - `Sniffer::edit_together` saves several edits in one transaction or none, as one step to undo.
 - `Sniffer::undo` reverses the last step that changed a label, a note or a list, one step at a time, and does nothing when no step is left.
   Storage reads each edit's inverse from the notebook in the edit's own transaction, so a front end never builds one.
   A deleted list comes back with its people, its color and its place, and the steps last until the engine stops.
-- An edit that changes nothing and `Edit::Set` leave no step to undo.
+- An edit that changes nothing, `Edit::Set`, `Edit::MuteList` and `Edit::MarkList` leave no step to undo, and a deleted list Undo brings back keeps its mute and marks.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.
@@ -291,6 +297,7 @@ The engine remembers each address's place, network and type until the lists publ
 - A peer is new the first time this `Sniffer`'s table shows its address, so history isn't read.
   A peer a hide rule hides raises no alert while the rule hides it, and raises one once the rule goes.
 - `ListedPeer` comes beside `NewPeer` for the same address when both are on, and each answers to its own switch.
+- `ListedPeer` and `ListedRejoin` name only the peer's lists that aren't muted, and stay silent when all of them are.
 - `ListedRejoin` tells a listed peer that comes back to the session after a goodbye, and holds how long it was away.
   It stays silent when the peer was away for less than `SHORTEST_LEAVING_SILENCE`, because that peer reconnected and never left.
   [Measurements](measurements.md) gives that time and its source.

@@ -6,7 +6,9 @@ use crate::storage::database::{Database, Value};
 #[cfg(test)]
 mod tests;
 
-use super::{Changed, Edit, EditError, ListName, NonEmptyText, PeerLists, change, read};
+use super::{
+    Attention, Changed, Edit, EditError, ListName, Mark, NonEmptyText, PeerLists, change, read,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Undo(Vec<Edit>);
@@ -138,13 +140,14 @@ fn reverse(database: &Database, edit: &Edit) -> Result<Vec<Edit>, EditError> {
                             to: at,
                         },
                     ];
+                    remade.extend(attended(list, lists.attention_of(list.text())));
                     remade.extend(added(list, members));
                     remade
                 }
                 _ => Vec::new(),
             }
         }
-        Edit::Set(_) => Vec::new(),
+        Edit::MuteList { .. } | Edit::MarkList { .. } | Edit::Set(_) => Vec::new(),
     };
     Ok(reversed)
 }
@@ -158,6 +161,24 @@ fn noted(database: &Database, sql: &str, peer: IpAddr) -> Result<Option<NonEmpty
 
 fn place(lists: &PeerLists, list: &ListName) -> Option<usize> {
     lists.saved().iter().position(|saved| saved.name == *list)
+}
+
+fn attended(list: &ListName, attention: Attention) -> Vec<Edit> {
+    let muted = attention.is_muted.then(|| Edit::MuteList {
+        list: list.clone(),
+        is_muted: true,
+    });
+    let seen = attention.seen_through.map(|through| Edit::MarkList {
+        list: list.clone(),
+        mark: Mark::Seen {
+            through: Some(through),
+        },
+    });
+    let unseen = attention.is_unseen.then(|| Edit::MarkList {
+        list: list.clone(),
+        mark: Mark::Unseen,
+    });
+    muted.into_iter().chain(seen).chain(unseen).collect()
 }
 
 fn added(list: &ListName, peers: BTreeSet<IpAddr>) -> Vec<Edit> {
