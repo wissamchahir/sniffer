@@ -10,7 +10,7 @@ use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
-use crate::palette::{self, Command, Offered};
+use crate::palette::{self, Command, Offered, Step};
 use crate::panel;
 use crate::parts;
 use crate::peers::{Column, Sort, Status};
@@ -28,7 +28,7 @@ use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, ScrollEvent, SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    Render, ScrollEvent, ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
@@ -81,6 +81,7 @@ pub(crate) struct Shell {
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
+    command_scroll: ScrollHandle,
     list_name: Entity<InputState>,
     lists_area: Area,
     selected: Option<Selection>,
@@ -220,6 +221,7 @@ impl Shell {
                     if matches!(event, InputEvent::Change) {
                         if let Some(Overlay::Palette(chosen)) = &mut shell.overlay {
                             *chosen = 0;
+                            shell.command_scroll.scroll_to_item(0);
                         }
                         shell_context.notify();
                     }
@@ -251,6 +253,7 @@ impl Shell {
             settings_search,
             line_target,
             command_search,
+            command_scroll: ScrollHandle::new(),
             list_name,
             lists_area: Area::default(),
             selected: None,
@@ -315,6 +318,7 @@ impl Shell {
 
     pub(crate) fn open_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.overlay = Some(Overlay::Palette(0));
+        self.command_scroll.scroll_to_item(0);
         self.command_search.update(context, |input, input_context| {
             input.set_value("", window, input_context);
             input.focus(window, input_context);
@@ -501,14 +505,10 @@ impl Shell {
         }
         let key = keystroke.key.as_str();
         if let Some(Overlay::Palette(chosen)) = self.overlay {
-            let commands = self.commands(context);
-            let last = commands.len().saturating_sub(1);
             match key {
-                "down" => self.overlay = Some(Overlay::Palette(chosen.saturating_add(1).min(last))),
-                "up" => self.overlay = Some(Overlay::Palette(chosen.saturating_sub(1))),
                 "escape" => self.close_palette(window, context),
                 "enter" => {
-                    if let Some(command) = commands.get(chosen).cloned() {
+                    if let Some(command) = self.commands(context).get(chosen).cloned() {
                         self.run(command, window, context);
                     }
                 }
@@ -527,6 +527,15 @@ impl Shell {
             _ => return,
         }
         context.stop_propagation();
+    }
+
+    fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
+        if let Some(Overlay::Palette(chosen)) = self.overlay {
+            let next = step.moved(chosen, self.commands(context).len());
+            self.overlay = Some(Overlay::Palette(next));
+            self.command_scroll.scroll_to_item(next);
+            context.notify();
+        }
     }
 
     fn escape(&mut self, is_typing: bool, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -2171,6 +2180,7 @@ impl Render for Shell {
                 &self.commands(context),
                 *chosen,
                 &self.command_search,
+                &self.command_scroll,
                 tokens,
                 icon_side,
                 context,
@@ -2244,9 +2254,43 @@ impl Render for Shell {
         div()
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
+            .on_action(
+                context.listener(|shell, _: &palette::ListNext, _, shell_context| {
+                    shell.move_highlight(Step::Next, shell_context);
+                }),
+            )
+            .on_action(
+                context.listener(|shell, _: &palette::ListPrevious, _, shell_context| {
+                    shell.move_highlight(Step::Previous, shell_context);
+                }),
+            )
+            .on_action(
+                context.listener(|shell, _: &palette::ListPageDown, _, shell_context| {
+                    shell.move_highlight(Step::PageDown, shell_context);
+                }),
+            )
+            .on_action(
+                context.listener(|shell, _: &palette::ListPageUp, _, shell_context| {
+                    shell.move_highlight(Step::PageUp, shell_context);
+                }),
+            )
+            .on_action(
+                context.listener(|shell, _: &palette::ListFirst, _, shell_context| {
+                    shell.move_highlight(Step::First, shell_context);
+                }),
+            )
+            .on_action(
+                context.listener(|shell, _: &palette::ListLast, _, shell_context| {
+                    shell.move_highlight(Step::Last, shell_context);
+                }),
+            )
             .on_action(context.listener(
                 |shell, _: &palette::ShowPalette, action_window, shell_context| {
-                    shell.run(Command::Palette, action_window, shell_context);
+                    if matches!(shell.overlay, Some(Overlay::Palette(_))) {
+                        shell.close_palette(action_window, shell_context);
+                    } else {
+                        shell.run(Command::Palette, action_window, shell_context);
+                    }
                 },
             ))
             .on_action(context.listener(

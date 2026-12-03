@@ -155,7 +155,7 @@ pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
     "Sets the adapter that the next capture opens and the device whose packets count.";
 
 pub(crate) const PALETTE: &str = "Command palette";
-pub(crate) const SEARCH_COMMANDS: &str = "Search commands";
+pub(crate) const SEARCH_COMMANDS: &str = "Search commands, pages and lists";
 pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
 pub(crate) const MENU_SETTINGS: &str = "Settings\u{2026}";
 pub(crate) const MENU_QUIT: &str = "Quit Sniffer";

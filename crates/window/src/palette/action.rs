@@ -18,6 +18,12 @@ gpui::actions!(
         ToggleSidebar,
         ExportTableCsv,
         ExportTableJson,
-        Quit
+        Quit,
+        ListNext,
+        ListPrevious,
+        ListPageDown,
+        ListPageUp,
+        ListFirst,
+        ListLast
     ]
 );

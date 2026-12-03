@@ -11,14 +11,15 @@ use crate::transfer::Format;
 use crate::wording;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, KeyBinding, Menu, MenuItem, MouseButton, Role,
-    deferred, div, prelude::*, px,
+    ScrollHandle, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
 
 pub(crate) use action::{
     CopyAddress, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers, FindPeer,
-    ImportNotebook, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
+    ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp, ListPrevious,
+    PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
 };
 
 #[cfg(test)]
@@ -26,8 +27,10 @@ mod tests;
 
 const PANEL_WIDTH: f32 = 520.0;
 const PANEL_TOP: f32 = 96.0;
-const ROWS_HEIGHT: f32 = 384.0;
 const ROW_HEIGHT: f32 = 32.0;
+const CONTEXT: &str = "palette";
+const FIELD_CONTEXT: &str = "palette > Input";
+const ROWS_SHOWN: u16 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum System {
@@ -41,6 +44,56 @@ impl System {
     } else {
         Self::Windows
     };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
+pub(crate) enum Step {
+    Next,
+    Previous,
+    PageDown,
+    PageUp,
+    First,
+    Last,
+}
+
+impl Step {
+    pub(crate) fn keys(self, system: System) -> &'static [&'static str] {
+        match (self, system) {
+            (Self::Next, _) => &["down", "tab", "ctrl-n", "ctrl-j"],
+            (Self::Previous, _) => &["up", "shift-tab", "ctrl-p", "ctrl-k"],
+            (Self::PageDown, _) => &["alt-down"],
+            (Self::PageUp, _) => &["alt-up"],
+            (Self::First, System::Mac) => &["cmd-up"],
+            (Self::First, System::Windows) => &["ctrl-up"],
+            (Self::Last, System::Mac) => &["cmd-down"],
+            (Self::Last, System::Windows) => &["ctrl-down"],
+        }
+    }
+
+    fn binding(self, keys: &'static str) -> KeyBinding {
+        let context = Some(FIELD_CONTEXT);
+        match self {
+            Self::Next => KeyBinding::new(keys, ListNext, context),
+            Self::Previous => KeyBinding::new(keys, ListPrevious, context),
+            Self::PageDown => KeyBinding::new(keys, ListPageDown, context),
+            Self::PageUp => KeyBinding::new(keys, ListPageUp, context),
+            Self::First => KeyBinding::new(keys, ListFirst, context),
+            Self::Last => KeyBinding::new(keys, ListLast, context),
+        }
+    }
+
+    pub(crate) fn moved(self, chosen: usize, count: usize) -> usize {
+        let last = count.saturating_sub(1);
+        let page = usize::from(ROWS_SHOWN);
+        match self {
+            Self::Next => chosen.saturating_add(1).min(last),
+            Self::Previous => chosen.saturating_sub(1),
+            Self::PageDown => chosen.saturating_add(page).min(last),
+            Self::PageUp => chosen.saturating_sub(page),
+            Self::First => 0,
+            Self::Last => last,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +210,10 @@ impl Keys {
     }
 }
 
+fn rows_height() -> f32 {
+    ROW_HEIGHT * f32::from(ROWS_SHOWN)
+}
+
 pub(crate) fn bind(app: &mut App) {
     let binding = |keys: Keys| keys.binding(System::CURRENT);
     app.bind_keys([
@@ -169,6 +226,11 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
     ]);
+    app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
+        step.keys(System::CURRENT)
+            .iter()
+            .map(|keys| step.binding(keys))
+    }));
     if System::CURRENT == System::Mac {
         app.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         app.on_action(|_: &Quit, application| application.quit());
@@ -271,6 +333,7 @@ pub(crate) fn layer(
     commands: &[Command],
     chosen: usize,
     search: &Entity<InputState>,
+    scroll: &ScrollHandle,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
@@ -312,6 +375,7 @@ pub(crate) fn layer(
     });
     let panel = div()
         .id("palette")
+        .key_context(CONTEXT)
         .role(Role::Dialog)
         .aria_label(wording::PALETTE)
         .occlude()
@@ -339,9 +403,10 @@ pub(crate) fn layer(
         .child(
             div()
                 .id("palette-rows")
+                .track_scroll(scroll)
                 .flex()
                 .flex_col()
-                .max_h(px(ROWS_HEIGHT))
+                .max_h(px(rows_height()))
                 .overflow_y_scroll()
                 .children(rows)
                 .when(commands.is_empty(), |list| {

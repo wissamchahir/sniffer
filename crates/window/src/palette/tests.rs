@@ -1,4 +1,4 @@
-use super::{Command, Keys, Offered, System, commands};
+use super::{Command, Keys, Offered, Step, System, commands, rows_height};
 use crate::choices::{Addresses, Charts, Details, Sidebar};
 use crate::engine::Control;
 use crate::settings::Category;
@@ -24,6 +24,17 @@ const PAUSE_KEYS: &str = if cfg!(target_os = "macos") {
     "Pause or resume capture \u{21E7}\u{2318}E"
 } else {
     "Pause or resume capture Ctrl+Shift+E"
+};
+
+const TO_THE_END: &str = if cfg!(target_os = "macos") {
+    "cmd-down"
+} else {
+    "ctrl-down"
+};
+const TO_THE_START: &str = if cfg!(target_os = "macos") {
+    "cmd-up"
+} else {
+    "ctrl-up"
 };
 
 fn press(window: &mut VisualTestContext, keys: Keys) {
@@ -245,4 +256,73 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
         )
     });
     assert_eq!(named, expected);
+}
+
+#[test]
+fn a_page_moves_twelve_rows_and_no_step_leaves_the_list() {
+    assert_eq!(Step::PageDown.moved(0, 30), 12);
+    assert_eq!(Step::PageDown.moved(20, 30), 29);
+    assert_eq!(Step::PageUp.moved(20, 30), 8);
+    assert_eq!(Step::PageUp.moved(5, 30), 0);
+    assert_eq!(Step::Next.moved(29, 30), 29);
+    assert_eq!(Step::Previous.moved(0, 30), 0);
+    assert_eq!(Step::Last.moved(3, 30), 29);
+    assert_eq!(Step::First.moved(3, 30), 0);
+    assert_eq!(Step::Next.moved(0, 0), 0);
+}
+
+#[gpui::test]
+fn the_palette_key_closes_the_palette_again(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    assert!(is_drawn(window, "Command Start capture"));
+    assert!(is_drawn(window, "Field Search commands, pages and lists"));
+    press(window, Keys::Palette);
+    assert!(!is_drawn(window, "Command Start capture"));
+}
+
+#[gpui::test]
+fn every_list_key_picks_the_row_it_names(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    for (keys, expected) in [
+        (vec![TO_THE_END], Place::Settings),
+        (vec![TO_THE_END, "ctrl-p"], Place::Devices),
+        (vec!["tab"], Place::Devices),
+        (vec![TO_THE_END, "shift-tab", "ctrl-k"], Place::History),
+        (vec!["ctrl-j", "ctrl-n"], Place::Settings),
+        (vec!["alt-down"], Place::Settings),
+        (vec![TO_THE_END, "alt-up"], Place::History),
+        (vec![TO_THE_END, TO_THE_START], Place::History),
+    ] {
+        press(window, Keys::Palette);
+        window.simulate_input("open");
+        window.run_until_parked();
+        for typed in &keys {
+            key(window, typed);
+        }
+        key(window, "enter");
+        assert_eq!(
+            shell.read_with(window, |view, _| view.place().clone()),
+            expected,
+            "{keys:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_highlighted_row_scrolls_into_view(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    key(window, TO_THE_END);
+    let field = window
+        .debug_bounds("Field Search commands, pages and lists")
+        .expect("the field is drawn");
+    let last = window
+        .debug_bounds("Command Shortcuts settings")
+        .expect("the last row is drawn");
+    assert!(last.top() >= field.bottom(), "{last:?} under {field:?}");
+    assert!(
+        f32::from(last.bottom()) <= f32::from(field.bottom()) + rows_height() + 1.0,
+        "{last:?} above the end of the list"
+    );
 }
