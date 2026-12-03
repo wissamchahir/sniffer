@@ -145,17 +145,13 @@ fn the_shortcut_opens_the_palette_where_arrows_and_enter_run_a_command(app: &mut
 fn the_capture_shortcuts_start_pause_resume_and_stop(app: &mut TestAppContext) {
     let (_, window) = open_on(app, engine(TestCapture::opened()));
     press(window, Keys::Capture);
-    assert!(is_drawn(
-        window,
-        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
-    ));
+    assert!(is_drawn(window, "Pause"));
     press(window, Keys::Pause);
     assert!(is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
+    assert!(!is_drawn(window, "Pause"));
     press(window, Keys::Pause);
-    assert!(is_drawn(
-        window,
-        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
-    ));
+    assert!(is_drawn(window, "Pause"));
+    assert!(!is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
 }
 
 #[gpui::test]

@@ -606,19 +606,19 @@ pub(crate) fn control(control: Control) -> &'static str {
     }
 }
 
-pub(crate) fn capture(capture: &Snapshot, left_behind: u64) -> String {
+pub(crate) fn capture(capture: &Snapshot, left_behind: u64) -> Option<String> {
     let dropped = capture
         .state
         .statistics()
         .map_or(0, |statistics| u64::from(statistics.dropped));
-    let mut parts = vec![state(capture)];
+    let mut parts: Vec<String> = state(capture).into_iter().collect();
     if dropped > 0 {
         parts.push(format!("{} dropped", packets(dropped)));
     }
     if left_behind > 0 {
         parts.push(format!("{} left behind", packets(left_behind)));
     }
-    parts.join(", ")
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 fn packets(count: u64) -> String {
@@ -628,19 +628,19 @@ fn packets(count: u64) -> String {
     }
 }
 
-fn state(capture: &Snapshot) -> String {
+fn state(capture: &Snapshot) -> Option<String> {
     match &capture.state {
-        CaptureState::Stopped => capture.start_refusal.as_ref().map_or_else(
+        CaptureState::Stopped => Some(capture.start_refusal.as_ref().map_or_else(
             || "Stopped".to_owned(),
             |refusal| start_refusal(refusal).to_owned(),
-        ),
-        CaptureState::Capturing { run, .. } => format!("Capturing on {}", run.adapter.description),
-        CaptureState::Paused { run, reason } => match reason {
+        )),
+        CaptureState::Capturing { .. } => None,
+        CaptureState::Paused { run, reason } => Some(match reason {
             PauseReason::You => format!("Paused on {}", run.adapter.description),
             PauseReason::Adapter => "Paused until the adapter comes back".to_owned(),
             PauseReason::Process => "Paused until the program starts".to_owned(),
-        },
-        CaptureState::Failed { reason, .. } => format!("Failed because {}", fault(reason)),
+        }),
+        CaptureState::Failed { reason, .. } => Some(format!("Failed because {}", fault(reason))),
     }
 }
 

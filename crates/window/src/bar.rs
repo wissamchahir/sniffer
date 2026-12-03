@@ -39,7 +39,6 @@ pub(crate) fn bar(
     };
     let capture = &view.capture;
     let status = wording::capture(capture, engine.left_behind());
-    let selector = status.clone();
     let controls = Control::VARIANTS
         .iter()
         .copied()
@@ -56,12 +55,14 @@ pub(crate) fn bar(
             .child(picker::button(capture, area, tokens, icon_side, context))
             .child(
                 div()
-                    .debug_selector(|| selector)
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(tokens.muted)
-                    .child(status),
+                    .when_some(status, |shown, text| {
+                        let selector = text.clone();
+                        shown.debug_selector(|| selector).child(text)
+                    }),
             )
             .children(controls),
     )

@@ -30,7 +30,8 @@ The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from
 Every `watch::NEW_PEER_WAIT`, 100 milliseconds, its timer asks the engine whether anything changed.
 It reads a new `View` when something changed and at least once a second.
 It draws again when the view's revision or its second moves, or when the notebook, the saved people or the saved lists change.
-The title bar holds the sidebar button, the source button and the capture's state, and its Start, Pause, Resume and Stop buttons call the engine's intents.
+The title bar holds the sidebar button, the source button and the Start, Pause, Resume and Stop buttons, which call the engine's intents.
+The title bar shows the capture's state only when the capture isn't running normally, such as when it's paused, stopped or dropping packets.
 The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
 The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
 Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.

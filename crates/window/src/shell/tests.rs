@@ -210,19 +210,15 @@ fn the_title_bar_starts_pauses_resumes_and_stops_the_capture(app: &mut TestAppCo
     assert!(is_drawn(window, "Stopped"));
     assert!(!is_drawn(window, "Pause"));
     click(window, "Start");
-    assert!(is_drawn(
-        window,
-        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
-    ));
+    assert!(is_drawn(window, "Pause"));
+    assert!(!is_drawn(window, "Stopped"));
     assert!(!is_drawn(window, "Start"));
     click(window, "Pause");
     assert!(is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
     assert!(is_drawn(window, "Stop"));
     click(window, "Resume");
-    assert!(is_drawn(
-        window,
-        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
-    ));
+    assert!(is_drawn(window, "Pause"));
+    assert!(!is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
     click(window, "Stop");
     let has_stopped = shell.update(window, |view, _| {
         view.engine
@@ -249,15 +245,12 @@ fn the_title_bar_names_dropped_and_left_behind_packets_when_there_are_any(
     settle(&shell, window);
     click(window, "Start");
     settle(&shell, window);
-    assert!(is_drawn(
-        window,
-        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz, 12 packets dropped"
-    ));
+    assert!(is_drawn(window, "12 packets dropped"));
     shell.read_with(window, |view, _| {
         let snapshot = &view.engine.view().expect("the engine runs").capture;
         assert_eq!(
-            wording::capture(snapshot, 1),
-            "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz, 12 packets dropped, 1 packet left behind"
+            wording::capture(snapshot, 1).as_deref(),
+            Some("12 packets dropped, 1 packet left behind")
         );
         assert_eq!(view.engine.left_behind(), 0);
     });
@@ -277,10 +270,28 @@ fn the_title_bar_follows_the_engine_on_its_own(app: &mut TestAppContext) {
     assert!(is_drawn(window, "Stopped"));
     window.executor().advance_clock(STATISTICS_INTERVAL);
     window.run_until_parked();
+    assert!(is_drawn(window, "Pause"));
+    assert!(!is_drawn(window, "Stopped"));
+}
+
+#[gpui::test]
+fn the_title_bar_says_nothing_about_a_capture_that_runs_normally(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    click(window, "Start");
+    assert!(is_drawn(window, "Pause"));
     assert!(is_drawn(
+        window,
+        "Source All devices, Intel(R) Wi-Fi 6 AX201 160MHz"
+    ));
+    assert!(!is_drawn(
         window,
         "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz"
     ));
+    shell.read_with(window, |view, _| {
+        let snapshot = &view.engine.view().expect("the engine runs").capture;
+        assert_eq!(wording::capture(snapshot, 0), None);
+    });
 }
 
 #[gpui::test]
