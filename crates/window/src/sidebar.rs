@@ -143,6 +143,39 @@ impl Place {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MovedList(ListName);
+
+impl MovedList {
+    pub(crate) const fn list(&self) -> &ListName {
+        &self.0
+    }
+}
+
+pub(crate) struct Moving {
+    name: SharedString,
+    tokens: Tokens,
+}
+
+impl Render for Moving {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        let selector = format!("Moving {}", self.name);
+        div()
+            .debug_selector(|| selector)
+            .flex()
+            .items_center()
+            .h(px(tokens::ITEM_HEIGHT))
+            .px(px(tokens::GAP))
+            .bg(tokens.selected)
+            .border_1()
+            .border_color(tokens.rule)
+            .text_size(px(tokens::TEXT_SIZE))
+            .text_color(tokens.text)
+            .child(self.name.clone())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub(crate) enum Group {
     Session,
@@ -497,12 +530,26 @@ fn item(
             )
         })
         .when_some(list, |item, target| {
+            let onto = target.clone();
+            let lifted = MovedList(target.clone());
             item.drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
+                .drag_over::<MovedList>(move |style, _, _, _| style.bg(tokens.selected))
                 .on_drop(
                     context.listener(move |shell, dragged: &Dragged, _, shell_context| {
                         shell.drop_on_list(target.clone(), dragged, shell_context);
                     }),
                 )
+                .on_drop(
+                    context.listener(move |shell, moved: &MovedList, _, shell_context| {
+                        shell.move_list_onto(moved.list(), &onto, shell_context);
+                    }),
+                )
+                .on_drag(lifted, move |moved: &MovedList, _, _, application| {
+                    application.new(|_| Moving {
+                        name: SharedString::from(moved.list().text().to_owned()),
+                        tokens,
+                    })
+                })
         })
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.choose(place.clone(), shell_context);

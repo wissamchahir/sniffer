@@ -1,8 +1,9 @@
 use crate::keymap::Keys;
 use crate::palette::System;
+use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tests::{click, engine_keeping, is_drawn, listed, open_on, right_click, save};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use crate::tests::{click, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::time::Duration;
 
@@ -193,4 +194,67 @@ fn a_cut_off_row_name_shows_in_full_in_a_tooltip(app: &mut TestAppContext) {
     drag_edge(window, -200.0);
     rest_on(window, "Joined");
     assert!(is_drawn(window, "Tooltip Joined"), "an icon names its row");
+}
+
+fn list_names(shell: &Entity<Shell>, window: &VisualTestContext) -> Vec<String> {
+    shell.read_with(window, |view, _| {
+        view.engine()
+            .lists()
+            .iter()
+            .map(|list| list.name.text().to_owned())
+            .collect()
+    })
+}
+
+fn lift_list(window: &mut VisualTestContext, list: &'static str, onto: &'static str) {
+    let start = window
+        .debug_bounds(list)
+        .unwrap_or_else(|| panic!("{list} is drawn"))
+        .center();
+    let end = window
+        .debug_bounds(onto)
+        .unwrap_or_else(|| panic!("{onto} is drawn"))
+        .center();
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+fn let_go_on(window: &mut VisualTestContext, onto: &'static str) {
+    let end = window
+        .debug_bounds(onto)
+        .unwrap_or_else(|| panic!("{onto} is drawn"))
+        .center();
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn dragging_a_list_onto_another_moves_it_there_and_escape_cancels(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(FRIEND.into(), "Crew"),
+            listed(FRIEND.into(), "Friends"),
+            listed(FRIEND.into(), "Avoid"),
+        ],
+    );
+    lift_list(window, "Avoid", "Crew");
+    assert!(is_drawn(window, "Moving Avoid"));
+    let_go_on(window, "Crew");
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Avoid", "Crew", "Friends"]);
+    lift_list(window, "Avoid", "Friends");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Moving Avoid"));
+    let_go_on(window, "Friends");
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Avoid", "Crew", "Friends"]);
+    right_click(window, "Crew");
+    assert!(is_drawn(window, "Menu Move up"));
+    assert!(is_drawn(window, "Menu Move down"));
 }

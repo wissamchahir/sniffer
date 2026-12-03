@@ -3614,6 +3614,28 @@ impl Shell {
         );
     }
 
+    pub(crate) fn move_list_onto(
+        &self,
+        list: &ListName,
+        onto: &ListName,
+        context: &Context<'_, Self>,
+    ) {
+        let lists = self.engine.lists();
+        let is_listed = lists.iter().any(|saved| saved.name == *list);
+        if let Some(to) = lists.iter().position(|saved| saved.name == *onto)
+            && is_listed
+            && list != onto
+        {
+            self.submit(
+                Edit::MoveList {
+                    list: list.clone(),
+                    to,
+                },
+                context,
+            );
+        }
+    }
+
     fn is_selected(&self, address: IpAddr) -> bool {
         self.selected
             .as_ref()
