@@ -13,7 +13,8 @@ use gpui::{
 };
 use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery};
 use sniffer_engine::arp::Claim;
-use sniffer_engine::capture::Observation;
+use sniffer_engine::capture::{Fault, Observation};
+use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, wi_fi};
 use sniffer_engine::toast::{Blocker, Notice, Refusal};
@@ -174,6 +175,7 @@ fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext
         ],
         arp_warnings: Vec::new(),
         arrivals: Vec::new(),
+        failure: None,
     };
     let asked = Cell::new(0_u32);
     let mut unseen = Unseen::default();
@@ -436,4 +438,142 @@ fn clicking_a_notice_in_the_window_opens_the_peer_it_names(app: &mut TestAppCont
         shell.read_with(window, |view, _| view.place().clone()),
         Place::Everyone
     );
+}
+
+fn fail(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    shell.update(window, |view, view_context| {
+        view.act(Control::Start, view_context);
+    });
+    let has_failed = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| matches!(capture.state, CaptureState::Failed { .. }))
+    });
+    assert!(has_failed, "the capture failed");
+    refresh(shell, window);
+    tick(window, LOOK_INTERVAL);
+}
+
+#[gpui::test]
+fn a_capture_whose_adapter_went_away_offers_choose_adapter(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(
+        app,
+        engine_keeping(
+            &scratch,
+            TestCapture::with(vec![wi_fi()], Opening::Fails(Fault::Vanished)),
+        ),
+    );
+    fail(&shell, window);
+    assert!(is_drawn(
+        window,
+        "The capture stopped because the adapter went away."
+    ));
+    assert!(!is_drawn(window, "Retry"));
+    tick(window, LONGER_THAN_A_NOTICE);
+    click(window, "Choose adapter");
+    tick(window, SETTLED);
+    assert!(is_drawn(window, "Heading Adapter"));
+    assert!(!is_drawn(
+        window,
+        "The capture stopped because the adapter went away."
+    ));
+}
+
+#[gpui::test]
+fn a_capture_that_ended_on_its_own_offers_retry_which_starts_it_again(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let capture = TestCapture::with(vec![wi_fi()], Opening::Fails(Fault::EndedOnItsOwn));
+    let (shell, window) = open_on(app, engine_keeping(&scratch, capture.clone()));
+    fail(&shell, window);
+    assert!(is_drawn(
+        window,
+        "The capture stopped because the capture ended on its own."
+    ));
+    assert!(!is_drawn(window, "Choose adapter"));
+    assert_eq!(capture.open_count(), 1);
+    tick(window, SETTLED);
+    click(window, "Retry");
+    let has_reopened = shell.update(window, |view, _| {
+        view.engine_mut().wait_for(|_| capture.open_count() == 2)
+    });
+    assert!(has_reopened, "Retry opened the capture again");
+}
+
+#[gpui::test]
+fn a_notification_turned_off_for_sniffer_offers_its_settings(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    window.deactivate_window();
+    let news = News {
+        alerts: vec![Alert::NewPeer { address: GOOGLE }],
+        arp_warnings: Vec::new(),
+        arrivals: Vec::new(),
+        failure: None,
+    };
+    let mut unseen = Unseen::default();
+    window.update(|opened, opened_app| {
+        raise(
+            &news,
+            &mut Reach {
+                addresses: Addresses::Hidden,
+                tokens: Tokens::of(Appearance::Dark, Accent::default()),
+                settings: AlertSettings::default().with(AlertKind::NewPeer, true),
+                unseen: &mut unseen,
+                looking_at: None,
+                shell: shell.downgrade(),
+                system: |_: &Notice, _: &Opens, _: &App| Err(Refusal::Off(Blocker::YourAccount)),
+                sound: |_| {},
+            },
+            opened,
+            opened_app,
+        );
+    });
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications."
+    ));
+    tick(window, SETTLED);
+    click(window, "Open notification settings");
+    assert_eq!(
+        app.opened_url().as_deref(),
+        Some("ms-settings:notifications")
+    );
+}
+
+#[gpui::test]
+fn a_notification_a_group_policy_turned_off_offers_no_answer(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    window.deactivate_window();
+    let news = News {
+        alerts: vec![Alert::NewPeer { address: GOOGLE }],
+        arp_warnings: Vec::new(),
+        arrivals: Vec::new(),
+        failure: None,
+    };
+    let mut unseen = Unseen::default();
+    window.update(|opened, opened_app| {
+        raise(
+            &news,
+            &mut Reach {
+                addresses: Addresses::Hidden,
+                tokens: Tokens::of(Appearance::Dark, Accent::default()),
+                settings: AlertSettings::default().with(AlertKind::NewPeer, true),
+                unseen: &mut unseen,
+                looking_at: None,
+                shell: shell.downgrade(),
+                system: |_: &Notice, _: &Opens, _: &App| Err(Refusal::Off(Blocker::GroupPolicy)),
+                sound: |_| {},
+            },
+            opened,
+            opened_app,
+        );
+    });
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off."
+    ));
+    assert!(!is_drawn(window, "Open notification settings"));
 }

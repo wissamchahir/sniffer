@@ -11,6 +11,7 @@ use crate::first_run::{self, Check, Mark};
 use crate::keymap::{Keys, Source};
 use crate::lists::{Arrange, Attend};
 use crate::menu::Choice;
+use crate::notices::Answer;
 use crate::palette::{Command, Presence, System};
 use crate::peers::{Column, Status, Value};
 use crate::saved::{self, Group, ListsColumn};
@@ -1659,6 +1660,18 @@ pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
     Notice {
         title: "Someone on this network may be ARP spoofing".to_owned(),
         body,
+    }
+}
+
+pub(crate) fn capture_failed(reason: &Fault) -> String {
+    format!("The capture stopped because {}.", fault(reason))
+}
+
+pub(crate) const fn answer(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Retry => "Retry",
+        Answer::ChooseAdapter => "Choose adapter",
+        Answer::OpenNotificationSettings => "Open notification settings",
     }
 }
 

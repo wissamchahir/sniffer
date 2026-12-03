@@ -2,23 +2,25 @@
 mod tests;
 
 use crate::choices::Addresses;
-use crate::engine::News;
+use crate::engine::{Control, News};
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{App, SharedString, WeakEntity, Window, div, prelude::*, px};
 use gpui_component::WindowExt as _;
+use gpui_component::button::Button;
 use gpui_component::notification::Notification;
 #[cfg(all(windows, not(test)))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery, Volume, grouped};
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::badge::{self as taskbar, Badge, Colors};
+use sniffer_engine::capture::Fault;
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::sound::play;
 use sniffer_engine::storage::ListName;
-use sniffer_engine::toast::{Notice, Refusal};
+use sniffer_engine::toast::{Blocker, Notice, Refusal};
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::toast::{activated as toasts_activated, show_opening};
 #[cfg(all(windows, not(test)))]
@@ -32,8 +34,52 @@ const LIST: &str = "list ";
 const EVERYONE: &str = "everyone";
 const DEVICES: &str = "devices";
 const MOST_COUNTED: usize = 99;
+const NOTIFICATION_SETTINGS: &str = "ms-settings:notifications";
 
 struct Refused;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Retry,
+    ChooseAdapter,
+    OpenNotificationSettings,
+}
+
+impl Answer {
+    fn of_fault(fault: &Fault) -> Self {
+        match fault {
+            Fault::Vanished | Fault::Unopened(_) | Fault::UnreadableLink(_) => Self::ChooseAdapter,
+            Fault::Npcap(_) | Fault::Panicked(_) | Fault::PanickedUnsaid | Fault::EndedOnItsOwn => {
+                Self::Retry
+            }
+        }
+    }
+
+    fn of_refusal(refusal: &Refusal) -> Option<Self> {
+        match refusal {
+            Refusal::Off(Blocker::ThisApp | Blocker::YourAccount) => {
+                Some(Self::OpenNotificationSettings)
+            }
+            Refusal::Off(Blocker::GroupPolicy | Blocker::Manifest) | Refusal::Failed { .. } => None,
+        }
+    }
+
+    fn give(self, shell: &WeakEntity<Shell>, window: &mut Window, app: &mut App) {
+        match self {
+            Self::Retry => {
+                let _retried = shell.update(app, |opened, shell_context| {
+                    opened.act(Control::Start, shell_context);
+                });
+            }
+            Self::ChooseAdapter => {
+                let _chosen = shell.update(app, |opened, shell_context| {
+                    opened.open_picker(window, shell_context);
+                });
+            }
+            Self::OpenNotificationSettings => app.open_url(NOTIFICATION_SETTINGS),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Opens {
@@ -174,7 +220,7 @@ pub(crate) fn raise<System, Sound>(
     let is_away = !window.is_window_active();
     let looking_at = reach.looking_at.filter(|_| !is_away);
     reach.unseen.add(&news.alerts, looking_at);
-    let mut refusals: Vec<String> = Vec::new();
+    let mut refusals: Vec<(String, Option<Answer>)> = Vec::new();
     let mut is_heard = false;
     for (kind, group) in grouped(&news.alerts) {
         let notice = wording::notice(kind, &group, reach.addresses);
@@ -185,8 +231,8 @@ pub(crate) fn raise<System, Sound>(
             && let Err(refusal) = (reach.system)(&notice, &opens, app)
         {
             let sentence = wording::notice_refused(&refusal);
-            if !refusals.contains(&sentence) {
-                refusals.push(sentence);
+            if !refusals.iter().any(|(said, _)| *said == sentence) {
+                refusals.push((sentence, Answer::of_refusal(&refusal)));
             }
         }
         let shell = reach.shell.clone();
@@ -206,18 +252,54 @@ pub(crate) fn raise<System, Sound>(
         let notice = wording::arp_warning(warning, reach.addresses);
         window.push_notification(card(notice, reach.tokens).autohide(false), app);
     }
-    for sentence in refusals {
+    if let Some(fault) = &news.failure {
+        let notice = Notice {
+            title: wording::capture_failed(fault),
+            body: String::new(),
+        };
+        window.push_notification(
+            answered(
+                card(notice, reach.tokens),
+                Answer::of_fault(fault),
+                &reach.shell,
+            ),
+            app,
+        );
+    }
+    for (sentence, answer) in refusals {
         let notice = Notice {
             title: sentence.clone(),
             body: String::new(),
         };
+        let refused = card(notice, reach.tokens)
+            .id1::<Refused>(sentence)
+            .autohide(false);
         window.push_notification(
-            card(notice, reach.tokens)
-                .id1::<Refused>(sentence)
-                .autohide(false),
+            match answer {
+                Some(given) => answered(refused, given, &reach.shell),
+                None => refused,
+            },
             app,
         );
     }
+}
+
+fn answered(notification: Notification, answer: Answer, shell: &WeakEntity<Shell>) -> Notification {
+    let answering = shell.clone();
+    notification.action(move |_, _, notice_context| {
+        let label = wording::answer(answer);
+        let notice = notice_context.weak_entity();
+        let giving = answering.clone();
+        Button::new(label)
+            .outline()
+            .child(div().debug_selector(|| label.to_owned()).child(label))
+            .on_click(move |_, clicked_window, clicked_app| {
+                answer.give(&giving, clicked_window, clicked_app);
+                let _dismissed = notice.update(clicked_app, |shown, shown_context| {
+                    shown.dismiss(clicked_window, shown_context);
+                });
+            })
+    })
 }
 
 pub(crate) fn say(sentence: &str, tokens: Tokens, window: &mut Window, app: &mut App) {

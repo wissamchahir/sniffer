@@ -343,6 +343,9 @@ On Windows, the taskbar button shows the count of unseen alerts whose badge swit
 Each batch of alerts with a sound switch on plays the notification sound once at the Sound volume, through `sound::play` on Windows.
 The Mac build plays no sound and shows no Dock badge.
 A notification that Windows refuses says why in a notice that stays.
+When you turned notifications off for Sniffer or for your account, that notice offers Open notification settings, which opens `ms-settings:notifications`.
+A capture that fails says why in a notice that stays, from `News.failure`, which the window sets once when the capture turns `Failed`.
+That notice offers Choose adapter when the adapter went away, didn't open or has a link type Npcap can't read, and Retry otherwise.
 Each ARP warning from `View.arp_warnings` stays as a notice until you close it, because the engine hands each warning over once.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.

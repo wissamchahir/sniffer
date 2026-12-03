@@ -3,7 +3,7 @@ use crate::peers::Status;
 use crate::sparkline::{self, Look};
 use sniffer_engine::alerts::Alert;
 use sniffer_engine::arp;
-use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::capture::{Fault, STATISTICS_INTERVAL};
 use sniffer_engine::capturing::{CaptureState, Snapshot};
 use sniffer_engine::charts::{Charts, Second, Shown};
 use sniffer_engine::hiding::{HideError, Outcome, Target};
@@ -132,6 +132,7 @@ pub(crate) struct News {
     pub(crate) alerts: Vec<Alert>,
     pub(crate) arp_warnings: Vec<arp::Warning>,
     pub(crate) arrivals: Vec<Arrival>,
+    pub(crate) failure: Option<Fault>,
 }
 
 impl News {
@@ -205,6 +206,11 @@ impl Running {
         self.busiest = busiest(&self.sniffer, &view, self.charts.packets.last);
         let is_new =
             view.revision != self.view.revision || second(view.now) != second(self.view.now);
+        if let CaptureState::Failed { reason, .. } = &view.capture.state
+            && !matches!(self.view.capture.state, CaptureState::Failed { .. })
+        {
+            self.news.failure = Some(reason.clone());
+        }
         self.view = view;
         self.read_notebook() || is_new
     }
