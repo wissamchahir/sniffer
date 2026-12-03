@@ -53,6 +53,7 @@ impl Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub(crate) enum Column {
     Address,
+    Traffic,
     Label,
     Country,
     City,
@@ -83,7 +84,8 @@ impl Column {
             Self::City => {
                 places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region)
             }
-            Self::Label
+            Self::Traffic
+            | Self::Label
             | Self::Country
             | Self::Network
             | Self::Type
@@ -105,6 +107,7 @@ impl Column {
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Address => "address",
+            Self::Traffic => "traffic",
             Self::Label => "label",
             Self::Country => "country",
             Self::City => "city",
@@ -134,11 +137,16 @@ impl Column {
         )
     }
 
+    pub(crate) fn is_sortable(self) -> bool {
+        self != Self::Traffic
+    }
+
     pub(crate) fn value(self, sighting: &Sighting, status: Status, now: SystemTime) -> Value {
         let traffic = sighting.traffic;
         let session = sighting.session;
         match self {
             Self::Address => Value::Address(sighting.address),
+            Self::Traffic => Value::Blank,
             Self::Label => Value::text(sighting.label.as_deref()),
             Self::Country => Value::text(
                 sighting

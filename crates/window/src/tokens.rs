@@ -36,6 +36,20 @@ pub(crate) const CHART_TIP_WIDTH: f32 = 152.0;
 pub(crate) const CHART_TIP_TIME_SIZE: f32 = 11.0;
 pub(crate) const CHART_DOT: f32 = 2.0;
 pub(crate) const CHART_HAIRLINE: f32 = 1.0;
+pub(crate) const SPARKLINE_HEIGHT: f32 = 20.0;
+pub(crate) const SPARKLINE_WIDE: f32 = 148.0;
+pub(crate) const SPARKLINE_NARROW: f32 = 100.0;
+pub(crate) const SPARKLINE_END: f32 = 4.0;
+pub(crate) const SPARKLINE_STROKE: f32 = 1.25;
+pub(crate) const SPARKLINE_SPOT: f32 = 3.0;
+pub(crate) const SPARKLINE_TRACK_STEP: f32 = 4.0;
+pub(crate) const SPARKLINE_TICK: f32 = 6.0;
+pub(crate) const SPARKLINE_SHADE: f32 = 0.5;
+pub(crate) const STRIP_HEIGHT: f32 = 3.0;
+pub(crate) const STRIP_STEP: f32 = 3.0;
+pub(crate) const STRIP_WIDTH: f32 = 132.0;
+pub(crate) const PEER_CHART_HEIGHT: f32 = 96.0;
+pub(crate) const PEER_CHART_TICK: f32 = 10.0;
 const ICON_DOTS: f32 = 12.0;
 const ICON_SIDE: f32 = 18.0;
 
@@ -80,6 +94,7 @@ pub(crate) struct Tokens {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Inks {
+    appearance: Appearance,
     pub(crate) strong: Hsla,
     pub(crate) received: Hsla,
     pub(crate) sent: Hsla,
@@ -96,6 +111,7 @@ impl Inks {
             Appearance::Light => (0.54, gray(0.0).opacity(0.34)),
         };
         Self {
+            appearance,
             strong,
             received: oklch(lightness, 0.12, 195.0),
             sent: oklch(lightness - 0.08, 0.14, 262.0),
@@ -104,6 +120,14 @@ impl Inks {
             answered: oklch(lightness, 0.16, 145.0),
             lost: oklch(lightness - 0.1, 0.2, 25.0),
         }
+    }
+
+    pub(crate) fn departed(self, warmth: f32) -> Hsla {
+        let lightness = match self.appearance {
+            Appearance::Dark => 0.7,
+            Appearance::Light => 0.55,
+        };
+        oklch(lightness, 0.22 * warmth.clamp(0.0, 1.0), 35.0)
     }
 }
 

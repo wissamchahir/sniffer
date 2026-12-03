@@ -3,7 +3,8 @@ use crate::choices::{Addresses, Details, SourceLines};
 use crate::flags::{self, Flag};
 use crate::parts;
 use crate::shell::Shell;
-use crate::tokens::{self, Tokens};
+use crate::sparkline::{self, Chart};
+use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Role, SharedString, Stateful,
@@ -217,30 +218,46 @@ pub(crate) fn facts(
     .collect()
 }
 
-pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
+pub(crate) fn details(
+    shown: &Shown<'_>,
+    chart: Option<Chart>,
+    (tokens, inks): (Tokens, Inks),
+    context: &Context<'_, Shell>,
+) -> Div {
     let address = wording::address(shown.address, shown.addresses);
     let copied = address.clone();
     let copy_text = address.clone();
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
         facts(sighting, shown.now, (shown.has_city, shown.addresses))
     });
-    let sections = [Section::Location, Section::Network, Section::Traffic]
+    let mut plot = chart.map(|drawn| sparkline::peer_chart(drawn, (tokens, inks), context));
+    let sections: Vec<Div> = [Section::Location, Section::Network, Section::Traffic]
         .into_iter()
         .filter_map(|section| {
-            let members: Vec<AnyElement> = rows
-                .iter()
-                .filter(|row| row.fact.section() == section)
-                .map(|row| {
-                    let flag = shown
-                        .sighting
-                        .and_then(|sighting| sighting.country.as_ref())
-                        .filter(|_| row.fact == Fact::Country)
-                        .map(|country| flags::mark(Flag::of(&country.code), shown.scale, tokens));
-                    fact(row, (flag, shown.sources), tokens)
-                })
+            let first = (section == Section::Traffic)
+                .then(|| plot.take())
+                .flatten()
+                .map(IntoElement::into_any_element);
+            let members: Vec<AnyElement> = first
+                .into_iter()
+                .chain(
+                    rows.iter()
+                        .filter(|row| row.fact.section() == section)
+                        .map(|row| {
+                            let flag = shown
+                                .sighting
+                                .and_then(|sighting| sighting.country.as_ref())
+                                .filter(|_| row.fact == Fact::Country)
+                                .map(|country| {
+                                    flags::mark(Flag::of(&country.code), shown.scale, tokens)
+                                });
+                            fact(row, (flag, shown.sources), tokens)
+                        }),
+                )
                 .collect();
             (!members.is_empty()).then(|| block(section, members, tokens))
-        });
+        })
+        .collect();
     let header = div()
         .flex()
         .flex_none()

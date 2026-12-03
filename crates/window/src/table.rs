@@ -6,16 +6,19 @@ use crate::search::Query;
 use crate::selection::Click;
 use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tokens::{self, Tokens};
+use crate::sparkline::Sparkline;
+use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, Window, div, prelude::*, px, uniform_list,
+    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, Window, canvas, div, prelude::*, px,
+    uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::storage::NotebookFile;
 use sniffer_engine::watch::View;
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::ops::Range;
 
 #[cfg(test)]
@@ -33,6 +36,9 @@ const DIVIDER_HANDLE: f32 = 20.0;
 const THUMB_TRACK: f32 = 12.0;
 const THUMB_HEIGHT: f32 = 5.0;
 const SHORTEST_THUMB: f32 = 32.0;
+const NARROW_TRAFFIC_ROOM: f32 = 1_000.0;
+const STRIP_ROOM: f32 = 700.0;
+const STRIP_BOTTOM: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drag {
@@ -126,6 +132,7 @@ pub(crate) struct Layout {
     pub(crate) middle: Vec<(Column, f32)>,
     pub(crate) room: f32,
     pub(crate) row_height: f32,
+    pub(crate) has_strip: bool,
 }
 
 impl Layout {
@@ -135,9 +142,12 @@ impl Layout {
         (room, has_details): (f32, bool),
         row_height: f32,
     ) -> Self {
-        let mut middle: Vec<(Column, f32)> = Column::shown(places, hidden)
+        let shown = Column::shown(places, hidden);
+        let has_strip = room < STRIP_ROOM && shown.contains(&Column::Traffic);
+        let mut middle: Vec<(Column, f32)> = shown
             .into_iter()
-            .map(|column| (column, width(column)))
+            .filter(|column| !(has_strip && *column == Column::Traffic))
+            .map(|column| (column, width(column, room)))
             .collect();
         if has_details {
             for dropped in [Column::SeenBefore, Column::LastPacket] {
@@ -155,6 +165,7 @@ impl Layout {
             middle,
             room,
             row_height,
+            has_strip,
         };
         while layout.view() < FREE_ROOM.min(wide(&layout.middle)) {
             let Some(slot) = layout.left.pop() else {
@@ -163,6 +174,15 @@ impl Layout {
             layout.middle.insert(0, slot);
         }
         layout
+    }
+
+    pub(crate) fn has_traffic(&self) -> bool {
+        self.has_strip
+            || self
+                .left
+                .iter()
+                .chain(&self.middle)
+                .any(|(column, _)| *column == Column::Traffic)
     }
 
     pub(crate) fn view(&self) -> f32 {
@@ -203,6 +223,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) place: &'view Place,
     pub(crate) is_selected: bool,
     pub(crate) addresses: Addresses,
+    pub(crate) sparkline: Option<Sparkline>,
 }
 
 pub(crate) struct Shown<'shell> {
@@ -215,8 +236,12 @@ pub(crate) struct Shown<'shell> {
     pub(crate) filters: &'shell Filters,
 }
 
-fn width(column: Column) -> f32 {
+fn width(column: Column, room: f32) -> f32 {
     match column {
+        Column::Traffic if room < NARROW_TRAFFIC_ROOM => {
+            tokens::SPARKLINE_NARROW + 2.0 * CELL_INSET
+        }
+        Column::Traffic => tokens::SPARKLINE_WIDE + 2.0 * CELL_INSET,
         Column::Address => 148.0,
         Column::Label => 156.0,
         Column::Network => 150.0,
@@ -468,18 +493,22 @@ fn heading(
     let text = wording::sorted_heading(column, order);
     let selector = format!("heading {text}");
     let id = ElementId::Name(format!("heading {}", wording::heading(column)).into());
+    let is_sortable = column.is_sortable();
     cell(column, width)
         .id(id)
         .debug_selector(|| selector)
-        .role(Role::Button)
-        .aria_label(wording::sort_by(column))
-        .cursor_pointer()
+        .when(is_sortable, |sortable| {
+            sortable
+                .role(Role::Button)
+                .aria_label(wording::sort_by(column))
+                .cursor_pointer()
+                .hover(move |style| style.text_color(tokens.text).bg(tokens.hover))
+                .on_click(context.listener(move |shell, _, _, shell_context| {
+                    shell.sort_by(column, shell_context);
+                }))
+        })
         .when(order.is_some(), |sorted| sorted.text_color(tokens.text))
-        .hover(move |style| style.text_color(tokens.text).bg(tokens.hover))
         .child(text)
-        .on_click(context.listener(move |shell, _, _, shell_context| {
-            shell.sort_by(column, shell_context);
-        }))
         .on_mouse_down(
             MouseButton::Right,
             context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
@@ -508,7 +537,7 @@ pub(crate) fn row(
     peer: &Peer<'_>,
     layout: &Layout,
     (across, scale): (f32, f32),
-    tokens: Tokens,
+    (tokens, inks): (Tokens, Inks),
     context: &Context<'_, Shell>,
 ) -> Option<Stateful<Div>> {
     let sightings = &peer.view.sightings;
@@ -519,6 +548,9 @@ pub(crate) fn row(
         columns
             .iter()
             .map(|&(column, width)| {
+                if column == Column::Traffic {
+                    return traffic(peer.sparkline.clone(), width, address, (tokens, inks));
+                }
                 let text = wording::cell(
                     &column.value(sighting, status, peer.view.now),
                     peer.addresses,
@@ -530,13 +562,19 @@ pub(crate) fn row(
                     .as_ref()
                     .filter(|_| column == Column::Country)
                     .map(|country| flags::mark(Flag::of(&country.code), scale, tokens));
+                let strip = (layout.has_strip && column == Column::Address)
+                    .then(|| peer.sparkline.clone())
+                    .flatten()
+                    .map(|sparkline| strip(sparkline, address, (tokens, inks)));
                 cell(column, width)
                     .debug_selector(|| selector)
                     .when_some(color, Div::text_color)
                     .when_some(flag, |marked, drawn| {
                         marked.gap(px(tokens::GAP)).child(drawn)
                     })
+                    .when(strip.is_some(), Styled::relative)
                     .child(div().min_w_0().truncate().child(text))
+                    .children(strip)
                     .into_any_element()
             })
             .collect::<Vec<AnyElement>>()
@@ -584,6 +622,53 @@ pub(crate) fn row(
                 ),
             ),
     )
+}
+
+fn traffic(
+    sparkline: Option<Sparkline>,
+    width: f32,
+    address: IpAddr,
+    (tokens, inks): (Tokens, Inks),
+) -> AnyElement {
+    let selector = wording::traffic_of(address);
+    cell(Column::Traffic, width)
+        .debug_selector(|| selector)
+        .child(
+            div()
+                .w_full()
+                .h(px(tokens::SPARKLINE_HEIGHT))
+                .children(sparkline.map(|drawn| {
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            window.paint_layer(|layer| drawn.paint(bounds, (tokens, inks), layer));
+                        },
+                    )
+                    .size_full()
+                })),
+        )
+        .into_any_element()
+}
+
+fn strip(sparkline: Sparkline, address: IpAddr, (tokens, inks): (Tokens, Inks)) -> Div {
+    let selector = wording::traffic_of(address);
+    div()
+        .debug_selector(|| selector)
+        .absolute()
+        .left(px(CELL_INSET))
+        .bottom(px(STRIP_BOTTOM))
+        .w(px(tokens::STRIP_WIDTH))
+        .h(px(tokens::STRIP_HEIGHT))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    window
+                        .paint_layer(|layer| sparkline.paint_strip(bounds, (tokens, inks), layer));
+                },
+            )
+            .size_full(),
+        )
 }
 
 fn ink(place: &Place, status: Status, column: Column, tokens: Tokens) -> Option<Hsla> {

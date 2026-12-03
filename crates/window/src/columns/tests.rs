@@ -76,12 +76,12 @@ fn the_city_column_turns_the_city_setting_on(app: &mut TestAppContext) {
 fn a_heading_menu_pins_up_to_its_column_unpins_all_and_opens_the_chooser(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
-    right_click(window, "heading Country");
-    click(window, "Menu Pin up to Country");
+    right_click(window, "heading Label");
+    click(window, "Menu Pin up to Label");
     assert_eq!(shell.read_with(window, |view, _| view.pinned()), 3);
-    right_click(window, "heading Network");
+    right_click(window, "heading Country");
     assert!(is_drawn(window, "You can pin up to 3 columns."));
-    assert!(!is_drawn(window, "Menu Pin up to Network"));
+    assert!(!is_drawn(window, "Menu Pin up to Country"));
     click(window, "Menu Unpin all");
     assert_eq!(shell.read_with(window, |view, _| view.pinned()), 0);
     right_click(window, "heading Label");

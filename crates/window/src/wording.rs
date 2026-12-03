@@ -569,6 +569,7 @@ pub(crate) fn unstarted(unstarted: &Unstarted) -> String {
 pub(crate) fn heading(column: Column) -> &'static str {
     match column {
         Column::Address => "Address",
+        Column::Traffic => "Traffic",
         Column::Label => "Label",
         Column::Country => "Country",
         Column::City => "City",
@@ -975,6 +976,14 @@ pub(crate) fn packets_in(count: f32) -> String {
 
 pub(crate) fn packets_out(count: f32) -> String {
     format!("{count:.0} out")
+}
+
+pub(crate) fn peer_chart((received, sent): (u32, u32)) -> String {
+    format!("Packets in and out a second, up to 2 minutes, now {received} in and {sent} out")
+}
+
+pub(crate) fn traffic_of(address: IpAddr) -> String {
+    format!("Traffic of {address}")
 }
 
 pub(crate) fn packets_in_and_out(received: f32, sent: f32) -> String {

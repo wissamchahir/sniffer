@@ -1,6 +1,8 @@
+use crate::peers::Status;
+use crate::sparkline::{self, Look};
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
-use sniffer_engine::charts::Charts;
+use sniffer_engine::charts::{Charts, Second, Until};
 use sniffer_engine::hiding::{HideError, Outcome, Target};
 use sniffer_engine::line::Quality;
 use sniffer_engine::recording::{Entry, entries};
@@ -132,6 +134,7 @@ pub(crate) struct Running {
     saved: Sightings,
     charts: Charts,
     line: Quality,
+    busiest: u32,
     looks: u128,
 }
 
@@ -147,11 +150,13 @@ impl Running {
             saved: Sightings::default(),
             charts: sniffer.charts(),
             line: sniffer.line(),
+            busiest: 0,
             sniffer,
             watcher,
             view,
             looks: 0,
         };
+        running.busiest = busiest(&running.sniffer, &running.view, running.charts.packets.last);
         running.read_notebook();
         running
     }
@@ -163,6 +168,7 @@ impl Running {
         self.is_loading_cities = self.sniffer.is_loading_cities();
         self.charts = self.sniffer.charts();
         self.line = self.sniffer.line();
+        self.busiest = busiest(&self.sniffer, &view, self.charts.packets.last);
         let is_new =
             view.revision != self.view.revision || second(view.now) != second(self.view.now);
         self.view = view;
@@ -223,6 +229,13 @@ impl Engine {
     pub(crate) fn charts(&self) -> Option<(&Charts, &Quality)> {
         match self {
             Self::Running(running) => Some((&running.charts, &running.line)),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn scale(&self) -> Option<(Second, u32)> {
+        match self {
+            Self::Running(running) => Some((running.charts.packets.last, running.busiest)),
             Self::Unstarted(_) | Self::Stopped => None,
         }
     }
@@ -431,6 +444,21 @@ fn replay(path: &Path) -> Result<Replay, Unstarted> {
         |name| name.to_string_lossy().into_owned(),
     );
     Ok(Replay::as_recorded(name, datagrams))
+}
+
+fn busiest(sniffer: &Sniffer, view: &View, now: Second) -> u32 {
+    let rows: Vec<(IpAddr, Until)> = view
+        .sightings
+        .rows
+        .iter()
+        .filter_map(|sighting| {
+            let status = Status::of(sighting, &view.sightings);
+            let look = Look::of(sighting, status, view.now);
+            look.sets_scale()
+                .then(|| (sighting.address, look.until(now)))
+        })
+        .collect();
+    sniffer.busiest_received(&rows, sparkline::ROW_SECONDS)
 }
 
 fn saved_addresses(notebook: &NotebookFile) -> Vec<IpAddr> {

@@ -59,16 +59,26 @@ A hidden column is a window choice, so it stays hidden after a restart, and City
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
-Its columns are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
+Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
 The window embeds one flag for each of the 250 codes DB-IP Country Lite answers, from the Sniffer Pixel set made from flag-icons, and its MIT License sits beside them in `crates/window/assets/flags`.
 A flag is 16 by 12 dots, as tall as an icon, and the window draws each dot on whole screen pixels at every display scale.
 A country with no flag shows the globe icon instead, and a peer with no country shows neither.
 The Country column is 152 pixels wide, the prototype's 120 plus the flag and its gap at 200 percent, so the name keeps the prototype's room.
+The Traffic column after Address draws each row's packets received in its latest 48 seconds from `Sniffer::peer_seconds`, in `crates/window/src/sparkline.rs`.
+Each point averages up to 3 seconds, and a 4×4 Bayer pattern of 2-pixel dots shades the area under the line, as the prototype does.
+Every row shares one scale, the busiest second of any joined or left row, which `Sniffer::busiest_received` gives once a look.
+A joined row runs to the capture's current second, and a row with no direct link shows blue ticks for the packets sent.
+A left row stops at its last packet and turns gray, with an end line that fades from red over 15 minutes.
+The column is 148 pixels wide, 100 pixels when the table has less than 1,000 pixels, and a 3-pixel strip under the address when it has less than 700.
+Its heading doesn't sort, and it hides and pins like the other columns.
+Each sparkline paints in its own GPUI layer, so the scene orders the whole chart once instead of each dot.
 Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
 A Command or Ctrl click adds a row to the selection or takes it off, and a Shift click selects every row between the focused row and the clicked one, in `crates/window/src/selection.rs`.
 The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.
+The details' Traffic section starts with the peer's latest 2 minutes, received above and sent below, on a scale of its own.
+Hovering it names one second's capture time and its packets in and out, and a left peer's chart stays as it was when it left.
 While the details are open and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.

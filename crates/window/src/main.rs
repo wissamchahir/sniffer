@@ -27,6 +27,7 @@ mod selection;
 mod settings;
 mod shell;
 mod sidebar;
+mod sparkline;
 mod table;
 #[cfg(test)]
 mod tests;

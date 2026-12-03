@@ -336,7 +336,7 @@ impl Plot {
                         let color = ink.color(inks).opacity(strength);
                         dot(bounds, (left, top), tokens::CHART_DOT, color, window);
                     }
-                    Some((strength, ink)) if threshold(column, row) < strength => {
+                    Some((strength, ink)) if threshold(column, row, DITHER_LEVELS) < strength => {
                         dot(
                             bounds,
                             (left, top),
@@ -409,9 +409,9 @@ fn whole_dots(length: f32) -> usize {
     count
 }
 
-fn threshold(column: usize, row: usize) -> f32 {
+pub(crate) fn threshold(column: usize, row: usize, levels: u32) -> f32 {
     let (mut across, mut down, mut value) = (column, row, 0_usize);
-    for _ in 0..DITHER_LEVELS {
+    for _ in 0..levels {
         let cell = match (down % 2, across % 2) {
             (0, 0) => 0,
             (0, _) => 2,
@@ -422,7 +422,7 @@ fn threshold(column: usize, row: usize) -> f32 {
         across /= 2;
         down /= 2;
     }
-    (exact(value) + 0.5) / exact(4_usize.pow(DITHER_LEVELS))
+    (exact(value) + 0.5) / exact(4_usize.pow(levels))
 }
 
 fn dot(
@@ -448,7 +448,7 @@ fn milliseconds(delay: Duration) -> f32 {
     clippy::cast_precision_loss,
     reason = "a count of dots, seconds or players stays far below the 24 bits a float keeps exactly"
 )]
-const fn exact(count: usize) -> f32 {
+pub(crate) const fn exact(count: usize) -> f32 {
     count as f32
 }
 
@@ -457,7 +457,7 @@ const fn exact(count: usize) -> f32 {
     clippy::cast_precision_loss,
     reason = "a packet count past 24 bits only loses precision no pixel shows"
 )]
-const fn exact_count(count: u32) -> f32 {
+pub(crate) const fn exact_count(count: u32) -> f32 {
     count as f32
 }
 
@@ -603,7 +603,7 @@ fn cell(
         .child(div().flex_1().min_h_0().child(chart).children(missing))
 }
 
-fn tip(
+pub(crate) fn tip(
     at: f32,
     width: f32,
     (time, text): (String, String),

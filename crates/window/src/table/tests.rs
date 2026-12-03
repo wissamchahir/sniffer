@@ -29,9 +29,9 @@ const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 40);
 const GOODBYE: u16 = 67;
 const HEADINGS: [&str; 4] = [
     "heading Address",
+    "heading Traffic",
     "heading Label",
     "heading Country",
-    "heading Network",
 ];
 
 fn owner(address: IpAddr) -> Owner {

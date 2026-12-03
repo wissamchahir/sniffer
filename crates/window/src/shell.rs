@@ -12,13 +12,14 @@ use crate::pages::{self, History};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
 use crate::parts;
-use crate::peers::{self, Column, Sort};
+use crate::peers::{self, Column, Sort, Status};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Selection};
 use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
+use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Appearance, Inks, Tokens};
 use crate::transfer::{self, Import, Preview};
@@ -94,6 +95,8 @@ pub(crate) struct Shell {
     message: Option<SharedString>,
     chart_areas: Areas,
     chart_hover: Option<Hover>,
+    peer_chart_area: Area,
+    peer_chart_hover: Option<f32>,
 }
 
 impl Shell {
@@ -251,6 +254,8 @@ impl Shell {
             message: None,
             chart_areas: Areas::default(),
             chart_hover: None,
+            peer_chart_area: Area::default(),
+            peer_chart_hover: None,
         };
         shell.tokens().apply(shell.appearance(), context);
         window.focus(&shell.focus, context);
@@ -736,6 +741,13 @@ impl Shell {
     pub(crate) fn hover_chart(&mut self, hover: Option<Hover>, context: &mut Context<'_, Self>) {
         if self.chart_hover != hover {
             self.chart_hover = hover;
+            context.notify();
+        }
+    }
+
+    pub(crate) fn hover_peer_chart(&mut self, hover: Option<f32>, context: &mut Context<'_, Self>) {
+        if self.peer_chart_hover != hover {
+            self.peer_chart_hover = hover;
             context.notify();
         }
     }
@@ -1622,26 +1634,32 @@ impl Shell {
             return Vec::new();
         };
         let tokens = self.tokens();
+        let inks = Inks::of(self.appearance());
         let layout = self.layout(window);
         let across = self.pins.across(&layout);
         let scale = window.scale_factor();
+        let sparkline_scale = self.engine.scale().filter(|_| layout.has_traffic());
         rows.get(range)
             .unwrap_or_default()
             .iter()
             .filter_map(|&index| {
-                let is_selected = view
-                    .sightings
-                    .rows
-                    .get(index)
-                    .is_some_and(|sighting| self.is_selected(sighting.address));
+                let sighting = view.sightings.rows.get(index)?;
+                let is_selected = self.is_selected(sighting.address);
+                let sparkline = sparkline_scale.and_then(|(now, busiest)| {
+                    let timeline = self.engine.sniffer()?.peer_seconds(sighting.address)?;
+                    let status = Status::of(sighting, &view.sightings);
+                    let look = Look::of(sighting, status, view.now);
+                    Some(Sparkline::of(look, &timeline, now, busiest))
+                });
                 let peer = Peer {
                     view,
                     index,
                     place: &self.place,
                     is_selected,
                     addresses: self.choices.addresses,
+                    sparkline,
                 };
-                table::row(&peer, &layout, (across, scale), tokens, context)
+                table::row(&peer, &layout, (across, scale), (tokens, inks), context)
             })
             .collect()
     }
@@ -1718,6 +1736,23 @@ impl Render for Shell {
                 .engine
                 .saved()
                 .and_then(|known| known.rows.iter().find(|row| row.address == address));
+            let chart = current.zip(in_capture).and_then(|(known, sighting)| {
+                let (now, _) = self.engine.scale()?;
+                let timeline = self.engine.sniffer()?.peer_seconds(address)?;
+                let look = Look::of(sighting, Status::of(sighting, &known.sightings), known.now);
+                let rates = sighting.traffic.map(|traffic| {
+                    (
+                        traffic.received_rates.at(known.now).packets,
+                        traffic.sent_rates.at(known.now).packets,
+                    )
+                });
+                Some(Chart {
+                    drawn: PeerChart::of(look, &timeline, now)?,
+                    area: Rc::clone(&self.peer_chart_area),
+                    hover: self.peer_chart_hover,
+                    label: wording::peer_chart(rates.unwrap_or_default()),
+                })
+            });
             details::details(
                 &details::Shown {
                     address,
@@ -1734,7 +1769,8 @@ impl Render for Shell {
                     sources: self.choices.sources,
                     addresses: self.choices.addresses,
                 },
-                tokens,
+                chart,
+                (tokens, Inks::of(self.appearance())),
                 context,
             )
         });
