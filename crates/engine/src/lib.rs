@@ -56,6 +56,7 @@ pub mod setting;
 pub mod sightings;
 mod sizes;
 pub mod sniffer;
+pub mod sound;
 pub mod source;
 pub mod special;
 pub mod storage;

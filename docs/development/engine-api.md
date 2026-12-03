@@ -312,6 +312,9 @@ The engine remembers each address's place, network and type until the lists publ
   No source gives a level louder than the file, so the volume stops there.
 - `toast::show` sends a notification with Windows' own sound, for the command line.
   `toast::show_opening` sends a silent one and keeps its tag, and `toast::activated` hands each tag of a notification you selected over once, so a window opens what it names.
+- `sound::play` plays the sound Windows plays for a notification, read from `HKEY_CURRENT_USER\AppEvents\Schemes\Apps\.Default\Notification.Default\.Current`, at the alert volume, and plays nothing at 0 or when you chose no sound.
+  `sound::scaled` scales each 8-bit or 16-bit PCM sample by the volume, and a wave in any other format plays at its own level.
+  On the PC on 2026-12-03, that sound was `C:\WINDOWS\media\Windows Notify System Generic.wav`, a 248,092-byte 16-bit stereo PCM wave at 48 kHz.
 
 ## The watch view
 
