@@ -243,6 +243,32 @@ fn typing_a_label_and_a_note_saves_them(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_note_wraps_over_as_many_lines_as_it_needs(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    let height = |drawn: &mut VisualTestContext| {
+        f32::from(
+            drawn
+                .debug_bounds("Field Note")
+                .expect("the note is drawn")
+                .size
+                .height,
+        )
+    };
+    let empty = height(window);
+    let long = "Joins every lobby we play in, always on the same port, and leaves right after the first heist finale every single time.";
+    type_into(window, "Field Note", long);
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).note.as_deref(), Some(long));
+    assert!(
+        height(window) > empty * 2.0,
+        "the note grew from {empty} to {}",
+        height(window)
+    );
+}
+
+#[gpui::test]
 fn a_new_list_adds_the_peer_and_its_toggle_takes_it_off(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);

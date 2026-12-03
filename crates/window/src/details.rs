@@ -10,10 +10,12 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
     Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
-use sniffer_engine::storage::{ListColor, NotebookFile, PeerHistory, Problem, SavedList};
+use sniffer_engine::storage::{
+    LONGEST_NOTE, ListColor, NotebookFile, PeerHistory, Problem, SavedList,
+};
 use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -118,7 +120,7 @@ pub(crate) enum Field {
 
 pub(crate) struct Fields {
     pub(crate) label: Entity<InputState>,
-    pub(crate) note: Entity<InputState>,
+    pub(crate) note: Entity<TextareaState>,
     pub(crate) new_list: Entity<InputState>,
 }
 
@@ -127,32 +129,40 @@ impl Fields {
         let mut field = |placeholder: &'static str| {
             context.new(|input| InputState::new(window, input).placeholder(placeholder))
         };
+        let label = field(wording::LABEL);
+        let new_list = field(wording::NEW_LIST);
+        let note = context.new(|input| {
+            TextareaState::new(window, input)
+                .auto_grow(1, LONGEST_NOTE)
+                .submit_on_enter(true)
+                .placeholder(wording::NOTE)
+        });
         Self {
-            label: field(wording::LABEL),
-            note: field(wording::NOTE),
-            new_list: field(wording::NEW_LIST),
+            label,
+            note,
+            new_list,
         }
     }
 
-    pub(crate) fn input(&self, field: Field) -> &Entity<InputState> {
+    pub(crate) fn typed(&self, field: Field, app: &App) -> SharedString {
         match field {
-            Field::Label => &self.label,
-            Field::Note => &self.note,
+            Field::Label => self.label.read(app).value(),
+            Field::Note => self.note.read(app).value(),
         }
     }
 
     pub(crate) fn fill(&self, notes: [&str; 2], window: &mut Window, app: &mut App) {
         let [label, note] = notes;
-        for (input, text) in [
-            (&self.label, label),
-            (&self.note, note),
-            (&self.new_list, ""),
-        ] {
+        for (input, text) in [(&self.label, label), (&self.new_list, "")] {
             let value = SharedString::from(text.to_owned());
             input.update(app, |state, input_context| {
                 state.set_value(value, window, input_context);
             });
         }
+        let value = SharedString::from(note.to_owned());
+        self.note.update(app, |state, input_context| {
+            state.set_value(value, window, input_context);
+        });
     }
 }
 
@@ -566,15 +576,24 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
             ];
         }
     };
-    let field = |input: &Entity<InputState>, name: &'static str| {
+    let field = |input: AnyElement, name: &'static str| {
         div()
             .debug_selector(|| format!("Field {name}"))
             .mx(px(tokens::HEADER_INSET))
             .mt(px(tokens::FACT_INSET))
             .border_1()
             .border_color(tokens.rule)
-            .child(Input::new(input).aria_label(name).appearance(false))
+            .child(input)
             .into_any_element()
+    };
+    let line = |input: &Entity<InputState>, name: &'static str| {
+        field(
+            Input::new(input)
+                .aria_label(name)
+                .appearance(false)
+                .into_any_element(),
+            name,
+        )
     };
     let toggles = shown.lists.iter().zip(0..).map(|(list, place)| {
         let name = list.name.text();
@@ -593,8 +612,18 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
         )
     });
     vec![
-        field(&shown.fields.label, wording::LABEL),
-        field(&shown.fields.note, wording::NOTE),
+        line(&shown.fields.label, wording::LABEL),
+        field(
+            div()
+                .on_action(|_: &Enter, _, _| {})
+                .child(
+                    Textarea::new(&shown.fields.note)
+                        .aria_label(wording::NOTE)
+                        .appearance(false),
+                )
+                .into_any_element(),
+            wording::NOTE,
+        ),
         div()
             .flex()
             .flex_wrap()
@@ -603,7 +632,7 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
             .pt(px(tokens::GAP))
             .children(toggles)
             .into_any_element(),
-        field(&shown.fields.new_list, wording::NEW_LIST),
+        line(&shown.fields.new_list, wording::NEW_LIST),
     ]
 }
 

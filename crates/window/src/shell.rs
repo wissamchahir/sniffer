@@ -170,19 +170,28 @@ impl Shell {
             })
             .detach();
         let fields = Fields::new(window, context);
-        for field in [Field::Label, Field::Note] {
-            context
-                .subscribe_in(
-                    fields.input(field),
-                    window,
-                    move |shell, _, event: &InputEvent, _, shell_context| {
-                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                            shell.save(field, shell_context);
-                        }
-                    },
-                )
-                .detach();
-        }
+        context
+            .subscribe_in(
+                &fields.label,
+                window,
+                |shell, _, event: &InputEvent, _, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        shell.save(Field::Label, shell_context);
+                    }
+                },
+            )
+            .detach();
+        context
+            .subscribe_in(
+                &fields.note,
+                window,
+                |shell, _, event: &InputEvent, _, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        shell.save(Field::Note, shell_context);
+                    }
+                },
+            )
+            .detach();
         context
             .subscribe_in(
                 &fields.new_list,
@@ -1462,7 +1471,7 @@ impl Shell {
         let Ok(notebook) = self.engine.notebook() else {
             return;
         };
-        let typed = self.fields.input(field).read(context).value();
+        let typed = self.fields.typed(field, context);
         let texts = match field {
             Field::Label => &notebook.labels,
             Field::Note => &notebook.notes,
