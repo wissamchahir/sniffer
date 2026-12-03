@@ -1,7 +1,8 @@
 use super::{
     Addresses, Animation, Bar, Charts, Choice as _, Choices, Colorways, Details, Developer,
-    FirstRun, FontRole, Fonts, Order, OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar,
-    SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
+    FirstRun, FontRole, Fonts, Order, OwnAddresses, Reopen, Resize, Rows, Rules, Scrollbars,
+    Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
+    hidden_at_first,
 };
 use crate::details::Section;
 use crate::peers::Column;
@@ -48,6 +49,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         addresses: Addresses::Shown,
         own_addresses: OwnAddresses::Shown,
         developer: Developer::Off,
+        reopen: Reopen::InPlace,
         first_run: FirstRun::Unseen,
         hidden: hidden_at_first(),
         closed: BTreeSet::new(),
@@ -72,6 +74,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("addresses", "hidden"),
             ("own-addresses", "hidden"),
             ("developer", "on"),
+            ("reopen", "centered"),
             ("first-run", "seen"),
             ("wheel-text-size", "off"),
             ("details-group-network", "closed"),
@@ -96,6 +99,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             addresses: Addresses::Hidden,
             own_addresses: OwnAddresses::Hidden,
             developer: Developer::On,
+            reopen: Reopen::Centered,
             first_run: FirstRun::Seen,
             wheel: WheelText::Off,
             closed: BTreeSet::from([Section::Network, Section::History]),

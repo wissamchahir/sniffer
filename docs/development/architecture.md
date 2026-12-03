@@ -262,6 +262,9 @@ Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's addr
 A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.
 Developer holds the Developer mode switch, and Port mirroring, the setting that can break a capture, exists only while it's on, so no page, search or command reaches it otherwise, while the picker still offers it.
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
+Restore window position, on at first, opens the window at the position and size it had when it closed, and maximized or full screen if it was.
+The window keeps its last bounds from `observe_window_bounds` and saves them as window words when it's asked to close or the app quits, so a drag writes nothing.
+`resume::Placement` keeps the display's UUID, and a display that's gone, or one too small for the saved size, opens the window centered at that size in the same state.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
 Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages, what Copy row copies and the exported tables, through `wording::address`.
@@ -277,7 +280,7 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, Restore window position, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 The page, the selected list, the table's sort, the pinned columns, the filters and the Settings page are kept too, in `crates/window/src/resume.rs`.
 After each change the window compares them with what it last saved and writes only the words that changed, so no control has to save them itself.

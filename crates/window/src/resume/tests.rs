@@ -1,14 +1,19 @@
-use super::Resume;
+use super::{Opening, Placement, Resume};
 use crate::columns::Pin;
 use crate::filters::{Field, Filters};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::peers::{Column, Sort};
 use crate::settings::Category;
+use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, listed, save};
-use gpui::{SharedString, TestAppContext};
+use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, listed, open_on, save};
+use gpui::{
+    Entity, SharedString, Size, TestAppContext, VisualTestContext, WindowBounds, point, px, size,
+};
 use sniffer_engine::setting::WindowWord;
-use sniffer_engine::storage::{ListColor, ListName, SavedList, SettingValue};
-use sniffer_engine::testing::Scratch;
+use sniffer_engine::storage::{Edit, ListColor, ListName, SavedList, SettingValue};
+use sniffer_engine::testing::{Scratch, TestCapture};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -183,4 +188,173 @@ fn settings_opens_on_general_the_first_time(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
     click(window, "Settings");
     assert!(is_drawn(window, "Title General"));
+}
+
+fn words_of(shell: &Entity<Shell>, window: &mut VisualTestContext) -> BTreeMap<String, String> {
+    shell.update(window, |view, _| {
+        let choices = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices();
+        view.engine_mut().stop();
+        choices
+            .into_iter()
+            .filter(|(name, _)| name.text().starts_with("window") || name.text() == "reopen")
+            .map(|(name, value)| (name.text().to_owned(), value.text().to_owned()))
+            .collect()
+    })
+}
+
+fn display_word(window: &mut VisualTestContext) -> String {
+    window.update(|_, app| {
+        app.displays()
+            .first()
+            .and_then(|display| display.uuid().ok())
+            .map(|uuid| uuid.to_string())
+            .expect("the test display")
+    })
+}
+
+fn opened_size(window: &mut VisualTestContext) -> Size<f32> {
+    window.update(|drawn, _| {
+        let bounds = drawn.window_bounds().get_bounds();
+        size(f32::from(bounds.size.width), f32::from(bounds.size.height))
+    })
+}
+
+#[test]
+fn reads_a_placement_only_with_its_opening_its_origin_and_a_size() {
+    let first = Placement {
+        opening: Opening::Maximized,
+        display: WindowWord::parse("6f1a2b"),
+        origin: point(-120_i32, 40_i32),
+        size: size(1300, 800),
+    };
+    let words: BTreeMap<WindowWord, WindowWord> = first
+        .saved()
+        .into_iter()
+        .filter_map(|setting| match setting {
+            SettingValue::Window { name, value } => Some((name, value)),
+            SettingValue::Adapter(_)
+            | SettingValue::Device(_)
+            | SettingValue::Mirroring(_)
+            | SettingValue::LineTarget(_)
+            | SettingValue::Lookups(_)
+            | SettingValue::Alert { .. }
+            | SettingValue::Column { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        written(first.saved()),
+        [
+            ("window".to_owned(), "maximized".to_owned()),
+            ("window-left".to_owned(), "-120".to_owned()),
+            ("window-top".to_owned(), "40".to_owned()),
+            ("window-width".to_owned(), "1300".to_owned()),
+            ("window-height".to_owned(), "800".to_owned()),
+            ("window-display".to_owned(), "6f1a2b".to_owned()),
+        ]
+    );
+    assert_eq!(Placement::read(&words), Some(first));
+    let full = saved(&[
+        ("window", "full-screen"),
+        ("window-left", "0"),
+        ("window-top", "0"),
+        ("window-width", "1300"),
+        ("window-height", "800"),
+    ]);
+    assert_eq!(
+        Placement::read(&full),
+        Some(Placement {
+            opening: Opening::FullScreen,
+            display: None,
+            origin: point(0_i32, 0_i32),
+            size: size(1300, 800),
+        })
+    );
+    for broken in [
+        &[("window", "minimized")][..],
+        &[("window-height", "0")][..],
+        &[("window-left", "far")][..],
+        &[("window-width", "-1300")][..],
+    ] {
+        let mut damaged = full.clone();
+        damaged.extend(saved(broken));
+        assert_eq!(Placement::read(&damaged), None);
+    }
+}
+
+#[gpui::test]
+fn the_window_reopens_at_its_size_until_settings_turns_that_off(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    window.simulate_resize(size(px(1300.0), px(800.0)));
+    window.run_until_parked();
+    assert!(window.simulate_close());
+    window.run_until_parked();
+    let display = display_word(window);
+    let words = words_of(&shell, window);
+    assert_eq!(words.get("window").map(String::as_str), Some("windowed"));
+    assert_eq!(words.get("window-width").map(String::as_str), Some("1300"));
+    assert_eq!(words.get("window-height").map(String::as_str), Some("800"));
+    assert_eq!(words.get("window-display"), Some(&display));
+
+    let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(opened_size(again), size(1300.0, 800.0));
+    click(again, "Settings");
+    click(again, "Layout");
+    assert!(is_drawn(
+        again,
+        "Opens the window at the position and size it had when it closed, and maximized or full screen if it was."
+    ));
+    click(again, "Restore window position On");
+    assert!(is_drawn(again, "Restore window position Off"));
+    again.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    again.simulate_input("window position");
+    again.run_until_parked();
+    assert!(is_drawn(again, "Command Turn on Restore window position"));
+    again.simulate_keystrokes("escape");
+    again.run_until_parked();
+    again.simulate_resize(size(px(1200.0), px(700.0)));
+    again.run_until_parked();
+    assert!(again.simulate_close());
+    again.run_until_parked();
+    let later = words_of(&reopened, again);
+    assert_eq!(later.get("reopen").map(String::as_str), Some("centered"));
+    assert_eq!(later.get("window-width").map(String::as_str), Some("1300"));
+
+    let (_, last) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(opened_size(last), size(1440.0, 900.0));
+}
+
+#[gpui::test]
+fn a_full_screen_window_on_a_display_that_is_gone_opens_full_screen_centered(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let gone = Placement {
+        opening: Opening::FullScreen,
+        display: WindowWord::parse("0000"),
+        origin: point(4_000_i32, 4_000_i32),
+        size: size(1280, 720),
+    };
+    save(&shell, window, vec![Edit::Set(gone.saved())]);
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (_, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let (is_full_screen, bounds) =
+        again.update(|drawn, _| (drawn.is_fullscreen(), drawn.window_bounds()));
+    assert!(is_full_screen);
+    let WindowBounds::Windowed(shown) = bounds else {
+        panic!("the test window reports its bounds as windowed");
+    };
+    assert_eq!(
+        (f32::from(shown.size.width), f32::from(shown.size.height)),
+        (1280.0, 720.0)
+    );
+    assert_eq!(
+        (f32::from(shown.origin.x), f32::from(shown.origin.y)),
+        (320.0, 180.0)
+    );
 }

@@ -42,15 +42,19 @@ mod transfer;
 mod wording;
 
 use assets::Assets;
+use choices::{Choice as _, Reopen};
 use engine::{Engine, Launch};
 use gpui::{
     App, AppContext as _, Bounds, Result, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, px, size,
 };
 use gpui_component::{Root, TitleBar};
+use resume::Placement;
 use shell::Shell;
+use sniffer_engine::sniffer::Sniffer;
 #[cfg(any(not(windows), test))]
 use sniffer_engine::toast;
+use std::collections::BTreeMap;
 use std::env;
 
 fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
@@ -60,14 +64,27 @@ fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
     keymap::bind(app, keymap::Keymap::default());
     keymap::follow_layout(app);
     app.text_system().add_fonts(tokens::fonts())?;
-    let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
+    let saved = engine
+        .sniffer()
+        .map_or_else(BTreeMap::new, Sniffer::window_choices);
+    let placement = (Reopen::read(&saved) == Reopen::InPlace)
+        .then(|| Placement::read(&saved))
+        .flatten();
+    let (display_id, window_bounds) = placement.map_or_else(
+        || {
+            let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
+            (None, WindowBounds::Windowed(bounds))
+        },
+        |kept| kept.opened(app),
+    );
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(wording::NAME.into()),
             traffic_light_position: Some(point(px(14.0), px(15.0))),
             ..TitleBar::title_bar_options()
         }),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(window_bounds),
+        display_id,
         window_min_size: Some(size(px(1080.0), px(680.0))),
         ..TitleBar::window_options()
     };

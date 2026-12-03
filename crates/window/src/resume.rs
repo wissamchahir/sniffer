@@ -3,11 +3,14 @@ use crate::filters::{Field, Filters};
 use crate::peers::{Column, Sort};
 use crate::settings::Category;
 use crate::sidebar::Place;
-use gpui::SharedString;
+use gpui::{
+    App, Bounds, DisplayId, Pixels, Point, SharedString, Size, Window, WindowBounds, point, px,
+    size,
+};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::{SavedList, SettingValue};
 use std::collections::{BTreeMap, BTreeSet};
-use strum::VariantArray as _;
+use strum::VariantArray;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +26,12 @@ const UNSORTED: &str = "none";
 const ASCENDING: &str = "-ascending";
 const DESCENDING: &str = "-descending";
 const BETWEEN: &str = "-";
+const WINDOW: &str = "window";
+const WINDOW_DISPLAY: &str = "window-display";
+const WINDOW_LEFT: &str = "window-left";
+const WINDOW_TOP: &str = "window-top";
+const WINDOW_WIDTH: &str = "window-width";
+const WINDOW_HEIGHT: &str = "window-height";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
@@ -131,6 +140,139 @@ impl Resume {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum Opening {
+    Windowed,
+    Maximized,
+    FullScreen,
+}
+
+impl Opening {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Windowed => "windowed",
+            Self::Maximized => "maximized",
+            Self::FullScreen => "full-screen",
+        }
+    }
+
+    fn bounds(self, bounds: Bounds<Pixels>) -> WindowBounds {
+        match self {
+            Self::Windowed => WindowBounds::Windowed(bounds),
+            Self::Maximized => WindowBounds::Maximized(bounds),
+            Self::FullScreen => WindowBounds::Fullscreen(bounds),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Placement {
+    pub(crate) opening: Opening,
+    pub(crate) display: Option<WindowWord>,
+    pub(crate) origin: Point<i32>,
+    pub(crate) size: Size<u32>,
+}
+
+impl Placement {
+    pub(crate) fn of(window: &Window, app: &App) -> Self {
+        let bounds = window.window_bounds();
+        let opening = match bounds {
+            WindowBounds::Fullscreen(_) => Opening::FullScreen,
+            WindowBounds::Maximized(_) => Opening::Maximized,
+            WindowBounds::Windowed(_) if window.is_maximized() => Opening::Maximized,
+            WindowBounds::Windowed(_) => Opening::Windowed,
+        };
+        let restored = bounds.get_bounds();
+        Self {
+            opening,
+            display: window
+                .display(app)
+                .and_then(|display| display.uuid().ok())
+                .and_then(|uuid| WindowWord::parse(&uuid.to_string())),
+            origin: point(whole(restored.origin.x), whole(restored.origin.y)),
+            size: size(
+                whole(restored.size.width).unsigned_abs(),
+                whole(restored.size.height).unsigned_abs(),
+            ),
+        }
+    }
+
+    pub(crate) fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Option<Self> {
+        let value = |wanted: &str| {
+            saved
+                .iter()
+                .find(|(name, _)| name.text() == wanted)
+                .map(|(_, found)| found)
+        };
+        let number = |wanted: &str| value(wanted)?.text().parse::<i32>().ok();
+        let length = |wanted: &str| {
+            value(wanted)?
+                .text()
+                .parse::<u32>()
+                .ok()
+                .filter(|&length| length > 0)
+        };
+        let opening = value(WINDOW).and_then(|word| {
+            Opening::VARIANTS
+                .iter()
+                .copied()
+                .find(|opening| opening.word() == word.text())
+        })?;
+        Some(Self {
+            opening,
+            display: value(WINDOW_DISPLAY).cloned(),
+            origin: point(number(WINDOW_LEFT)?, number(WINDOW_TOP)?),
+            size: size(length(WINDOW_WIDTH)?, length(WINDOW_HEIGHT)?),
+        })
+    }
+
+    pub(crate) fn saved(&self) -> Vec<SettingValue> {
+        let display = self
+            .display
+            .as_ref()
+            .map(|word| (WINDOW_DISPLAY, word.text().to_owned()));
+        [
+            (WINDOW, self.opening.word().to_owned()),
+            (WINDOW_LEFT, self.origin.x.to_string()),
+            (WINDOW_TOP, self.origin.y.to_string()),
+            (WINDOW_WIDTH, self.size.width.to_string()),
+            (WINDOW_HEIGHT, self.size.height.to_string()),
+        ]
+        .into_iter()
+        .chain(display)
+        .filter_map(|(name, value)| {
+            Some(SettingValue::Window {
+                name: WindowWord::parse(name)?,
+                value: WindowWord::parse(&value)?,
+            })
+        })
+        .collect()
+    }
+
+    pub(crate) fn opened(&self, app: &App) -> (Option<DisplayId>, WindowBounds) {
+        let size = size(pixels(self.size.width), pixels(self.size.height));
+        let screen = app.displays().into_iter().find(|display| {
+            let bounds = display.bounds();
+            self.display.as_ref().is_some_and(|word| {
+                display
+                    .uuid()
+                    .is_ok_and(|uuid| uuid.to_string() == word.text())
+            }) && size.width <= bounds.size.width
+                && size.height <= bounds.size.height
+        });
+        match screen {
+            Some(display) => (
+                Some(display.id()),
+                self.opening.bounds(Bounds::new(
+                    point(pixels(self.origin.x), pixels(self.origin.y)),
+                    size,
+                )),
+            ),
+            None => (None, self.opening.bounds(Bounds::centered(None, size, app))),
+        }
+    }
+}
+
 fn place_word(place: &Place) -> String {
     let word = match place {
         Place::Everyone | Place::Settings => "everyone",
@@ -193,4 +335,22 @@ fn filter_values(word: &str) -> Option<Vec<String>> {
         return None;
     }
     word.split(BETWEEN).map(unhex).collect()
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a window's edge in whole pixels sits far inside an i32, and a float past it saturates"
+)]
+fn whole(length: Pixels) -> i32 {
+    f32::from(length).round() as i32
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "a window's edge in whole pixels is far below the 2 to the 24 that an f32 holds exactly"
+)]
+fn pixels(length: impl Into<i64>) -> Pixels {
+    px(length.into() as f32)
 }

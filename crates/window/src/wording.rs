@@ -155,6 +155,8 @@ pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
 pub(crate) const DETAILS: &str = "Details";
 pub(crate) const DETAILS_DOES: &str =
     "Shows a peer\u{2019}s details to the right of the table or below it.";
+pub(crate) const REOPEN: &str = "Restore window position";
+pub(crate) const REOPEN_DOES: &str = "Opens the window at the position and size it had when it closed, and maximized or full screen if it was.";
 pub(crate) const CHARTS: &str = "Charts";
 pub(crate) const CHARTS_DOES: &str = "Shows the packets, players and ping charts above the table.";
 pub(crate) const RESET_LAYOUT: &str = "Reset layout";
@@ -1131,6 +1133,13 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Sidebar => &["navigation", "sessions", "pages", "panel"],
         Key::Details => &["inspector", "pane", "right", "below", "bottom", "info"],
         Key::Charts => &["graphs", "packets", "players", "ping", "plots"],
+        Key::Reopen => &[
+            "window position",
+            "maximized",
+            "full screen",
+            "monitor",
+            "display",
+        ],
         Key::ResetLayout => &["restore", "defaults", "default layout"],
         Key::Rows => &["density", "compact", "comfortable", "row height", "spacing"],
         Key::WheelText => &["zoom", "scroll", "font size", "magnify", "pinch"],

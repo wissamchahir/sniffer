@@ -1,7 +1,8 @@
 use crate::assets::Icon;
 use crate::choices::{
     Addresses, Animation, Bar, Charts, Choices, Colorways, Details, Developer, FontRole,
-    OwnAddresses, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
+    OwnAddresses, Reopen, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme,
+    WheelText,
 };
 use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
 use crate::parts;
@@ -131,6 +132,7 @@ pub(crate) enum Key {
     Sidebar,
     Details,
     Charts,
+    Reopen,
     ResetLayout,
     Rows,
     WheelText,
@@ -172,6 +174,7 @@ impl Key {
             | Self::Sidebar
             | Self::Details
             | Self::Charts
+            | Self::Reopen
             | Self::ResetLayout
             | Self::Rows
             | Self::WheelText
@@ -203,7 +206,9 @@ impl Key {
             }
             Self::Theme | Self::Colorway(_) | Self::Font(_) => Category::Appearance,
             Self::Animation | Self::Bar | Self::Rules | Self::Scrollbars => Category::Interface,
-            Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
+            Self::Sidebar | Self::Details | Self::Charts | Self::Reopen | Self::ResetLayout => {
+                Category::Layout
+            }
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
                 Category::Table
             }
@@ -266,6 +271,7 @@ pub(crate) enum Change {
     Sidebar(Sidebar),
     Details(Details),
     Charts(Charts),
+    Reopen(Reopen),
     ResetLayout,
     LineTarget(IpAddr),
     Sources(SourceLines),
@@ -548,6 +554,15 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             segments(&charts),
         ),
         entry(
+            Key::Reopen,
+            wording::REOPEN,
+            wording::REOPEN_DOES,
+            Control::Switch(
+                choices.reopen == Reopen::InPlace,
+                Change::Reopen(choices.reopen.other()),
+            ),
+        ),
+        entry(
             Key::ResetLayout,
             wording::RESET_LAYOUT,
             wording::RESET_LAYOUT_DOES,
@@ -800,6 +815,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
             Change::Details(first.details),
         ),
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
+        Key::Reopen => differs(choices.reopen != first.reopen, Change::Reopen(first.reopen)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
         Key::Font(role) => differs(choices.fonts.of(role).is_some(), Change::Font(role, None)),

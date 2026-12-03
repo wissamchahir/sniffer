@@ -2,8 +2,8 @@ use crate::assets::Icon;
 use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Resize, Rules,
-    Sidebar, Toward, WheelText, column_saved, section_saved,
+    self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Reopen,
+    Resize, Rules, Sidebar, Toward, WheelText, column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, Field, Fields, Section};
@@ -22,7 +22,7 @@ use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
 use crate::picker::{self, Act, Pick, Picker};
-use crate::resume::Resume;
+use crate::resume::{Placement, Resume};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
@@ -135,6 +135,7 @@ pub(crate) struct Shell {
     trail: Trail,
     first_run: Option<first_run::Step>,
     kept: Resume,
+    placement: Placement,
 }
 
 impl Shell {
@@ -150,7 +151,20 @@ impl Shell {
             .observe_window_activation(window, Self::follow_motion)
             .detach();
         context
-            .on_app_quit(|shell, _| {
+            .observe_window_bounds(window, |shell, bounds_window, shell_context| {
+                shell.placement = Placement::of(bounds_window, shell_context);
+            })
+            .detach();
+        let closing = context.weak_entity();
+        window.on_window_should_close(context, move |_, application| {
+            let _kept = closing.update(application, |shell, shell_context| {
+                shell.keep_placement(shell_context);
+            });
+            true
+        });
+        context
+            .on_app_quit(|shell, shell_context| {
+                shell.keep_placement(shell_context);
                 shell.engine.stop();
                 async {}
             })
@@ -357,6 +371,7 @@ impl Shell {
             trail: Trail::default(),
             first_run: opening,
             kept,
+            placement: Placement::of(window, context),
         };
         shell.choose(shell.kept.place.clone(), context);
         shell.restyle(context);
@@ -387,6 +402,12 @@ impl Shell {
         let changes = now.changed_since(&self.kept);
         self.kept = now;
         self.submit(Edit::Set(changes), context);
+    }
+
+    fn keep_placement(&self, context: &Context<'_, Self>) {
+        if self.choices.reopen == Reopen::InPlace && self.engine.notebook().is_ok() {
+            self.submit(Edit::Set(self.placement.saved()), context);
+        }
     }
 
     pub(crate) fn go_to_step(&mut self, step: first_run::Step, context: &mut Context<'_, Self>) {
@@ -1585,6 +1606,10 @@ impl Shell {
             Change::Rules(rules) => {
                 self.choices.rules = rules;
                 rules.saved()
+            }
+            Change::Reopen(reopen) => {
+                self.choices.reopen = reopen;
+                reopen.saved()
             }
             Change::Scrollbars(scrollbars) => {
                 self.choices.scrollbars = scrollbars;

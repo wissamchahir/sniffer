@@ -559,6 +559,33 @@ impl Choice for OwnAddresses {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Reopen {
+    #[default]
+    InPlace,
+    Centered,
+}
+
+impl Reopen {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::InPlace => Self::Centered,
+            Self::Centered => Self::InPlace,
+        }
+    }
+}
+
+impl Choice for Reopen {
+    const NAME: &'static str = "reopen";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::InPlace => "in-place",
+            Self::Centered => "centered",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum FirstRun {
     #[default]
     Unseen,
@@ -622,6 +649,7 @@ pub(crate) struct Choices {
     pub(crate) addresses: Addresses,
     pub(crate) own_addresses: OwnAddresses,
     pub(crate) developer: Developer,
+    pub(crate) reopen: Reopen,
     pub(crate) first_run: FirstRun,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) closed: BTreeSet<Section>,
@@ -669,6 +697,7 @@ impl Choices {
             addresses: Addresses::read(saved),
             own_addresses: OwnAddresses::read(saved),
             developer: Developer::read(saved),
+            reopen: Reopen::read(saved),
             first_run: FirstRun::read(saved),
             hidden,
             closed: Section::VARIANTS
