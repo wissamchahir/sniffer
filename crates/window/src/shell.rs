@@ -1514,8 +1514,22 @@ impl Shell {
         }
         if let Some(Overlay::Picker(_) | Overlay::Filter(_)) = &self.overlay {
             let is_bare = !keystroke.modifiers.modified();
+            let is_empty = self.filter_search.read(context).value().is_empty();
             match (key, &self.overlay) {
                 ("escape", _) if is_bare => self.close_picker(window, context),
+                (
+                    "left",
+                    Some(Overlay::Filter(FilterMenu {
+                        field: Some(field), ..
+                    })),
+                ) if is_bare && is_empty => {
+                    self.back_to_filters(*field, window, context);
+                }
+                ("right", Some(Overlay::Filter(menu)))
+                    if is_bare && is_empty && menu.field.is_none() =>
+                {
+                    self.act_on_filter(*menu, window, context);
+                }
                 ("enter", Some(Overlay::Filter(menu))) if is_bare => {
                     self.act_on_filter(*menu, window, context);
                 }
@@ -2672,6 +2686,24 @@ impl Shell {
             input.focus(window, input_context);
         });
         context.notify();
+    }
+
+    pub(crate) fn back_to_filters(
+        &mut self,
+        field: filters::Field,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.open_filter(None, window, context);
+        let filters::Listed::Fields(fields) = self.filter_offered(FilterMenu::at(None), context)
+        else {
+            return;
+        };
+        if let Some(at) = fields.iter().position(|offered| *offered == field)
+            && let Some(Overlay::Filter(menu)) = &mut self.overlay
+        {
+            menu.highlighted = at;
+        }
     }
 
     fn filter_offered(&self, menu: FilterMenu, context: &App) -> filters::Listed {

@@ -191,6 +191,7 @@ Values chosen in one field match any of them, and different fields must all matc
 Clicking a value shows only that value, and its checkbox adds it to the values already chosen or takes it away.
 The menu opens with its Search filters field focused, so typing narrows the fields or the values at once, ignoring case.
 The arrow keys move the highlight, Return opens the highlighted field or shows only the highlighted value, and Escape closes the menu.
+While the search field is empty, Right opens the highlighted field, and Left or the field's heading goes back to the fields with that field highlighted.
 Each field in use shows as a chip under the header, and Clear filters removes them all, while the sidebar's counts stay whole.
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.

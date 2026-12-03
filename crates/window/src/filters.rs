@@ -378,8 +378,8 @@ fn values(
         .border_color(tokens.rule)
         .child(Icon::ChevronLeft.draw(tokens.muted, chevron_side))
         .child(div().font_weight(FontWeight::MEDIUM).child(name))
-        .on_click(context.listener(|shell, _, window, shell_context| {
-            shell.open_filter(None, window, shell_context);
+        .on_click(context.listener(move |shell, _, window, shell_context| {
+            shell.back_to_filters(field, window, shell_context);
         }));
     let rows =
         counted

@@ -168,3 +168,33 @@ fn the_filter_menu_takes_typing_moves_its_highlight_and_picks_with_enter(app: &m
     window.run_until_parked();
     assert!(!is_drawn(window, "Field Search filters"));
 }
+
+#[gpui::test]
+fn right_opens_a_filter_field_and_left_goes_back_to_that_field(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[GOOGLE, QUAD, GOOGLE_V6])),
+        3,
+    );
+    window.simulate_keystrokes(Keys::Filter.binding(System::CURRENT));
+    window.simulate_keystrokes("down right");
+    window.run_until_parked();
+    assert!(is_drawn(window, "back Network"));
+    window.simulate_input("q");
+    window.simulate_keystrokes("left");
+    window.run_until_parked();
+    assert!(
+        is_drawn(window, "back Network"),
+        "left moves the caret in typed text"
+    );
+    window.simulate_keystrokes("right backspace left");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "back Network"));
+    assert!(is_drawn(window, "Highlighted Network"));
+    window.simulate_keystrokes("down right");
+    window.run_until_parked();
+    assert!(is_drawn(window, "back IP type"));
+    click(window, "back IP type");
+    assert!(is_drawn(window, "Highlighted IP type"));
+}
