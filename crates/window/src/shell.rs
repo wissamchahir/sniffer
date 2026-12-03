@@ -1503,7 +1503,7 @@ impl Shell {
 
     pub(crate) fn start_thumb(&mut self, x: f32, window: &Window, context: &mut Context<'_, Self>) {
         let layout = self.layout(window);
-        self.pins.start_thumb(x, &layout);
+        self.pins.start_thumb(x - self.table_left(), &layout);
         context.notify();
     }
 

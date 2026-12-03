@@ -432,3 +432,16 @@ fn dragging_a_heading_edge_resizes_its_column_between_48_and_600_pixels_and_keep
     drag_by(window, "edge Label", 700.0);
     assert!((wide(window, "heading Label") - 600.0).abs() < 0.5);
 }
+
+#[gpui::test]
+fn dragging_the_scroll_thumb_moves_the_columns_with_the_pointer(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    let before = left(window, "heading Network");
+    drag_by(window, "across", 4.0);
+    let moved = before - left(window, "heading Network");
+    assert!(moved > 0.0, "the columns scroll");
+    assert!(
+        moved < 40.0,
+        "the columns scroll only as far as the pointer moved"
+    );
+}
