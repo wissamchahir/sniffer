@@ -258,8 +258,7 @@ pub(crate) const NO_LIST: &str = "No list";
 pub(crate) const FILTER: &str = "Filter";
 pub(crate) const BACK_TO_FILTERS: &str = "Back to all filters";
 pub(crate) const CLEAR_FILTERS: &str = "Clear filters";
-pub(crate) const NO_FILTER_MATCH: &str = "No one matches the filters";
-pub(crate) const HOW_TO_CLEAR_FILTERS: &str = "To see everyone in this view, select Clear filters.";
+pub(crate) const NO_FILTER_MATCH: &str = "No one in this view matches the filters.";
 
 pub(crate) const COLUMNS: &str = "Columns";
 pub(crate) const COLUMNS_DOES: &str = "Shows or hides the columns of the peer table.";

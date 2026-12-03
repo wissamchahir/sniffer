@@ -119,14 +119,14 @@ fn filters_that_match_no_one_say_how_to_see_everyone(app: &mut TestAppContext) {
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     assert_eq!(shown(window), [false, false, false]);
-    assert!(is_drawn(window, "No one matches the filters"));
-    assert!(is_drawn(
-        window,
-        "To see everyone in this view, select Clear filters."
-    ));
+    assert!(is_drawn(window, "No one in this view matches the filters."));
     assert!(!is_drawn(window, "Ready to capture"));
-    click(window, "Clear filters");
+    click(window, "Action Clear filters");
     assert_eq!(shown(window), [true, true, true]);
+    assert!(!is_drawn(
+        window,
+        "No one in this view matches the filters."
+    ));
 }
 
 #[gpui::test]

@@ -21,6 +21,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) icon_side: f32,
     pub(crate) start: Option<AnyElement>,
     pub(crate) add_from_session: Option<AnyElement>,
+    pub(crate) clear_filters: Option<AnyElement>,
 }
 
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
@@ -33,10 +34,7 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
         && shown.unstarted.is_none();
     let is_empty_list = matches!(place, Place::List(_)) && shown.query.is_empty();
     let empty = if shown.has_filters {
-        Some((
-            wording::NO_FILTER_MATCH.into(),
-            wording::HOW_TO_CLEAR_FILTERS.into(),
-        ))
+        None
     } else if shown.query.is_empty() {
         empty_state(place, shown.unstarted)
     } else {
@@ -105,6 +103,21 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
         )
         .children(shown.chips)
         .children(table)
+        .when(shown.has_filters && !has_table, |panel| {
+            panel.child(
+                empty_place()
+                    .child(
+                        div()
+                            .debug_selector(|| wording::NO_FILTER_MATCH.to_owned())
+                            .child(wording::NO_FILTER_MATCH),
+                    )
+                    .children(shown.clear_filters.map(|clear| {
+                        div()
+                            .debug_selector(|| format!("Action {}", wording::CLEAR_FILTERS))
+                            .child(clear)
+                    })),
+            )
+        })
         .children(empty.filter(|_| !has_table).map(|(title, steps)| {
             empty_note(title, steps, tokens)
                 .children(shown.start.filter(|_| is_ready).map(|start| {
@@ -116,8 +129,7 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
         }))
 }
 
-pub(crate) fn empty_note(title: SharedString, steps: SharedString, tokens: Tokens) -> Div {
-    let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+fn empty_place() -> Div {
     div()
         .flex()
         .flex_col()
@@ -127,6 +139,11 @@ pub(crate) fn empty_note(title: SharedString, steps: SharedString, tokens: Token
         .gap(px(tokens::GAP))
         .p(px(tokens::EMPTY_INSET))
         .text_center()
+}
+
+pub(crate) fn empty_note(title: SharedString, steps: SharedString, tokens: Tokens) -> Div {
+    let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+    empty_place()
         .child(
             div()
                 .debug_selector(|| title_selector)

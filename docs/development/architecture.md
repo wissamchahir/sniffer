@@ -173,6 +173,7 @@ Clicking a value shows only that value, and its checkbox adds it to the values a
 The menu opens with its Search filters field focused, so typing narrows the fields or the values at once, ignoring case.
 The arrow keys move the highlight, Return opens the highlighted field or shows only the highlighted value, and Escape closes the menu.
 Each field in use shows as a chip under the header, and Clear filters removes them all, while the sidebar's counts stay whole.
+When the filters leave no one, the table says so in one line and offers Clear filters under it.
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.

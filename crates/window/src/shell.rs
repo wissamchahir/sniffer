@@ -3751,6 +3751,19 @@ impl Render for Shell {
                                         .into_any_element()
                                     }),
                                 add_from_session: self.add_from_session(tokens, context),
+                                clear_filters: Some(
+                                    parts::named_button(
+                                        ElementId::Name("clear-filters-empty".into()),
+                                        wording::CLEAR_FILTERS.into(),
+                                        wording::CLEAR_FILTERS.into(),
+                                        tokens,
+                                    )
+                                    .px(px(tokens::GAP))
+                                    .on_click(context.listener(|shell, _, _, shell_context| {
+                                        shell.clear_filter(None, shell_context);
+                                    }))
+                                    .into_any_element(),
+                                ),
                             },
                             self.table(window, tokens, context),
                             tokens,
