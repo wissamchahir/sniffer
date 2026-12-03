@@ -199,6 +199,10 @@ fn stamps_each_echo_with_the_capture_second_so_a_pause_adds_none() {
         sniffer.pause(),
         Waited::Ready(PauseAnswer::Paused(_))
     ));
+    assert_eq!(
+        sniffer.ready(&[Need::Settled(None)], None, &|| false),
+        Readiness::Ready
+    );
     clock.advance(PAUSE);
     assert_eq!(sniffer.charts().packets.last, heard);
     assert!(matches!(
