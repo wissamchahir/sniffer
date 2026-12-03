@@ -116,6 +116,7 @@ Each section's heading opens or closes it, and the window keeps each closed sect
 Right-clicking a fact's value opens a menu whose Copy copies that value, with a hidden hostname copied as it is, as Copy address does.
 The note is a `Textarea` that grows with its text, and Return saves it while Shift+Return starts a new line.
 The details' More actions button opens the row menu for the peer they show, as the prototype's does.
+Each row menu entry that has a key shows it, as the palette writes it.
 Command+C or Ctrl+C copies the selected row's address through a binding in the window's own key context, so a text field with selected text copies that text first, because GPUI ranks a binding without a context as the deepest.
 A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
 A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.

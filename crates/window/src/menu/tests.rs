@@ -8,14 +8,25 @@ use sniffer_engine::testing::Scratch;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::keymap::Keys;
+use crate::keymap::{Choice, Combination, Keys};
 use crate::palette::System;
+use crate::settings::Change;
 use crate::shell::Shell;
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const AWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
 const QUAD: &str = "Address of 9.9.9.9: 9.9.9.9";
+const COPY_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Copy address \u{2318}C"
+} else {
+    "Keys Copy address Ctrl+C"
+};
+const LABEL_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Label \u{21E7}\u{2318}L"
+} else {
+    "Keys Label Ctrl+Shift+L"
+};
 const DOCUMENTATION: &str = "Address of 203.0.113.9: 203.0.113.9";
 
 fn right_click(window: &mut VisualTestContext, text: &'static str) {
@@ -57,6 +68,7 @@ fn a_session_row_menu_offers_each_action(app: &mut TestAppContext) {
     ] {
         assert!(is_drawn(window, entry), "{entry} is drawn");
     }
+    assert!(is_drawn(window, COPY_KEYS), "an entry shows its key");
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     assert!(
@@ -372,4 +384,26 @@ fn the_shortcuts_work_after_a_menu_choice(app: &mut TestAppContext) {
     window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
     window.run_until_parked();
     assert!(is_drawn(window, "Command Copy address"));
+}
+
+#[gpui::test]
+fn the_row_menu_shows_a_key_set_for_an_entry(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    assert!(is_drawn(window, "Menu Label"));
+    assert!(!is_drawn(window, LABEL_KEYS), "Label has no key at first");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    let label_keys = if cfg!(target_os = "macos") {
+        "cmd-shift-l"
+    } else {
+        "ctrl-shift-l"
+    };
+    let chosen = Combination::parse(label_keys).expect("a key GPUI reads");
+    shell.update_in(window, |view, drawn, view_context| {
+        let change = Change::Shortcut(Keys::Label, Some(Choice::Changed(chosen)));
+        view.change_setting(change, drawn, view_context);
+    });
+    right_click(window, ROW);
+    assert!(is_drawn(window, LABEL_KEYS));
 }

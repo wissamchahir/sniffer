@@ -2,6 +2,7 @@ use crate::choices::Addresses;
 use crate::details::Fact;
 use crate::filters::Field;
 use crate::keymap::Keys;
+use crate::palette::Command;
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
@@ -46,11 +47,13 @@ pub(crate) fn layer(
 ) -> AnyElement {
     let entries = choices.into_iter().zip(0_u64..).map(|(choice, order)| {
         let text = wording::choice(&choice);
-        entry(text, order, tokens).on_click(context.listener(
-            move |shell, _, window, shell_context| {
-                shell.choose_from_menu(menu, &choice, window, shell_context);
-            },
-        ))
+        let line = match Command::Row(choice.clone()).keys() {
+            Some(keys) => keyed_entry(text, keys, (order, tokens), context),
+            None => entry(text, order, tokens),
+        };
+        line.on_click(context.listener(move |shell, _, window, shell_context| {
+            shell.choose_from_menu(menu, &choice, window, shell_context);
+        }))
     });
     popover(
         menu.position,
