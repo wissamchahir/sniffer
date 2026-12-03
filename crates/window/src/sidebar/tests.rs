@@ -319,6 +319,12 @@ fn double_clicking_a_list_renames_it_in_place(app: &mut TestAppContext) {
     assert!(!is_drawn(window, "Field List name"));
     assert_eq!(list_names(&shell, window), ["Mates", "Crew"]);
     double_click(window, "Crew");
+    click(window, "Field List name");
+    assert!(
+        is_drawn(window, "Field List name"),
+        "a click in the field keeps it"
+    );
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("Rivals");
     click(window, "Joined");
     refresh(&shell, window);

@@ -520,6 +520,7 @@ fn item(
         .is_cut(&name, window)
     };
     let refusal = renamed.and_then(|renaming| renaming.refusal.clone());
+    let is_renamed = renamed.is_some();
     let row = div()
         .id(ElementId::NamedInteger("place".into(), order))
         .debug_selector(|| selector)
@@ -580,7 +581,7 @@ fn item(
                 },
             )
         })
-        .when_some(list, |item, target| {
+        .when_some(list.filter(|_| !is_renamed), |item, target| {
             let onto = target.clone();
             let lifted = MovedList(target.clone());
             item.drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
@@ -602,19 +603,21 @@ fn item(
                     })
                 })
         })
-        .on_click(context.listener(
-            move |shell, event: &ClickEvent, click_window, shell_context| match (
-                &place,
-                event.click_count(),
-            ) {
-                (Place::List(text), 2) => {
-                    if let Ok(renamed_list) = ListName::parse(text) {
-                        shell.rename_in_place(renamed_list, click_window, shell_context);
+        .when(!is_renamed, |item| {
+            item.on_click(context.listener(
+                move |shell, event: &ClickEvent, click_window, shell_context| match (
+                    &place,
+                    event.click_count(),
+                ) {
+                    (Place::List(text), 2) => {
+                        if let Ok(renamed_list) = ListName::parse(text) {
+                            shell.rename_in_place(renamed_list, click_window, shell_context);
+                        }
                     }
-                }
-                _ => shell.choose(place.clone(), shell_context),
-            },
-        ));
+                    _ => shell.choose(place.clone(), shell_context),
+                },
+            ))
+        });
     match refusal {
         Some(text) => {
             let refused = format!("Refused {text}");
