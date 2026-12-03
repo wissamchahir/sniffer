@@ -4,6 +4,7 @@ pub mod analysis;
 #[cfg(windows)]
 pub mod apartment;
 pub mod arp;
+pub mod badge;
 pub mod block;
 mod cache;
 pub mod capture;
