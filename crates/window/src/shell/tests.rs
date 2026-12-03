@@ -569,3 +569,32 @@ fn back_and_forward_step_through_the_peers_and_pages_looked_at(app: &mut TestApp
     press(window, Keys::Forward);
     assert_eq!(at(window), (Place::Everyone, Some(google)));
 }
+
+#[gpui::test]
+fn the_palette_switches_to_comfortable_rows_and_back(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[peer])), 1);
+    let run = |shown: &mut VisualTestContext, name: &str| {
+        shown.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+        shown.simulate_input(name);
+        shown.simulate_keystrokes("enter");
+        shown.run_until_parked();
+    };
+    let compact = row_height(window);
+    run(window, "Set Rows to Comfortable");
+    assert!(row_height(window) > compact);
+    let saved = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+    });
+    assert!(
+        saved
+            .iter()
+            .any(|(name, value)| name.text() == "rows" && value.text() == "comfortable")
+    );
+    run(window, "Set Rows to Compact");
+    assert!((row_height(window) - compact).abs() < 0.5);
+}
