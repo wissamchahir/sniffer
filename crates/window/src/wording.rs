@@ -9,7 +9,7 @@ use crate::palette::Command;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
-use crate::settings::{Category, Key};
+use crate::settings::{Category, Key, Lookup};
 use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Format, Outcome, Unread};
@@ -809,6 +809,7 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Capture => "Capture",
         Category::Alerts => "Alerts",
         Category::Rules => "Hide rules",
+        Category::Privacy => "Privacy",
         Category::Data => "Data",
         Category::Shortcuts => "Shortcuts",
     }
@@ -816,6 +817,35 @@ pub(crate) fn category(category: Category) -> &'static str {
 
 pub(crate) fn reset_setting(name: &str) -> String {
     format!("Reset {name}")
+}
+
+pub(crate) fn lookup(lookup: Lookup) -> &'static str {
+    match lookup {
+        Lookup::Rdap => "RDAP",
+        Lookup::ReverseDns => "Reverse DNS",
+        Lookup::Ping => "Ping",
+    }
+}
+
+pub(crate) fn lookup_does(lookup: Lookup) -> &'static str {
+    match lookup {
+        Lookup::Rdap => {
+            "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address over HTTPS to the registry that IANA lists for it."
+        }
+        Lookup::ReverseDns => {
+            "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address to the DNS server that Windows uses."
+        }
+        Lookup::Ping => {
+            "Runs only when you run sniffer ping or sniffer traceroute. It sends ICMP echoes to the address you give."
+        }
+    }
+}
+
+pub(crate) fn lookup_runs(lookup: Lookup, is_lookups_enabled: bool) -> &'static str {
+    match lookup {
+        Lookup::Rdap | Lookup::ReverseDns => switch(is_lookups_enabled),
+        Lookup::Ping => "When asked",
+    }
 }
 
 pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
@@ -877,6 +907,9 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             &["notification", "notify", "packet loss", "lag", "disconnect"]
         }
         Key::Rule(_) => &["hide rule", "ignore"],
+        Key::Lookup(Lookup::Rdap) => &["whois", "registry", "connection", "telemetry", "sends"],
+        Key::Lookup(Lookup::ReverseDns) => &["hostname", "ptr", "dns", "connection", "sends"],
+        Key::Lookup(Lookup::Ping) => &["icmp", "echo", "traceroute", "connection", "sends"],
         Key::Import => &["restore", "backup", "json", "notebook", "file"],
         Key::Export => &["backup", "json", "notebook", "file", "save"],
         Key::ExportTable(_) => &["csv", "json", "spreadsheet", "save", "file"],

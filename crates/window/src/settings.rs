@@ -46,6 +46,7 @@ pub(crate) enum Category {
     Capture,
     Alerts,
     Rules,
+    Privacy,
     Data,
     Shortcuts,
 }
@@ -60,6 +61,7 @@ impl Category {
             Self::Capture => Icon::Radar,
             Self::Alerts => Icon::Bell,
             Self::Rules => Icon::EyeOff,
+            Self::Privacy => Icon::Eye,
             Self::Data => Icon::Data,
             Self::Shortcuts => Icon::Command,
         }
@@ -94,6 +96,7 @@ pub(crate) enum Key {
     LineTarget,
     Alert(AlertKind),
     Rule(RuleId),
+    Lookup(Lookup),
     Import,
     Export,
     ExportTable(Format),
@@ -110,10 +113,18 @@ impl Key {
             Self::Mirroring | Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
             Self::Alert(_) => Category::Alerts,
             Self::Rule(_) => Category::Rules,
+            Self::Lookup(_) => Category::Privacy,
             Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
             Self::Shortcut(_) => Category::Shortcuts,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum Lookup {
+    Rdap,
+    ReverseDns,
+    Ping,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,6 +409,14 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Rule(rule.clone()),
         )
     }));
+    all.extend(Lookup::VARIANTS.iter().map(|&lookup| {
+        entry(
+            Key::Lookup(lookup),
+            wording::lookup(lookup),
+            wording::lookup_does(lookup),
+            Control::Value(wording::lookup_runs(lookup, facts.is_lookups_enabled).to_owned()),
+        )
+    }));
     all.extend([
         entry(
             Key::Import,
@@ -494,6 +513,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         | Key::Npcap
         | Key::Access
         | Key::Rule(_)
+        | Key::Lookup(_)
         | Key::Import
         | Key::Export
         | Key::ExportTable(_)

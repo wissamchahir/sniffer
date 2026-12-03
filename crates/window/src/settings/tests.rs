@@ -84,7 +84,7 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
 }
 
 #[test]
-fn a_search_finds_a_setting_by_its_synonyms_or_an_old_name() {
+fn a_search_finds_a_setting_by_its_synonyms() {
     let all = entries(&Facts::default());
     let names = |query: &str| -> Vec<String> {
         found(all.clone(), Category::Data, query)
@@ -94,7 +94,7 @@ fn a_search_finds_a_setting_by_its_synonyms_or_an_old_name() {
     };
     assert_eq!(names("night"), ["Theme"]);
     assert_eq!(names("accent"), ["Color"]);
-    assert_eq!(names("whois"), ["Look up peers"]);
+    assert_eq!(names("whois"), ["Look up peers", "RDAP"]);
     assert_eq!(names("STREAMING"), ["Hide addresses"]);
     assert_eq!(names("packet loss"), ["Line loss"]);
     assert_eq!(names("density"), ["Rows"]);
@@ -416,6 +416,36 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
         assert!(sniffer.is_lookups_enabled());
         assert_eq!(sniffer.line_target(), IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
     });
+}
+
+#[gpui::test]
+fn privacy_lists_each_lookup_that_sends_a_peer_address_with_when_it_runs(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Privacy");
+    assert!(is_drawn(window, "Title Privacy"));
+    assert!(is_drawn(window, "RDAP On"));
+    assert!(is_drawn(
+        window,
+        "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address over HTTPS to the registry that IANA lists for it."
+    ));
+    assert!(is_drawn(window, "Reverse DNS On"));
+    assert!(is_drawn(
+        window,
+        "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address to the DNS server that Windows uses."
+    ));
+    assert!(is_drawn(window, "Ping When asked"));
+    assert!(is_drawn(
+        window,
+        "Runs only when you run sniffer ping or sniffer traceroute. It sends ICMP echoes to the address you give."
+    ));
+    click(window, "General");
+    click(window, "Look up peers On");
+    click(window, "Privacy");
+    assert!(is_drawn(window, "RDAP Off"));
+    assert!(is_drawn(window, "Reverse DNS Off"));
+    assert!(is_drawn(window, "Ping When asked"));
 }
 
 #[gpui::test]
