@@ -1,4 +1,5 @@
 mod action;
+mod question;
 
 use crate::assets::Icon;
 use crate::choices::{Addresses, Charts, Details, Sidebar};
@@ -11,7 +12,7 @@ use crate::transfer::Format;
 use crate::wording;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem, Modifiers,
-    MouseButton, Role, ScrollHandle, deferred, div, prelude::*, px,
+    MouseButton, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
@@ -22,6 +23,7 @@ pub(crate) use action::{
     ListPrevious, MoveDetails, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleAddresses,
     ToggleCapture, ToggleCharts, ToggleSidebar,
 };
+pub(crate) use question::{Palette, Prompt, Row, Shown, Text};
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,7 @@ mod tests;
 const PANEL_WIDTH: f32 = 520.0;
 const PANEL_TOP: f32 = 96.0;
 const ROW_HEIGHT: f32 = 32.0;
+const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
 const ROWS_SHOWN: u16 = 12;
@@ -167,6 +170,10 @@ pub(crate) enum Keys {
 }
 
 impl Command {
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self, Self::NewList)
+    }
+
     pub(crate) fn keys(&self) -> Option<Keys> {
         match self {
             Self::Palette => Some(Keys::Palette),
@@ -237,6 +244,35 @@ impl Keys {
             (System::Windows, true) => format!("Ctrl+Shift+{key}"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hint {
+    Return,
+    SecondaryReturn,
+    Escape,
+}
+
+impl Hint {
+    pub(crate) fn shown(self, system: System) -> &'static str {
+        match (self, system) {
+            (Self::Return, System::Mac) => "\u{21A9}",
+            (Self::Return, System::Windows) => "Enter",
+            (Self::SecondaryReturn, System::Mac) => "\u{2318}\u{21A9}",
+            (Self::SecondaryReturn, System::Windows) => "Ctrl+Enter",
+            (Self::Escape, _) => "Esc",
+        }
+    }
+}
+
+struct Drawn {
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    hint: SharedString,
+    tick: Option<bool>,
+    opens_step: bool,
+    selector: String,
+    hint_selector: String,
 }
 
 pub(crate) fn page() -> usize {
@@ -322,7 +358,6 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
 }
 
 pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let places = [
         Place::Everyone,
         Place::Joined,
@@ -361,64 +396,281 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         ])
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
-        .filter(|command| {
-            let name = wording::command(command).to_lowercase();
-            words.iter().all(|word| name.contains(word.as_str()))
-        })
+        .filter(|command| question::matches(&wording::command(command), query))
         .collect()
 }
 
+pub(crate) fn is_confirm(keystroke: &Keystroke, system: System) -> bool {
+    let modifiers = Modifiers {
+        function: false,
+        ..keystroke.modifiers
+    };
+    let is_secondary = match system {
+        System::Mac => modifiers.platform,
+        System::Windows => modifiers.control,
+    };
+    keystroke.key == "enter" && is_secondary && modifiers.number_of_modifiers() == 1
+}
+
+pub(crate) fn hints(palette: &Palette) -> [(Hint, SharedString); 2] {
+    let leave = SharedString::from(if palette.is_first() {
+        wording::CLOSE
+    } else {
+        wording::BACK
+    });
+    match palette.shown() {
+        Shown::Commands => [
+            (Hint::Return, wording::RUN.into()),
+            (Hint::SecondaryReturn, wording::CHANGE_SHORTCUT.into()),
+        ],
+        Shown::Text(text) => [(Hint::Return, text.confirm.clone()), (Hint::Escape, leave)],
+        Shown::One(_) => [
+            (Hint::Return, wording::CHOOSE.into()),
+            (Hint::Escape, leave),
+        ],
+        Shown::Several(several) => [
+            (Hint::Return, wording::TICK.into()),
+            (Hint::SecondaryReturn, several.confirm.clone()),
+        ],
+    }
+}
+
+fn drawn(row: &Row, shown: &Shown) -> Drawn {
+    let plain = |title: SharedString| Drawn {
+        selector: format!("Row {title}"),
+        hint_selector: String::new(),
+        title,
+        subtitle: None,
+        hint: SharedString::default(),
+        tick: None,
+        opens_step: false,
+    };
+    match (row, shown) {
+        (Row::Command(command), _) => {
+            let name = wording::command(command);
+            let title = if command.asks() {
+                wording::asking(&name)
+            } else {
+                name
+            };
+            let hint = command
+                .keys()
+                .map_or_else(String::new, |keys| keys.shown(System::CURRENT));
+            Drawn {
+                selector: format!("Command {title}"),
+                hint_selector: format!("Keys {title} {hint}"),
+                title: title.into(),
+                subtitle: None,
+                hint: hint.into(),
+                tick: None,
+                opens_step: command.asks(),
+            }
+        }
+        (Row::Confirm, Shown::Several(several)) => {
+            let title = several.confirm.clone();
+            let hint = wording::ticked(several.ticked_count());
+            Drawn {
+                selector: format!("Confirm {title}"),
+                hint_selector: format!("{title} {hint}"),
+                title,
+                subtitle: None,
+                hint: hint.into(),
+                tick: None,
+                opens_step: false,
+            }
+        }
+        (Row::Confirm, Shown::Text(text)) => Drawn {
+            selector: format!("Confirm {}", text.confirm),
+            ..plain(text.confirm.clone())
+        },
+        (Row::Item(place), Shown::One(one)) => one.items.get(*place).map_or_else(
+            || plain(SharedString::default()),
+            |item| Drawn {
+                subtitle: item.subtitle.clone(),
+                ..plain(item.title.clone())
+            },
+        ),
+        (Row::Item(place), Shown::Several(several)) => several.items.get(*place).map_or_else(
+            || plain(SharedString::default()),
+            |tickable| Drawn {
+                subtitle: tickable.item.subtitle.clone(),
+                tick: Some(tickable.is_ticked),
+                ..plain(tickable.item.title.clone())
+            },
+        ),
+        (Row::Offer(typed), Shown::Several(several)) => plain(
+            several
+                .offer
+                .map_or_else(String::new, |offer| offer(typed))
+                .into(),
+        ),
+        (Row::Confirm | Row::Item(_) | Row::Offer(_), _) => plain(SharedString::default()),
+    }
+}
+
+fn row(
+    (row, order): (&Row, u64),
+    drawn: Drawn,
+    is_on: bool,
+    (tokens, icon_side): (Tokens, f32),
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let quiet = if is_on { tokens.on_solid } else { tokens.muted };
+    let ink = if is_on { tokens.on_solid } else { tokens.text };
+    let height = if drawn.subtitle.is_some() {
+        ITEM_ROW_HEIGHT
+    } else {
+        ROW_HEIGHT
+    };
+    let picked = row.clone();
+    let title = drawn.title.clone();
+    let selector = drawn.selector;
+    let hint_selector = drawn.hint_selector;
+    div()
+        .id(ElementId::NamedInteger("palette-row".into(), order))
+        .debug_selector(|| selector)
+        .role(if drawn.tick.is_some() {
+            Role::MenuItemCheckBox
+        } else {
+            Role::MenuItem
+        })
+        .aria_label(drawn.title.clone())
+        .aria_selected(is_on)
+        .when_some(drawn.tick, |line, is_ticked| {
+            line.aria_toggled(if is_ticked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+        })
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(tokens::GAP))
+        .h(px(height))
+        .px(px(tokens::HEADER_INSET))
+        .cursor_pointer()
+        .when(is_on, |line| {
+            line.bg(tokens.solid).text_color(tokens.on_solid)
+        })
+        .when(!is_on, |line| {
+            line.hover(move |style| style.bg(tokens.hover))
+        })
+        .when_some(drawn.tick, |line, is_ticked| {
+            let (icon, mark) = if is_ticked {
+                (Icon::Checked, format!("Ticked {title}"))
+            } else {
+                (Icon::Unchecked, format!("Unticked {title}"))
+            };
+            line.child(
+                div()
+                    .debug_selector(|| mark)
+                    .flex_none()
+                    .child(icon.draw(ink, icon_side)),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(drawn.title.clone()))
+                .when_some(drawn.subtitle, |lines, subtitle| {
+                    let subtitle_selector = format!("{} {subtitle}", drawn.title);
+                    lines.child(
+                        div()
+                            .debug_selector(|| subtitle_selector)
+                            .truncate()
+                            .text_size(px(tokens::HEADING_SIZE))
+                            .text_color(quiet)
+                            .child(subtitle),
+                    )
+                }),
+        )
+        .when(!drawn.hint.is_empty(), |line| {
+            line.child(
+                div()
+                    .debug_selector(|| hint_selector)
+                    .flex_none()
+                    .text_size(px(tokens::HEADING_SIZE))
+                    .text_color(quiet)
+                    .child(drawn.hint),
+            )
+        })
+        .when(drawn.opens_step, |line| {
+            line.child(Icon::ChevronRight.draw(quiet, icon_side))
+        })
+        .on_click(context.listener(move |shell, _, window, shell_context| {
+            shell.pick_row(&picked, window, shell_context);
+        }))
+        .into_any_element()
+}
+
+fn footer(palette: &Palette, tokens: Tokens) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .items_center()
+        .gap(px(tokens::HEADER_INSET))
+        .h(px(ROW_HEIGHT))
+        .px(px(tokens::HEADER_INSET))
+        .border_t_1()
+        .border_color(tokens.rule)
+        .text_size(px(tokens::HEADING_SIZE))
+        .children(hints(palette).into_iter().map(move |(hint, label)| {
+            let keys = hint.shown(System::CURRENT);
+            let selector = format!("Hint {keys} {label}");
+            div()
+                .debug_selector(|| selector)
+                .flex()
+                .gap(px(tokens::FACT_INSET))
+                .child(div().text_color(tokens.text).child(keys))
+                .child(div().text_color(tokens.muted).child(label))
+        }))
+}
+
 pub(crate) fn layer(
-    commands: &[Command],
-    chosen: usize,
-    search: &Entity<InputState>,
-    scroll: &ScrollHandle,
+    palette: &Palette,
+    rows: &[Row],
+    (search, scroll): (&Entity<InputState>, &ScrollHandle),
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> AnyElement {
-    let rows = commands.iter().zip(0_u64..).map(|(command, order)| {
-        let name = wording::command(command);
+    let shown = palette.shown();
+    let chosen = palette.chosen().min(rows.len().saturating_sub(1));
+    let lines = rows.iter().zip(0_u64..).map(|(each, order)| {
         let is_on = usize::try_from(order).is_ok_and(|place| place == chosen);
-        let hint = command
-            .keys()
-            .map_or_else(String::new, |keys| keys.shown(System::CURRENT));
-        let selector = format!("Command {name}");
-        let hint_selector = format!("Keys {name} {hint}");
-        let run = command.clone();
-        div()
-            .id(ElementId::NamedInteger("command".into(), order))
-            .debug_selector(|| selector)
-            .role(Role::MenuItem)
-            .aria_label(name.clone())
-            .aria_selected(is_on)
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(ROW_HEIGHT))
-            .px(px(tokens::HEADER_INSET))
-            .cursor_pointer()
-            .when(is_on, |row| {
-                row.bg(tokens.solid).text_color(tokens.on_solid)
-            })
-            .when(!is_on, |row| row.hover(move |style| style.bg(tokens.hover)))
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(
-                div()
-                    .debug_selector(|| hint_selector)
-                    .text_size(px(tokens::HEADING_SIZE))
-                    .text_color(if is_on { tokens.on_solid } else { tokens.muted })
-                    .child(hint),
-            )
-            .on_click(context.listener(move |shell, _, window, shell_context| {
-                shell.run(run.clone(), window, shell_context);
-            }))
+        row(
+            (each, order),
+            drawn(each, shown),
+            is_on,
+            (tokens, icon_side),
+            context,
+        )
     });
+    let prompt = shown.prompt();
+    let placeholder = prompt.map_or_else(
+        || SharedString::from(wording::SEARCH_COMMANDS),
+        |asked| asked.placeholder.clone(),
+    );
+    let is_filtering = !matches!(shown, Shown::Text(_));
+    let empty = match shown {
+        Shown::Commands => Some(wording::NO_COMMANDS_MATCH),
+        Shown::One(_) => Some(wording::NOTHING_MATCHES),
+        Shown::Text(_) | Shown::Several(_) => None,
+    };
+    let field_selector = format!("Field {placeholder}");
     let panel = div()
         .id("palette")
         .key_context(CONTEXT)
         .role(Role::Dialog)
-        .aria_label(wording::PALETTE)
+        .aria_label(prompt.map_or_else(
+            || SharedString::from(wording::PALETTE),
+            |asked| asked.title.clone(),
+        ))
         .occlude()
         .flex()
         .flex_col()
@@ -427,19 +679,53 @@ pub(crate) fn layer(
         .border_1()
         .border_color(tokens.rule)
         .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+        .when_some(prompt, |panel, asked| {
+            let title = asked.title.clone();
+            let selector = format!("Title {title}");
+            panel.child(
+                div()
+                    .debug_selector(|| selector)
+                    .flex_none()
+                    .px(px(tokens::HEADER_INSET))
+                    .pt(px(tokens::GAP))
+                    .text_size(px(tokens::HEADING_SIZE))
+                    .text_color(tokens.muted)
+                    .child(title),
+            )
+        })
         .child(
             div()
-                .debug_selector(|| format!("Field {}", wording::SEARCH_COMMANDS))
+                .debug_selector(|| field_selector)
                 .flex_none()
                 .p(px(tokens::FACT_INSET))
                 .border_b_1()
                 .border_color(tokens.rule)
                 .child(
                     Input::new(search)
-                        .aria_label(wording::SEARCH_COMMANDS)
+                        .aria_label(placeholder)
                         .appearance(false)
-                        .prefix(Icon::Search.draw(tokens.faint, icon_side)),
+                        .when(is_filtering, |input| {
+                            input.prefix(Icon::Search.draw(tokens.faint, icon_side))
+                        }),
                 ),
+        )
+        .when_some(
+            prompt.and_then(|asked| asked.refused.clone()),
+            |panel, reason| {
+                let selector = format!("Refused {reason}");
+                panel.child(
+                    div()
+                        .debug_selector(|| selector)
+                        .flex_none()
+                        .px(px(tokens::HEADER_INSET))
+                        .py(px(tokens::GAP))
+                        .border_b_1()
+                        .border_color(tokens.rule)
+                        .text_size(px(tokens::HEADING_SIZE))
+                        .text_color(tokens.text)
+                        .child(reason),
+                )
+            },
         )
         .child(
             div()
@@ -449,17 +735,18 @@ pub(crate) fn layer(
                 .flex_col()
                 .max_h(px(rows_height()))
                 .overflow_y_scroll()
-                .children(rows)
-                .when(commands.is_empty(), |list| {
+                .children(lines)
+                .when_some(empty.filter(|_| rows.is_empty()), |list, said| {
                     list.child(
                         div()
-                            .debug_selector(|| wording::NO_COMMANDS_MATCH.to_owned())
+                            .debug_selector(|| said.to_owned())
                             .p(px(tokens::HEADER_INSET))
                             .text_color(tokens.muted)
-                            .child(wording::NO_COMMANDS_MATCH),
+                            .child(said),
                     )
                 }),
-        );
+        )
+        .child(footer(palette, tokens));
     let shade = div()
         .id("palette-shade")
         .absolute()

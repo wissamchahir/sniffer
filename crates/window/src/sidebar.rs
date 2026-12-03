@@ -1,5 +1,4 @@
 use crate::assets::Icon;
-use crate::lists::Naming;
 use crate::parts;
 use crate::peers::{self, Status};
 use crate::saved;
@@ -235,8 +234,8 @@ fn new_list(tokens: Tokens, icon_side: f32, context: &Context<'_, Shell>) -> Sta
         .h(px(tokens::HEADING_HEIGHT))
         .w(px(tokens::HEADING_HEIGHT))
         .on_click(
-            context.listener(|shell, event: &ClickEvent, window, shell_context| {
-                shell.open_naming(Naming::New, event.position(), window, shell_context);
+            context.listener(|shell, _: &ClickEvent, window, shell_context| {
+                shell.ask_list_name(window, shell_context);
             }),
         )
 }

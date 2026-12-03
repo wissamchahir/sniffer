@@ -15,7 +15,6 @@ const LAYER_WIDTH: f32 = 240.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Naming {
-    New,
     Rename(ListName),
 }
 
@@ -34,10 +33,8 @@ pub(crate) fn naming_layer(
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> AnyElement {
-    let action = match naming {
-        Naming::New => wording::CREATE_LIST,
-        Naming::Rename(_) => wording::RENAME_LIST,
-    };
+    let Naming::Rename(_) = naming;
+    let action = wording::RENAME_LIST;
     let body = div()
         .w(px(LAYER_WIDTH))
         .flex()

@@ -158,6 +158,10 @@ pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
 pub(crate) const PALETTE: &str = "Command palette";
 pub(crate) const SEARCH_COMMANDS: &str = "Search commands, pages and lists";
 pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
+pub(crate) const NOTHING_MATCHES: &str = "Nothing matches.";
+pub(crate) const RUN: &str = "Run";
+pub(crate) const CHANGE_SHORTCUT: &str = "Change shortcut";
+pub(crate) const TICK: &str = "Tick";
 pub(crate) const MENU_SETTINGS: &str = "Settings\u{2026}";
 pub(crate) const MENU_QUIT: &str = "Quit Sniffer";
 pub(crate) const MENU_FILE: &str = "File";
@@ -442,7 +446,7 @@ pub(crate) fn notebook_problem(problem: &Problem) -> String {
     }
 }
 
-fn edit_error(error: &EditError) -> String {
+pub(crate) fn edit_error(error: &EditError) -> String {
     match error {
         EditError::EmptyListName => "A list name needs at least one letter or number.".to_owned(),
         EditError::NotOnList => "That address isn't on that list.".to_owned(),
@@ -1181,6 +1185,14 @@ pub(crate) fn chosen(is_on: bool) -> &'static str {
 
 pub(crate) fn next_adapter(name: &str) -> String {
     format!("Sniffer opens {name} when the next capture starts.")
+}
+
+pub(crate) fn asking(name: &str) -> String {
+    format!("{name}\u{2026}")
+}
+
+pub(crate) fn ticked(count: usize) -> String {
+    format!("{} ticked", text::grouped(wide(count)))
 }
 
 pub(crate) fn command(command: &Command) -> String {

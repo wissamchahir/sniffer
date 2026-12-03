@@ -10,7 +10,7 @@ use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
-use crate::palette::{self, Command, Offered, Step, System};
+use crate::palette::{self, Command, Offered, Palette, Prompt, Step, System, Text};
 use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
@@ -40,8 +40,8 @@ use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
-    Edit, ImportMode, ListName, NonEmptyText, NotebookFile, PeerHistory, Pending, Policy, Problem,
-    SavedFile, SavedList, SettingValue,
+    Edit, EditError, ImportMode, ListName, NonEmptyText, NotebookFile, PeerHistory, Pending,
+    Policy, Problem, SavedFile, SavedList, SettingValue,
 };
 use sniffer_engine::watch::View;
 use std::cell::Cell;
@@ -61,11 +61,11 @@ const PANEL_BORDERS: f32 = 2.0;
 
 pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum Overlay {
     Row(Menu),
     Picker(Neighbourhood),
-    Palette(usize),
+    Palette(Palette),
     Filter(Option<filters::Field>),
     Columns,
     Heading(Column, Point<Pixels>),
@@ -225,9 +225,9 @@ impl Shell {
                 &command_search,
                 |shell, _, event: &InputEvent, shell_context| {
                     if matches!(event, InputEvent::Change) {
-                        if let Some(Overlay::Palette(chosen)) = &mut shell.overlay {
-                            *chosen = 0;
-                            shell.command_scroll.scroll_to_item(0);
+                        if let Some(Overlay::Palette(palette)) = &mut shell.overlay {
+                            palette.retyped();
+                            shell.command_scroll.scroll_to_item(palette.chosen());
                         }
                         shell_context.notify();
                     }
@@ -326,13 +326,174 @@ impl Shell {
     }
 
     pub(crate) fn open_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.overlay = Some(Overlay::Palette(0));
-        self.command_scroll.scroll_to_item(0);
+        self.overlay = Some(Overlay::Palette(Palette::new(palette::Shown::Commands)));
+        self.show_field(SharedString::default(), window, context);
+    }
+
+    pub(crate) fn ask(
+        &mut self,
+        shown: palette::Shown,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let start = shown.start();
+        match &mut self.overlay {
+            Some(Overlay::Palette(palette)) => {
+                let typed = self.command_search.read(context).value();
+                palette.push(shown, typed);
+            }
+            _ => self.overlay = Some(Overlay::Palette(Palette::new(shown))),
+        }
+        self.show_field(start, window, context);
+    }
+
+    fn show_field(
+        &self,
+        typed: SharedString,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(Overlay::Palette(palette)) = &self.overlay else {
+            return;
+        };
+        let placeholder = palette.shown().prompt().map_or_else(
+            || SharedString::from(wording::SEARCH_COMMANDS),
+            |prompt| prompt.placeholder.clone(),
+        );
+        self.command_scroll.scroll_to_item(palette.chosen());
         self.command_search.update(context, |input, input_context| {
-            input.set_value("", window, input_context);
+            input.set_placeholder(placeholder, window, input_context);
+            input.set_value(typed, window, input_context);
             input.focus(window, input_context);
         });
         context.notify();
+    }
+
+    fn back(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(Overlay::Palette(palette)) = &mut self.overlay else {
+            return;
+        };
+        match palette.back() {
+            Some(typed) => self.show_field(typed, window, context),
+            None => self.close_palette(window, context),
+        }
+    }
+
+    pub(crate) fn palette_rows(&self, context: &App) -> Vec<palette::Row> {
+        let Some(Overlay::Palette(palette)) = &self.overlay else {
+            return Vec::new();
+        };
+        match palette.shown() {
+            palette::Shown::Commands => self
+                .commands(context)
+                .into_iter()
+                .map(palette::Row::Command)
+                .collect(),
+            step @ (palette::Shown::Text(_)
+            | palette::Shown::One(_)
+            | palette::Shown::Several(_)) => step.rows(&self.command_search.read(context).value()),
+        }
+    }
+
+    pub(crate) fn highlighted(&self, context: &App) -> Option<palette::Row> {
+        let Some(Overlay::Palette(palette)) = &self.overlay else {
+            return None;
+        };
+        let rows = self.palette_rows(context);
+        rows.get(palette.chosen().min(rows.len().saturating_sub(1)))
+            .cloned()
+    }
+
+    pub(crate) fn pick_row(
+        &mut self,
+        row: &palette::Row,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let typed = self.command_search.read(context).value();
+        let Some(Overlay::Palette(palette)) = &mut self.overlay else {
+            return;
+        };
+        match (palette.shown_mut(), row) {
+            (_, palette::Row::Command(command)) => {
+                self.run(command.clone(), window, context);
+            }
+            (palette::Shown::Several(several), palette::Row::Item(place)) => {
+                several.toggle(*place);
+                context.notify();
+            }
+            (palette::Shown::Several(several), palette::Row::Offer(_)) => {
+                several.add(&typed);
+                palette.retyped();
+                self.show_field(SharedString::default(), window, context);
+            }
+            (palette::Shown::Text(_) | palette::Shown::Several(_), palette::Row::Confirm)
+            | (palette::Shown::One(_), palette::Row::Item(_)) => {
+                self.reply(row, typed.to_string(), window, context);
+            }
+            _ => {}
+        }
+    }
+
+    fn confirm_ticked(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if let Some(Overlay::Palette(palette)) = &self.overlay
+            && matches!(palette.shown(), palette::Shown::Several(_))
+        {
+            self.reply(&palette::Row::Confirm, String::new(), window, context);
+        }
+    }
+
+    fn reply(
+        &mut self,
+        row: &palette::Row,
+        typed: String,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(Overlay::Palette(mut palette)) = self.overlay.take() else {
+            return;
+        };
+        let given = match (palette.shown(), row) {
+            (palette::Shown::Text(text), palette::Row::Confirm) => {
+                text.reply.clone().give(self, typed, window, context)
+            }
+            (palette::Shown::One(one), palette::Row::Item(place)) => {
+                one.reply.clone().give(self, *place, window, context)
+            }
+            (palette::Shown::Several(several), palette::Row::Confirm) => several
+                .reply
+                .clone()
+                .give(self, several.ticked(), window, context),
+            _ => Ok(()),
+        };
+        match given {
+            Ok(()) if self.overlay.is_none() => window.focus(&self.focus, context),
+            Ok(()) => {}
+            Err(reason) => {
+                palette.refuse(reason);
+                self.overlay = Some(Overlay::Palette(palette));
+            }
+        }
+        context.notify();
+    }
+
+    pub(crate) fn ask_list_name(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let question = Text::new(
+            Prompt::new(wording::NEW_LIST, wording::LIST_NAME),
+            "",
+            wording::CREATE_LIST,
+            |shell, typed, _, shell_context| shell.make_list(&typed, shell_context),
+        );
+        self.ask(palette::Shown::Text(question), window, context);
+    }
+
+    fn make_list(&self, typed: &str, context: &Context<'_, Self>) -> Result<(), SharedString> {
+        let name = ListName::parse(typed).map_err(|error| wording::edit_error(&error))?;
+        if self.engine.lists().iter().any(|list| list.name == name) {
+            return Err(wording::edit_error(&EditError::ListExists).into());
+        }
+        self.submit(Edit::MakeList(name), context);
+        Ok(())
     }
 
     pub(crate) fn close_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -347,7 +508,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        if matches!(self.overlay, Some(Overlay::Palette(_))) {
+        if !command.asks() && matches!(self.overlay, Some(Overlay::Palette(_))) {
             self.close_palette(window, context);
         }
         match command {
@@ -386,13 +547,7 @@ impl Shell {
             Command::Import => self.choose_import(context),
             Command::Export => self.export(context),
             Command::ExportTable(format) => self.export_table(format, context),
-            Command::NewList => {
-                let position = self
-                    .lists_area
-                    .get()
-                    .map_or_else(Point::default, |area| area.bottom_left());
-                self.open_naming(Naming::New, position, window, context);
-            }
+            Command::NewList => self.ask_list_name(window, context),
             Command::Show(place) => self.choose(place, context),
             Command::Category(category) => {
                 self.choose(Place::Settings, context);
@@ -566,16 +721,20 @@ impl Shell {
     ) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
-        if let Some(Overlay::Palette(chosen)) = self.overlay {
-            if keystroke.modifiers.modified() {
-                return;
-            }
+        if let Some(Overlay::Palette(palette)) = &self.overlay {
+            let is_bare = !keystroke.modifiers.modified();
+            let is_empty = self.command_search.read(context).value().is_empty();
+            let can_go_back = !palette.is_first() && is_empty;
             match key {
-                "escape" => self.close_palette(window, context),
-                "enter" => {
-                    if let Some(command) = self.commands(context).get(chosen).cloned() {
-                        self.run(command, window, context);
+                "escape" if is_bare => self.back(window, context),
+                "left" if is_bare && can_go_back => self.back(window, context),
+                "enter" if is_bare => {
+                    if let Some(row) = self.highlighted(context) {
+                        self.pick_row(&row, window, context);
                     }
+                }
+                _ if palette::is_confirm(keystroke, System::CURRENT) => {
+                    self.confirm_ticked(window, context);
                 }
                 _ => return,
             }
@@ -604,9 +763,10 @@ impl Shell {
     }
 
     fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
-        if let Some(Overlay::Palette(chosen)) = self.overlay {
-            let next = step.moved(chosen, self.commands(context).len(), palette::page());
-            self.overlay = Some(Overlay::Palette(next));
+        let count = self.palette_rows(context).len();
+        if let Some(Overlay::Palette(palette)) = &mut self.overlay {
+            let next = step.moved(palette.chosen(), count, palette::page());
+            palette.choose(next);
             self.command_scroll.scroll_to_item(next);
             context.notify();
         }
@@ -1273,10 +1433,8 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        let text = match &naming {
-            Naming::New => String::new(),
-            Naming::Rename(list) => list.text().to_owned(),
-        };
+        let Naming::Rename(list) = &naming;
+        let text = list.text().to_owned();
         self.list_name.update(context, |input, input_context| {
             input.set_value(text, window, input_context);
             input.focus(window, input_context);
@@ -1298,17 +1456,13 @@ impl Shell {
                 return;
             }
         };
-        let edit = match naming {
-            Naming::New => Edit::MakeList(to),
-            Naming::Rename(list) => {
-                if self.place == Place::List(list.text().to_owned().into()) {
-                    self.place = Place::List(to.text().to_owned().into());
-                }
-                Edit::RenameList {
-                    list: list.clone(),
-                    to,
-                }
-            }
+        let Naming::Rename(list) = naming;
+        if self.place == Place::List(list.text().to_owned().into()) {
+            self.place = Place::List(to.text().to_owned().into());
+        }
+        let edit = Edit::RenameList {
+            list: list.clone(),
+            to,
         };
         self.submit(edit, context);
         self.overlay = None;
@@ -2337,11 +2491,10 @@ impl Render for Shell {
                 tokens,
                 context,
             ),
-            Overlay::Palette(chosen) => palette::layer(
-                &self.commands(context),
-                *chosen,
-                &self.command_search,
-                &self.command_scroll,
+            Overlay::Palette(shown) => palette::layer(
+                shown,
+                &self.palette_rows(context),
+                (&self.command_search, &self.command_scroll),
                 tokens,
                 icon_side,
                 context,

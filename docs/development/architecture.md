@@ -104,8 +104,9 @@ The periods are the engine's `SeenCounts` windows of 1, 7, 30 and 365 days, and 
 A label or a note saves when you press Enter or leave its field.
 A name typed in New list adds the selected peers to that list when you press Enter.
 Saved lists All saved and each list from `Sniffer::saved_lists` in the user's order, each with its mark in the list's color and the number of people in it.
-The plus that shows while the pointer is over Saved, and the palette's New list, open a name field in `crates/window/src/lists.rs`.
-Enter or Create list makes an empty list.
+The plus that shows while the pointer is over Saved, and the palette's New list, ask for the name in the palette.
+Enter on its Create list row makes an empty list.
+The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
 Delete on an empty list deletes it at once.
@@ -152,8 +153,8 @@ The palette and Settings write them as each system does, such as ⇧⌘P on a Ma
 On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, import and export commands.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
-Escape closes the palette, an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
-An open layer is the row menu, the picker, Filter, Columns, a heading's menu, the list name field, a list's menu, the Delete question or the Hide anyway question.
+Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
+An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Rename field, the Delete question or the Hide anyway question.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
 The search field narrows History as it narrows the peer table, with the history's own sightings.
@@ -180,6 +181,27 @@ A notification that Windows refuses says why in a notice that stays.
 Each ARP warning from `View.arp_warnings` stays as a notice until you close it, because the engine hands each warning over once.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.
+
+### Questions in the palette
+
+A command that needs an answer asks for it in the palette, in a step from `crates/window/src/palette/question.rs`.
+`palette::Shown` is what the palette shows: the command list, `Text` for a line of text, `One` for one choice, or `Several` for choices with ticks.
+`Palette` keeps the levels below the shown one, each with its typed text and its highlighted row.
+To ask, a command builds a step and calls `Shell::ask`, which shows the step above the command list, or opens the palette on it.
+`Text::new` takes a `Prompt`, the starting text, the words of its confirm row and a reply.
+`One::new` takes each `Item` with the value it stands for, and its reply gets the chosen value.
+`Several::new` takes each `Choice` with its value and whether it starts ticked, and an optional offer for typed text that matches no row.
+Its reply gets a `Picked` with the ticked values and the typed names.
+A reply is a closure that gets the shell and the answer, so the code that asks keeps the answer and the shell holds no flag for it.
+A reply that returns `Err` keeps the step open with the reason under the field, and `Ok` closes the palette.
+A command that opens a step returns true from `Command::asks`, and its row ends with an ellipsis and a chevron.
+Escape, or Left in an empty field, goes back a step to the row the user was on.
+Escape on the first level closes the palette without an answer.
+In `Several`, Return ticks a row, and Command and Return or Ctrl and Enter confirms.
+Its confirm row comes first and counts the ticked rows.
+The footer shows two key hints for the shown level.
+On the command list they are Return to run and Command and Return or Ctrl and Enter to change the shortcut, which does nothing yet.
+New list is the first command that asks, with a `Text` step whose confirm row says Create list.
 
 ## The engine stays one crate
 

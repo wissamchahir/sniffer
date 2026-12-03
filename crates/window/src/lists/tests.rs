@@ -94,24 +94,32 @@ fn the_palette_makes_a_new_list(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_name_another_list_has_is_refused_with_a_message(app: &mut TestAppContext) {
+fn the_name_question_refuses_a_taken_or_empty_name_under_the_field(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
     reveal_new_list(window);
     click(window, "New list");
+    assert!(is_drawn(window, "Title New list"));
     name_list(&shell, window, "Friends");
     assert!(is_drawn(
         window,
-        "Sniffer didn't save your change. A list with that name already exists."
+        "Refused A list with that name already exists."
     ));
-    reveal_new_list(window);
-    click(window, "New list");
+    window.simulate_keystrokes("secondary-a backspace");
+    assert!(!is_drawn(
+        window,
+        "Refused A list with that name already exists."
+    ));
     name_list(&shell, window, "  ");
     assert!(is_drawn(
         window,
-        "Sniffer didn't save your change. A list name needs at least one letter or number."
+        "Refused A list name needs at least one letter or number."
     ));
+    assert_eq!(list_names(&shell, window), ["Friends"]);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Field List name"));
     assert_eq!(list_names(&shell, window), ["Friends"]);
 }
 
@@ -214,7 +222,7 @@ fn an_empty_list_goes_at_once_and_return_confirms_a_full_one(app: &mut TestAppCo
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
     reveal_new_list(window);
     click(window, "New list");
-    assert!(is_drawn(window, "Create list"));
+    assert!(is_drawn(window, "Confirm Create list"));
     name_list(&shell, window, "Crew");
     assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
     right_click(window, "Crew");
