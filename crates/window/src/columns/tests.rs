@@ -1,10 +1,22 @@
-use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn};
+use crate::palette::{Keys, System};
+use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+
+const ZOOM_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Zoom table \u{21E7}\u{2318}\u{21A9}"
+} else {
+    "Keys Zoom table Ctrl+Shift+Enter"
+};
+const LARGER_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Increase text size \u{2318}="
+} else {
+    "Keys Increase text size Ctrl+="
+};
 
 fn right_click(window: &mut VisualTestContext, text: &'static str) {
     let middle = window
@@ -127,4 +139,31 @@ fn the_chooser_arrows_move_a_column_left_or_right_and_it_is_remembered(app: &mut
     click(window, "Move Label right");
     click(window, "Move Label right");
     assert!(left(window, "heading Country") < left(window, "heading Label"));
+}
+
+#[gpui::test]
+fn the_heading_menu_shows_each_shortcut_and_its_key_picks_the_entry(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[GOOGLE])), 1);
+    let row = |opened: &mut VisualTestContext| {
+        f32::from(
+            opened
+                .debug_bounds("Address of 8.8.8.8: 8.8.8.8")
+                .expect("the row is drawn")
+                .size
+                .height,
+        )
+    };
+    let first = row(window);
+    right_click(window, "heading Label");
+    assert!(is_drawn(window, ZOOM_KEYS));
+    assert!(is_drawn(window, LARGER_KEYS));
+    window.simulate_keystrokes(Keys::Larger.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Menu Choose columns"));
+    assert!(row(window) > first);
+    right_click(window, "heading Label");
+    assert!(is_drawn(window, "Packets/s"));
+    click(window, "Menu Zoom table");
+    assert!(!is_drawn(window, "Menu Choose columns"));
+    assert!(!is_drawn(window, "Packets/s"));
 }

@@ -1,6 +1,7 @@
 use crate::assets::Icon;
-use crate::choices::Toward;
+use crate::choices::{Resize, Toward};
 use crate::menu;
+use crate::palette::Command;
 use crate::parts;
 use crate::peers::Column;
 use crate::shell::Shell;
@@ -205,5 +206,26 @@ pub(crate) fn heading_menu(
             menu::entry(wording::CHOOSE_COLUMNS.to_owned(), u64::MAX, tokens).on_click(
                 context.listener(|shell, _, _, shell_context| shell.open_columns(shell_context)),
             ),
+        )
+        .child(div().h(px(1.0)).my(px(tokens::FACT_INSET)).bg(tokens.rule))
+        .children(
+            [
+                Command::Zoom,
+                Command::TextSize(Resize::Increase),
+                Command::TextSize(Resize::Decrease),
+                Command::TextSize(Resize::Reset),
+            ]
+            .into_iter()
+            .zip(u64::MAX - 4..)
+            .filter_map(|(command, order)| {
+                let keys = command.keys()?;
+                Some(
+                    menu::keyed_entry(wording::command(&command), keys, order, tokens).on_click(
+                        context.listener(move |shell, _, window, shell_context| {
+                            shell.run(command.clone(), window, shell_context);
+                        }),
+                    ),
+                )
+            }),
         )
 }

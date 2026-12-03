@@ -543,8 +543,10 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        if !command.asks() && matches!(self.overlay, Some(Overlay::Palette(_))) {
-            self.close_palette(window, context);
+        match self.overlay {
+            Some(Overlay::Palette(_)) if !command.asks() => self.close_palette(window, context),
+            Some(Overlay::Heading(..)) => self.overlay = None,
+            Some(_) | None => {}
         }
         match command {
             Command::Palette => self.open_palette(window, context),

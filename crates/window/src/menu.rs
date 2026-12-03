@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::filters::Field;
+use crate::palette::{Keys, System};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
@@ -172,6 +173,20 @@ pub(crate) fn popover(
 
 pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
     marked_entry(text, None, order, tokens)
+}
+
+pub(crate) fn keyed_entry(text: String, keys: Keys, order: u64, tokens: Tokens) -> Stateful<Div> {
+    let hint = keys.shown(System::CURRENT);
+    let selector = format!("Keys {text} {hint}");
+    marked_entry(text, None, order, tokens).child(
+        div()
+            .debug_selector(|| selector)
+            .ml_auto()
+            .pl(px(tokens::GAP))
+            .text_size(px(tokens::HEADING_SIZE))
+            .text_color(tokens.muted)
+            .child(hint),
+    )
 }
 
 fn marked_entry(text: String, mark: Option<Svg>, order: u64, tokens: Tokens) -> Stateful<Div> {
