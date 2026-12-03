@@ -734,7 +734,7 @@ fn a_peer_row_covers_its_address_while_addresses_are_hidden(app: &mut TestAppCon
 }
 
 #[gpui::test]
-fn go_to_opens_on_peers_lists_and_pages_and_the_same_key_closes_it(app: &mut TestAppContext) {
+fn go_to_opens_on_peers_lists_and_pages_and_closes_again(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
     save(&shell, window, vec![label(QUAD, "Alice")]);
@@ -759,6 +759,13 @@ fn go_to_opens_on_peers_lists_and_pages_and_the_same_key_closes_it(app: &mut Tes
     window.run_until_parked();
     assert!(is_drawn(window, "Nothing matches."));
     press(window, Keys::GoTo);
+    if cfg!(target_os = "windows") {
+        assert!(
+            is_drawn(window, "Field Search peers, lists and pages"),
+            "Ctrl+K in the field moves up a row, so Escape closes Go to on Windows"
+        );
+        key(window, "escape");
+    }
     assert!(!is_drawn(window, "Field Search peers, lists and pages"));
 }
 
