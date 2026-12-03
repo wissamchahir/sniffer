@@ -36,6 +36,8 @@ Before the palette button, an attention button shows while the capture setup's N
 A capture of this PC's own traffic leaves it away, because Sniffer also watches PC games.
 The title bar ends with the palette button, whose tooltip names the palette's shortcut, and it shows even when the engine isn't running.
 The title bar shows the capture's state only when the capture isn't running normally, such as when it's paused, stopped or dropping packets.
+A paused capture also shows the prototype's pause mark in the color of `Tokens::paused`.
+While a capture runs or pauses, the title bar shows its time in minutes and seconds, from the capture clock's last second in `Sniffer::packet_seconds`, which stops while the capture pauses.
 The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
 The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
 Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.

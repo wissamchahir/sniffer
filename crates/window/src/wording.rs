@@ -264,6 +264,7 @@ pub(crate) const SKIP_SETUP: &str = "Skip setup";
 pub(crate) const OPEN_FIRST_RUN: &str = "Open first run\u{2026}";
 pub(crate) const CHECK_CAPTURE_SETUP: &str = "Check capture setup\u{2026}";
 pub(crate) const SETUP_NEEDS_ATTENTION: &str = "Capture setup needs attention";
+pub(crate) const MARK_PAUSED: &str = "Mark Paused";
 pub(crate) const NOT_RUNNING: &str =
     "Sniffer\u{2019}s engine isn\u{2019}t running, so it can\u{2019}t check the capture.";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
@@ -890,6 +891,10 @@ pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
         IpType::Isp => "ISP",
         IpType::Unknown => "Unknown",
     }
+}
+
+pub(crate) fn capture_time(time: &str) -> String {
+    format!("Capture time {time}")
 }
 
 pub(crate) fn minutes_and_seconds(stayed: Duration) -> String {

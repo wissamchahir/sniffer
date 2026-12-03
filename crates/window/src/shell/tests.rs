@@ -244,6 +244,31 @@ fn the_title_bar_starts_pauses_resumes_and_stops_the_capture(app: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_title_bar_times_the_capture_and_marks_only_a_pause(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    assert!(!is_drawn(window, "Capture time 0:00"));
+    click(window, "Start");
+    assert!(is_drawn(window, "Capture time 0:00"));
+    assert!(!is_drawn(window, "Mark Paused"));
+    click(window, "Pause");
+    assert!(is_drawn(window, "Mark Paused"));
+    assert!(is_drawn(window, "Paused on Intel(R) Wi-Fi 6 AX201 160MHz"));
+    assert!(is_drawn(window, "Capture time 0:00"));
+    click(window, "Stop");
+    let has_stopped = shell.update(window, |view, _| {
+        view.engine
+            .wait_for(|capture| capture.state == CaptureState::Stopped)
+    });
+    assert!(has_stopped, "the capture stopped");
+    window.executor().advance_clock(STATISTICS_INTERVAL);
+    window.run_until_parked();
+    assert!(is_drawn(window, "Stopped"));
+    assert!(!is_drawn(window, "Mark Paused"));
+    assert!(!is_drawn(window, "Capture time 0:00"));
+}
+
+#[gpui::test]
 fn the_title_bar_names_dropped_and_left_behind_packets_when_there_are_any(
     app: &mut TestAppContext,
 ) {

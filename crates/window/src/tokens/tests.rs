@@ -40,6 +40,7 @@ fn text_and_icons_stay_readable_in_every_theme_and_accent() {
             let marks = [
                 ("accent", tokens.accent),
                 ("unlinked", tokens.unlinked),
+                ("paused", tokens.paused()),
                 ("muted", tokens.muted),
                 ("faint", tokens.faint),
             ]

@@ -14,7 +14,7 @@ use gpui::{
     WindowControlArea, div, prelude::*, px,
 };
 use gpui_component::TitleBar;
-use sniffer_engine::capturing::Snapshot;
+use sniffer_engine::capturing::{CaptureState, Snapshot};
 use strum::VariantArray as _;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,6 +119,31 @@ pub(crate) fn bar(
     });
     let capture = engine.view().map(|view| &view.capture);
     let status = capture.and_then(|shown| wording::capture(shown, engine.left_behind()));
+    let is_paused = capture.is_some_and(|shown| matches!(shown.state, CaptureState::Paused { .. }));
+    let paused = is_paused.then(|| {
+        Icon::Pause
+            .draw(tokens.paused(), icon_side)
+            .debug_selector(|| wording::MARK_PAUSED.to_owned())
+    });
+    let timer = capture
+        .filter(|shown| {
+            matches!(
+                shown.state,
+                CaptureState::Capturing { .. } | CaptureState::Paused { .. }
+            )
+        })
+        .and_then(|_| engine.scale())
+        .map(|(now, _)| {
+            let time = wording::minutes_and_seconds(now.elapsed());
+            let selector = wording::capture_time(&time);
+            div()
+                .debug_selector(|| selector)
+                .flex_none()
+                .font_family(tokens.mono)
+                .text_size(px(tokens::FIGURES_SIZE))
+                .text_color(tokens.muted)
+                .child(time)
+        });
     let source = capture.map(|shown| picker::button(shown, area, tokens, icon_side, context));
     let controls = capture.into_iter().flat_map(|shown| {
         Control::VARIANTS
@@ -164,14 +189,22 @@ pub(crate) fn bar(
                 .children(source)
                 .child(
                     div()
+                        .flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_color(tokens.muted)
-                        .when_some(status, |shown, text| {
+                        .items_center()
+                        .gap(px(tokens::GAP))
+                        .children(paused)
+                        .children(status.map(|text| {
                             let selector = text.clone();
-                            shown.debug_selector(|| selector).child(text)
-                        }),
+                            div()
+                                .debug_selector(|| selector)
+                                .min_w_0()
+                                .truncate()
+                                .text_color(tokens.muted)
+                                .child(text)
+                        }))
+                        .children(timer),
                 )
                 .children(controls)
                 .children(attention)

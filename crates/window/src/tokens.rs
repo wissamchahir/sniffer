@@ -250,6 +250,13 @@ impl Tokens {
         strong(self.appearance)
     }
 
+    pub(crate) fn paused(self) -> Hsla {
+        match self.appearance {
+            Appearance::Dark => oklch(0.8, 0.14, 75.0),
+            Appearance::Light => oklch(0.56, 0.13, 65.0),
+        }
+    }
+
     pub(crate) fn lists(self) -> [Hsla; 6] {
         match self.appearance {
             Appearance::Dark => DARK_LISTS.map(|(hue, chroma)| oklch(0.76, chroma, hue)),
