@@ -1315,6 +1315,7 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         self.overlay = None;
+        window.focus(&self.focus, context);
         match choice {
             Choice::Copy => {
                 let shown = wording::address(address, self.choices.addresses);

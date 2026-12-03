@@ -9,6 +9,7 @@ use sniffer_engine::testing::Scratch;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
+use crate::palette::{Keys, System};
 use crate::shell::Shell;
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
@@ -340,4 +341,14 @@ fn the_hide_question_covers_the_address_while_hide_addresses_is_on(app: &mut Tes
     click(window, "Menu Hide this address");
     let question: &'static str = format!("{covered} is in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay.").leak();
     assert!(is_drawn(window, question));
+}
+
+#[gpui::test]
+fn the_shortcuts_work_after_a_menu_choice(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    click(window, "Menu Copy address");
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Copy address"));
 }
