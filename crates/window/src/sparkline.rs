@@ -10,6 +10,7 @@ use gpui::{
 };
 use sniffer_engine::charts::{PEER_SECONDS, Packets, Second, Timeline, Until};
 use sniffer_engine::sightings::Sighting;
+use sniffer_engine::sniffer::Sniffer;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
@@ -425,6 +426,11 @@ pub(crate) fn stay_started(sighting: &Sighting) -> Second {
     sighting
         .session
         .map_or_else(Second::default, |session| session.stay_started)
+}
+
+pub(crate) fn stay_seconds(sniffer: &Sniffer, sighting: &Sighting) -> Option<Timeline<Packets>> {
+    let seconds = sniffer.peer_seconds(sighting.address)?;
+    Some(seconds.since(stay_started(sighting)))
 }
 
 pub(crate) fn peer_chart(

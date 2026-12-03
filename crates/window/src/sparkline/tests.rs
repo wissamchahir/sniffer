@@ -1,13 +1,20 @@
 use super::{Look, PeerChart, Point, ROW_SECONDS, Sparkline, shading};
-use crate::engine::Control;
+use crate::charts::exact;
+use crate::engine::{Control, Engine};
 use crate::peers::Column;
 use crate::shell::Shell;
-use crate::tests::{capturing, click, engine, hearing, open_on, refresh};
+use crate::tests::{
+    SESSION_NUMBERS, capturing, click, engine, hearing, is_drawn, open_on, refresh,
+};
+use crate::tokens;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use sniffer_engine::capture::Observation;
-use sniffer_engine::charts::{Packets, Second, Timeline};
+use sniffer_engine::charts::{PEER_SECONDS, Packets, Second, Timeline};
 use sniffer_engine::datagram::{Datagram, Direction};
-use sniffer_engine::testing::{Opening, TestCapture, wi_fi};
+use sniffer_engine::recording::{self, Entry};
+use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::testing::{Opening, TestCapture, TestEngine, wi_fi};
+use std::io::Cursor;
 use std::iter;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
@@ -17,6 +24,12 @@ const LEFT: Look = Look::Left {
 };
 const CHART_WIDTH: f32 = 312.0;
 const FRAMES: usize = 200;
+const RECONNECT: &str = include_str!("../../../engine/tests/recordings/reconnect.recording");
+const RECONNECTER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 22);
+const MOMENTS: [&str; 16] = [
+    "0:00", "0:01", "0:02", "0:03", "0:58", "0:59", "1:00", "1:01", "1:02", "1:03", "1:04", "1:05",
+    "1:06", "1:07", "1:08", "1:09",
+];
 
 fn packets(received: u32, sent: u32) -> Packets {
     Packets { received, sent }
@@ -82,6 +95,24 @@ fn every_row_shares_the_busiest_second_while_no_reply_shows_its_sent_packets() {
             point_at(47, 2.0),
         ]
     );
+}
+
+#[test]
+fn a_row_draws_only_the_present_stay_and_a_left_row_keeps_its_last_stay_frozen() {
+    let stay = timeline().since(Second(99));
+    let returned = Sparkline::of(Look::Moving, &stay, Second(102), 9);
+    assert_eq!(
+        returned.points,
+        vec![
+            point_at(44, 0.0),
+            point_at(45, 4.5),
+            point_at(46, 3.0),
+            point_at(47, 3.0),
+        ]
+    );
+    let left = Sparkline::of(LEFT, &stay, Second(130), 9);
+    assert_eq!(left.points, vec![point_at(46, 0.0), point_at(47, 4.5)]);
+    assert_eq!(Sparkline::of(LEFT, &stay, Second(900), 9), left);
 }
 
 #[test]
@@ -216,6 +247,102 @@ fn the_shading_fills_between_the_line_and_its_base_thinning_toward_the_base() {
                 || before.column + before.length < after.column),
         "neighbouring dots in a row make one run"
     );
+}
+
+fn reconnecting() -> (TestCapture, usize) {
+    let packets: Vec<Observation> = recording::entries(Cursor::new(RECONNECT))
+        .filter_map(|entry| {
+            let Entry::Datagram(datagram) = entry.expect("the recording reads") else {
+                return None;
+            };
+            Some(Observation::Datagram(Datagram {
+                remote: datagram.remote,
+                ports: datagram.ports,
+                direction: datagram.direction,
+                bytes: datagram.bytes,
+                time: datagram.time,
+                ..Datagram::sample(datagram.remote)
+            }))
+        })
+        .collect();
+    let count = packets.len();
+    (
+        TestCapture::with(vec![wi_fi()], Opening::Delivers(packets)),
+        count,
+    )
+}
+
+fn captioned_moments(window: &mut VisualTestContext) -> Vec<&'static str> {
+    let chart = window
+        .debug_bounds("peer chart")
+        .expect("the details chart is drawn");
+    let plotted = f32::from(chart.size.width) - tokens::SPARKLINE_END;
+    let last = exact(PEER_SECONDS.saturating_sub(1));
+    let mut moments = Vec::new();
+    for place in 0..PEER_SECONDS {
+        let across = exact(place) / last * plotted;
+        window.simulate_mouse_move(
+            point(px(f32::from(chart.origin.x) + across), chart.center().y),
+            None,
+            Modifiers::none(),
+        );
+        window.run_until_parked();
+        for moment in MOMENTS {
+            if is_drawn(window, moment) && !moments.contains(&moment) {
+                moments.push(moment);
+            }
+        }
+    }
+    moments
+}
+
+#[gpui::test]
+fn a_returning_peer_starts_a_new_chart_on_its_row_and_in_the_details(app: &mut TestAppContext) {
+    let (capture, count) = reconnecting();
+    let sniffer = TestEngine::default()
+        .capturing(capture)
+        .with_session(
+            Numbers::read(SESSION_NUMBERS).expect("the numbers read"),
+            EveryAddressUnlisted,
+        )
+        .build()
+        .expect("the engine starts");
+    let (shell, window) = capturing(app, Engine::running(sniffer), 1);
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut().wait_for_charts(|charts, _| {
+            let heard: u32 = charts
+                .packets
+                .values
+                .iter()
+                .map(|second| second.received.saturating_add(second.sent))
+                .sum();
+            usize::try_from(heard).is_ok_and(|total| total == count)
+        })
+    });
+    assert!(
+        has_heard,
+        "the capture counted every packet of the recording"
+    );
+    refresh(&shell, window);
+    let (scale, stay, whole) = shell.read_with(window, |view, _| {
+        let busiest =
+            |seconds: &Timeline<Packets>| seconds.values.iter().map(|second| second.received).max();
+        let seconds = view
+            .engine()
+            .sniffer()
+            .and_then(|running| running.peer_seconds(RECONNECTER.into()))
+            .expect("the peer has seconds");
+        (
+            view.engine().scale().map(|scale| scale.1),
+            busiest(&seconds.clone().since(Second(66))),
+            busiest(&seconds),
+        )
+    });
+    assert!(stay < whole, "the earlier stay had a busier second");
+    assert_eq!(scale, stay, "only the present stay sets the rows' scale");
+    assert!(is_drawn(window, "Traffic of 203.0.113.22"));
+    click(window, "Address of 203.0.113.22: 203.0.113.22");
+    assert_eq!(captioned_moments(window), vec!["1:06", "1:07"]);
 }
 
 fn busy(addresses: &[IpAddr]) -> TestCapture {

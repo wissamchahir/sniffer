@@ -26,7 +26,7 @@ use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
 use crate::settings::{self, Category, Change, Facts, Key, Level, Spot};
 use crate::sidebar::{self, Place};
-use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
+use crate::sparkline::{self, Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Accent, Appearance, Inks, Tokens};
 use crate::trail::{Trail, Visit, Way};
@@ -2884,7 +2884,7 @@ impl Shell {
                 let sighting = view.sightings.rows.get(index)?;
                 let is_selected = self.is_selected(sighting.address);
                 let sparkline = sparkline_scale.and_then(|(now, busiest)| {
-                    let timeline = self.engine.sniffer()?.peer_seconds(sighting.address)?;
+                    let timeline = sparkline::stay_seconds(self.engine.sniffer()?, sighting)?;
                     let status = Status::of(sighting, &view.sightings);
                     let look = Look::of(sighting, status, view.now);
                     Some(Sparkline::of(look, &timeline, now, busiest))
@@ -3253,7 +3253,7 @@ impl Render for Shell {
             });
             let chart = current.zip(in_capture).and_then(|(known, sighting)| {
                 let (now, _) = self.engine.scale()?;
-                let timeline = self.engine.sniffer()?.peer_seconds(address)?;
+                let timeline = sparkline::stay_seconds(self.engine.sniffer()?, sighting)?;
                 let look = Look::of(sighting, Status::of(sighting, &known.sightings), known.now);
                 let rates = sighting.traffic.map(|traffic| {
                     (

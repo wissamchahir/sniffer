@@ -104,6 +104,8 @@ Each point averages up to 3 seconds, and a 4×4 Bayer pattern of 2-pixel dots sh
 Every row shares one scale, the busiest second of any joined or left row, which `Sniffer::busiest_received` gives once a look.
 A joined row runs to the capture's current second, and a row with no direct link shows blue ticks for the packets sent.
 A left row stops at its last packet and turns gray, with an end line that fades from red over 15 minutes.
+A row and the details chart draw only the peer's present stay, which starts at `SessionSighting::stay_started`, so a peer who returns starts a new chart.
+A left row keeps the chart of its last stay, and an earlier stay doesn't set the scale.
 The sparkline is 148 pixels wide, 100 pixels when the table has less than 1,000 pixels, and a 3-pixel strip under the address when it has less than 700.
 The column adds 8 pixels on each side, unless you resized it.
 Its heading doesn't sort, and it hides and pins like the other columns.
