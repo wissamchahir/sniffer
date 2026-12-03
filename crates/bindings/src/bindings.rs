@@ -1856,6 +1856,7 @@ pub const ERROR_NOT_FOUND: i32 = 1168;
 pub const ERROR_NOT_SUPPORTED: i32 = 50;
 pub const ERROR_SUCCESS: i32 = 0;
 pub const E_INVALIDARG: windows_core::HRESULT = windows_core::HRESULT(0x80070057_u32 as _);
+pub const E_NOTIMPL: windows_core::HRESULT = windows_core::HRESULT(0x80004001_u32 as _);
 pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
 pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
 #[repr(C)]
