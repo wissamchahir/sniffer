@@ -1,24 +1,44 @@
+use crate::assets::Icon;
+use crate::choices::Sidebar;
 use crate::engine::{Control, Engine};
+use crate::palette::ToggleSidebar;
+use crate::parts;
 use crate::picker;
+use crate::settings::Change;
 use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Context, Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
 use gpui_component::TitleBar;
+use gpui_component::tooltip::Tooltip;
 use sniffer_engine::capturing::Snapshot;
 use strum::VariantArray as _;
 
 pub(crate) fn bar(
     engine: &Engine,
+    sidebar: Option<Sidebar>,
     area: &Area,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> TitleBar {
+    let toggle = sidebar.map(|shown| {
+        let name = wording::sidebar(shown);
+        parts::icon_button(name, Icon::Sidebar, icon_side, tokens)
+            .tooltip(move |window, app| {
+                Tooltip::new(name)
+                    .action(&ToggleSidebar, None)
+                    .build(window, app)
+            })
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(Change::Sidebar(shown.other()), window, shell_context);
+            }))
+    });
     let title_bar = TitleBar::new()
         .h(px(tokens::BAR_HEIGHT))
         .bg(tokens.panel)
-        .border_color(tokens.panel);
+        .border_color(tokens.panel)
+        .children(toggle);
     let Some(view) = engine.view() else {
         return title_bar;
     };

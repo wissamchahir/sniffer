@@ -15,6 +15,7 @@ gpui::actions!(
         CopyAddress,
         ImportNotebook,
         ExportNotebook,
+        ToggleSidebar,
         Quit
     ]
 );

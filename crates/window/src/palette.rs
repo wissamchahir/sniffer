@@ -1,6 +1,7 @@
 mod action;
 
 use crate::assets::Icon;
+use crate::choices::Sidebar;
 use crate::engine::Control;
 use crate::settings::Category;
 use crate::shell::Shell;
@@ -16,7 +17,7 @@ use strum::VariantArray as _;
 
 pub(crate) use action::{
     CopyAddress, ExportNotebook, FilterPeers, FindPeer, ImportNotebook, PauseCapture, Quit,
-    ShowPalette, ShowSettings, ToggleCapture,
+    ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
 };
 
 #[cfg(test)]
@@ -56,12 +57,14 @@ pub(crate) enum Command {
     NewList,
     Show(Place),
     Category(Category),
+    Sidebar(Sidebar),
 }
 
 pub(crate) struct Offered<'shell> {
     pub(crate) controls: &'shell [Control],
     pub(crate) has_selection: bool,
     pub(crate) has_filters: bool,
+    pub(crate) sidebar: Sidebar,
     pub(crate) lists: Vec<Place>,
 }
 
@@ -74,6 +77,7 @@ pub(crate) enum Keys {
     Capture,
     Pause,
     Copy,
+    Sidebar,
 }
 
 impl Command {
@@ -85,6 +89,7 @@ impl Command {
             Self::Find => Some(Keys::Find),
             Self::Filter => Some(Keys::Filter),
             Self::Copy => Some(Keys::Copy),
+            Self::Sidebar(_) => Some(Keys::Sidebar),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
             | Self::Columns
@@ -115,6 +120,8 @@ impl Keys {
             (Self::Pause, System::Windows) => "ctrl-shift-e",
             (Self::Copy, System::Mac) => "cmd-c",
             (Self::Copy, System::Windows) => "ctrl-c",
+            (Self::Sidebar, System::Mac) => "cmd-/",
+            (Self::Sidebar, System::Windows) => "ctrl-/",
         }
     }
 
@@ -127,6 +134,7 @@ impl Keys {
             Self::Capture => ("E", false),
             Self::Pause => ("E", true),
             Self::Copy => ("C", false),
+            Self::Sidebar => ("/", false),
         };
         match (system, has_shift) {
             (System::Mac, false) => format!("\u{2318}{key}"),
@@ -147,6 +155,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
         KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
         KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
+        KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
     ]);
     if System::CURRENT == System::Mac {
         app.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
@@ -170,8 +179,10 @@ pub(crate) fn bind(app: &mut App) {
                 MenuItem::action(wording::MENU_FIND_PEER, FindPeer),
                 MenuItem::action(wording::MENU_FILTER_PEERS, FilterPeers),
             ]),
-            Menu::new(wording::MENU_VIEW)
-                .items([MenuItem::action(wording::MENU_PALETTE, ShowPalette)]),
+            Menu::new(wording::MENU_VIEW).items([
+                MenuItem::action(wording::MENU_PALETTE, ShowPalette),
+                MenuItem::action(wording::MENU_SIDEBAR, ToggleSidebar),
+            ]),
         ]);
     }
 }
@@ -185,6 +196,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Capture(Control::Start),
         Command::Capture(Control::Pause),
         Command::Copy,
+        Command::Sidebar(Sidebar::Hidden),
     ]
     .iter()
     .filter_map(|command| {
@@ -215,7 +227,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .map(Command::Capture)
         .chain([Command::Find, Command::Filter])
         .chain(offered.has_filters.then_some(Command::ClearFilters))
-        .chain([Command::Columns])
+        .chain([Command::Columns, Command::Sidebar(offered.sidebar.other())])
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([
             Command::Source,

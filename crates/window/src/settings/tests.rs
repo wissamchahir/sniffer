@@ -1,7 +1,9 @@
 use super::{Category, Facts, entries, found};
+use crate::palette::{Keys, System};
+use crate::shell::Shell;
 use crate::tests::{click, engine_keeping, is_drawn, open_on, refresh};
 use crate::tokens::{Accent, Appearance};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::Target;
@@ -111,6 +113,55 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     assert_eq!(mode(again), ThemeMode::Dark);
     let accent = reopened.read_with(again, |view, _| view.window_choices().accent);
     assert_eq!(accent, Accent::Ember);
+}
+
+fn window_words(
+    shell: &Entity<Shell>,
+    window: &mut VisualTestContext,
+) -> BTreeMap<WindowWord, WindowWord> {
+    shell.update(window, |view, _| {
+        let choices = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices();
+        view.engine_mut().stop();
+        choices
+    })
+}
+
+fn word(text: &str) -> WindowWord {
+    WindowWord::parse(text).expect("a word")
+}
+
+#[gpui::test]
+fn the_sidebar_hides_from_layout_the_title_bar_or_its_shortcut_and_stays_hidden(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_drawn(window, "Everyone"));
+    click(window, "Settings");
+    assert!(!is_drawn(window, "Hide sidebar"));
+    click(window, "Layout");
+    assert!(is_drawn(window, "Title Layout"));
+    click(window, "Sidebar Hidden");
+    assert!(is_drawn(window, "Back"));
+    click(window, "Back");
+    assert!(!is_drawn(window, "Everyone"));
+    assert!(is_drawn(window, "Ready to capture"));
+    click(window, "Show sidebar");
+    assert!(is_drawn(window, "Everyone"));
+    window.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Everyone"));
+    assert_eq!(
+        window_words(&shell, window).get(&word("sidebar")),
+        Some(&word("hidden"))
+    );
+    let (_, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(!is_drawn(again, "Everyone"));
+    assert!(is_drawn(again, "Show sidebar"));
 }
 
 #[gpui::test]

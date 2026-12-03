@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Rows, Theme};
+use crate::choices::{Rows, Sidebar, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -99,6 +99,11 @@ pub(crate) const THEME_DOES: &str =
     "Sets a light or dark theme. System matches the system\u{2019}s theme.";
 pub(crate) const COLOR: &str = "Color";
 pub(crate) const COLOR_DOES: &str = "Sets the color that marks the selected row and joined peers.";
+pub(crate) const SIDEBAR: &str = "Sidebar";
+pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages beside the table.";
+pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
+pub(crate) const SHOW_SIDEBAR: &str = "Show sidebar";
+pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
@@ -647,6 +652,7 @@ pub(crate) fn since_text(since: Duration) -> String {
 pub(crate) fn category(category: Category) -> &'static str {
     match category {
         Category::Appearance => "Appearance",
+        Category::Layout => "Layout",
         Category::Table => "Table",
         Category::Capture => "Capture",
         Category::Alerts => "Alerts",
@@ -677,6 +683,17 @@ pub(crate) fn accent(accent: Accent) -> &'static str {
         Accent::Ember => "Ember",
         Accent::Acid => "Acid",
         Accent::Marble => "Marble",
+    }
+}
+
+pub(crate) fn shown(is_shown: bool) -> &'static str {
+    if is_shown { "Shown" } else { "Hidden" }
+}
+
+pub(crate) fn sidebar(sidebar: Sidebar) -> &'static str {
+    match sidebar {
+        Sidebar::Shown => HIDE_SIDEBAR,
+        Sidebar::Hidden => SHOW_SIDEBAR,
     }
 }
 
@@ -812,6 +829,8 @@ pub(crate) fn command(command: &Command) -> String {
         }
         Command::Show(place) => format!("Show {}", place.name()),
         Command::Category(chosen) => format!("{} settings", category(*chosen)),
+        Command::Sidebar(Sidebar::Shown) => SHOW_SIDEBAR.to_owned(),
+        Command::Sidebar(Sidebar::Hidden) => HIDE_SIDEBAR.to_owned(),
     }
 }
 
@@ -819,6 +838,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
     match command {
         Command::Capture(Control::Start | Control::Stop) => "Start or stop capture".to_owned(),
         Command::Capture(Control::Pause | Control::Resume) => "Pause or resume capture".to_owned(),
+        Command::Sidebar(_) => "Show or hide sidebar".to_owned(),
         Command::Palette
         | Command::Find
         | Command::Filter

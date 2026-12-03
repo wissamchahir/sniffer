@@ -1,4 +1,5 @@
 use super::{Command, Keys, Offered, System, commands};
+use crate::choices::Sidebar;
 use crate::engine::Control;
 use crate::settings::Category;
 use crate::sidebar::Place;
@@ -65,6 +66,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         controls: &[Control::Pause, Control::Stop],
         has_selection,
         has_filters: false,
+        sidebar: Sidebar::Shown,
         lists: vec![Place::List("Friends".into())],
     };
     assert_eq!(
@@ -80,6 +82,10 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(
         commands(&offered(false), "show friends"),
         [Command::Show(Place::List("Friends".into()))]
+    );
+    assert_eq!(
+        commands(&offered(false), "sidebar"),
+        [Command::Sidebar(Sidebar::Hidden)]
     );
     assert_eq!(commands(&offered(false), "zzz"), []);
 }
@@ -206,7 +212,10 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
             vec!["Start or Stop Capture", "Pause or Resume Capture"],
         ),
         ("Edit", vec!["Copy Address", "Find Peer", "Filter Peers"]),
-        ("View", vec!["Command Palette\u{2026}"]),
+        (
+            "View",
+            vec!["Command Palette\u{2026}", "Show or Hide Sidebar"],
+        ),
     ]
     .map(|(name, items)| {
         (

@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Choices, Rows, Theme};
+use crate::choices::{Choices, Rows, Sidebar, Theme};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
@@ -34,6 +34,7 @@ const FIELD_WIDTH: f32 = 220.0;
 pub(crate) enum Category {
     #[default]
     Appearance,
+    Layout,
     Table,
     Capture,
     Alerts,
@@ -46,6 +47,7 @@ impl Category {
     fn icon(self) -> Icon {
         match self {
             Self::Appearance => Icon::Theme,
+            Self::Layout => Icon::Sidebar,
             Self::Table => Icon::Columns,
             Self::Capture => Icon::Radar,
             Self::Alerts => Icon::Bell,
@@ -61,6 +63,7 @@ pub(crate) enum Change {
     Theme(Theme),
     Accent(Accent),
     Rows(Rows),
+    Sidebar(Sidebar),
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -148,6 +151,16 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             )
         })
         .collect::<Vec<_>>();
+    let sidebar = Sidebar::VARIANTS
+        .iter()
+        .map(|&sidebar| {
+            (
+                wording::shown(sidebar == Sidebar::Shown),
+                sidebar == choices.sidebar,
+                Change::Sidebar(sidebar),
+            )
+        })
+        .collect::<Vec<_>>();
     let swatches = Accent::VARIANTS
         .iter()
         .map(|&accent| (accent, accent == choices.accent))
@@ -164,6 +177,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::COLOR,
             wording::COLOR_DOES,
             Control::Swatches(swatches),
+        ),
+        entry(
+            Category::Layout,
+            wording::SIDEBAR,
+            wording::SIDEBAR_DOES,
+            segments(&sidebar),
         ),
         entry(
             Category::Table,
@@ -298,7 +317,9 @@ pub(crate) fn sidebar(
         tokens,
         icon_side,
     )
-    .on_click(context.listener(|shell, _, _, shell_context| shell.leave_settings(shell_context)));
+    .on_click(context.listener(|shell, _, window, shell_context| {
+        shell.leave_settings(window, shell_context);
+    }));
     let categories = Category::VARIANTS
         .iter()
         .zip(0_u64..)

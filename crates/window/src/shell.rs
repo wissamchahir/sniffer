@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{self, Choice as _, Choices, column_saved};
+use crate::choices::{self, Choice as _, Choices, Sidebar, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -49,7 +49,6 @@ use strum::VariantArray as _;
 mod tests;
 
 const PANEL_BORDERS: f32 = 2.0;
-const TABLE_LEFT: f32 = tokens::SIDEBAR_WIDTH + PANEL_BORDERS / 2.0;
 
 pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
 
@@ -282,6 +281,7 @@ impl Shell {
             controls: &controls,
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
+            sidebar: self.choices.sidebar,
             lists,
         };
         palette::commands(&offered, &self.command_search.read(context).value())
@@ -349,6 +349,9 @@ impl Shell {
             Command::Category(category) => {
                 self.place = Place::Settings;
                 self.choose_category(category, window, context);
+            }
+            Command::Sidebar(sidebar) => {
+                self.change_setting(Change::Sidebar(sidebar), window, context);
             }
         }
         context.notify();
@@ -470,7 +473,7 @@ impl Shell {
         } else if is_typing {
             window.focus(&self.focus, context);
         } else if self.place == Place::Settings {
-            self.leave_settings(context);
+            self.leave_settings(window, context);
         } else if self.selected.is_some() {
             self.close_details(window, context);
         }
@@ -481,8 +484,9 @@ impl Shell {
         self.choices.theme.appearance(self.system)
     }
 
-    pub(crate) fn leave_settings(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn leave_settings(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.place = Place::Everyone;
+        window.focus(&self.focus, context);
         context.notify();
     }
 
@@ -538,6 +542,10 @@ impl Shell {
             Change::Rows(rows) => {
                 self.choices.rows = rows;
                 rows.saved()
+            }
+            Change::Sidebar(sidebar) => {
+                self.choices.sidebar = sidebar;
+                sidebar.saved()
             }
             Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
@@ -1349,7 +1357,7 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         let layout = self.layout(window);
-        let at = f32::from(event.position.x) - TABLE_LEFT;
+        let at = f32::from(event.position.x) - self.table_left();
         if self.pins.drag(event, at, &layout) {
             context.notify();
         }
@@ -1367,13 +1375,26 @@ impl Shell {
         }
     }
 
+    fn has_sidebar(&self) -> bool {
+        self.choices.sidebar == Sidebar::Shown || self.place == Place::Settings
+    }
+
+    fn table_left(&self) -> f32 {
+        let sidebar = if self.has_sidebar() {
+            tokens::SIDEBAR_WIDTH
+        } else {
+            tokens::GAP
+        };
+        sidebar + PANEL_BORDERS / 2.0
+    }
+
     fn table_room(&self, width: f32) -> f32 {
         let details = if self.selected.is_some() {
             tokens::DETAILS_WIDTH + tokens::GAP
         } else {
             0.0
         };
-        width - tokens::SIDEBAR_WIDTH - tokens::GAP - PANEL_BORDERS - details
+        width - self.table_left() - tokens::GAP - PANEL_BORDERS / 2.0 - details
     }
 
     fn layout(&self, window: &Window) -> Layout {
@@ -1737,6 +1758,7 @@ impl Render for Shell {
             .min_w_0()
             .h_full()
             .gap(px(tokens::GAP))
+            .when(!self.has_sidebar(), |panel| panel.pl(px(tokens::GAP)))
             .pr(px(tokens::GAP))
             .pb(px(tokens::GAP))
             .children(message)
@@ -1768,23 +1790,25 @@ impl Render for Shell {
                         .children(details),
                 )
             });
-        let sidebar = if is_settings {
-            settings::sidebar(
+        let sidebar = if !self.has_sidebar() {
+            None
+        } else if is_settings {
+            Some(settings::sidebar(
                 &settings_shown,
                 &self.settings_search,
                 tokens,
                 icon_side,
                 context,
-            )
+            ))
         } else {
-            sidebar::sidebar(
+            Some(sidebar::sidebar(
                 (&self.place, &self.lists_area),
                 (self.engine.notebook().ok(), self.engine.lists()),
                 self.engine.view().map(|view| &view.sightings),
                 tokens,
                 icon_side,
                 context,
-            )
+            ))
         };
         let import_layer = self
             .preview()
@@ -1926,6 +1950,12 @@ impl Render for Shell {
                 },
             ))
             .on_action(context.listener(
+                |shell, _: &palette::ToggleSidebar, action_window, shell_context| {
+                    let other = shell.choices.sidebar.other();
+                    shell.run(Command::Sidebar(other), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
                 |shell, _: &palette::ToggleCapture, action_window, shell_context| {
                     shell.run_first(
                         [Control::Start, Control::Stop],
@@ -1962,6 +1992,7 @@ impl Render for Shell {
             ))
             .child(bar::bar(
                 &self.engine,
+                (!is_settings).then_some(self.choices.sidebar),
                 &self.source_area,
                 tokens,
                 icon_side,
@@ -1972,7 +2003,7 @@ impl Render for Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar)
+                    .children(sidebar)
                     .child(main_panel),
             )
     }

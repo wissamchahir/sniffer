@@ -1,4 +1,4 @@
-use super::{Choice as _, Choices, Rows, Theme, column_saved, hidden_at_first};
+use super::{Choice as _, Choices, Rows, Sidebar, Theme, column_saved, hidden_at_first};
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
@@ -19,27 +19,39 @@ fn saved(pairs: &[(&str, &str)]) -> BTreeMap<WindowWord, WindowWord> {
 
 #[test]
 fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
-    assert_eq!(Choices::read(&BTreeMap::new()), Choices::default());
+    let first = Choices {
+        theme: Theme::System,
+        accent: Accent::Ultramarine,
+        rows: Rows::Compact,
+        sidebar: Sidebar::Shown,
+        hidden: hidden_at_first(),
+    };
+    assert_eq!(Choices::read(&BTreeMap::new()), first);
+    assert_eq!(Choices::default(), first);
     assert_eq!(
         Choices::read(&saved(&[
             ("theme", "dark"),
             ("accent", "ember"),
-            ("rows", "comfortable")
+            ("rows", "comfortable"),
+            ("sidebar", "hidden")
         ])),
         Choices {
             theme: Theme::Dark,
             accent: Accent::Ember,
             rows: Rows::Comfortable,
-            hidden: hidden_at_first(),
+            sidebar: Sidebar::Hidden,
+            ..first.clone()
         }
     );
     assert_eq!(
-        Choices::read(&saved(&[("theme", "sepia"), ("accent", "acid")])),
+        Choices::read(&saved(&[
+            ("theme", "sepia"),
+            ("accent", "acid"),
+            ("sidebar", "folded")
+        ])),
         Choices {
-            theme: Theme::System,
             accent: Accent::Acid,
-            rows: Rows::Compact,
-            hidden: hidden_at_first(),
+            ..first
         }
     );
 }

@@ -107,11 +107,39 @@ impl Choice for Rows {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Sidebar {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+impl Sidebar {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Shown => Self::Hidden,
+            Self::Hidden => Self::Shown,
+        }
+    }
+}
+
+impl Choice for Sidebar {
+    const NAME: &'static str = "sidebar";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Shown => SHOWN,
+            Self::Hidden => HIDDEN,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
     pub(crate) accent: Accent,
     pub(crate) rows: Rows,
+    pub(crate) sidebar: Sidebar,
     pub(crate) hidden: BTreeSet<Column>,
 }
 
@@ -134,6 +162,7 @@ impl Choices {
             theme: Theme::read(saved),
             accent: Accent::read(saved),
             rows: Rows::read(saved),
+            sidebar: Sidebar::read(saved),
             hidden,
         }
     }
