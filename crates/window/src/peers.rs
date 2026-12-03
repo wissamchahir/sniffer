@@ -128,6 +128,22 @@ impl Column {
         }
     }
 
+    pub(crate) fn is_figures(self) -> bool {
+        self == Self::Address || self.is_number()
+    }
+
+    pub(crate) fn is_muted(self) -> bool {
+        matches!(
+            self,
+            Self::City
+                | Self::Network
+                | Self::Type
+                | Self::LastPacket
+                | Self::SeenBefore
+                | Self::Note
+        )
+    }
+
     pub(crate) fn is_number(self) -> bool {
         matches!(
             self,

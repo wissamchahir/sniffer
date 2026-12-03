@@ -13,6 +13,7 @@ pub(crate) const MONO: &str = "JetBrains Mono";
 pub(crate) const TEXT_SIZE: f32 = 13.0;
 pub(crate) const LINE_HEIGHT: f32 = 18.0;
 pub(crate) const HEADING_SIZE: f32 = 12.0;
+pub(crate) const FIGURES_SIZE: f32 = 12.0;
 pub(crate) const BAR_HEIGHT: f32 = 44.0;
 pub(crate) const GAP: f32 = 8.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;

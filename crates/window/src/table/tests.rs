@@ -545,3 +545,42 @@ fn the_end_home_and_page_keys_move_through_the_table_and_keep_the_row_in_view(
     press(window, "pageup");
     assert_eq!(selected(window), first);
 }
+
+#[test]
+fn addresses_and_numbers_read_in_figures_and_side_facts_read_muted() {
+    use strum::VariantArray as _;
+    let figures: Vec<Column> = Column::VARIANTS
+        .iter()
+        .copied()
+        .filter(|column| column.is_figures())
+        .collect();
+    assert_eq!(
+        figures,
+        [
+            Column::Address,
+            Column::ReceivedRate,
+            Column::SentRate,
+            Column::Received,
+            Column::Sent,
+            Column::Stayed,
+            Column::LastPacket,
+            Column::SeenBefore,
+        ]
+    );
+    let muted: Vec<Column> = Column::VARIANTS
+        .iter()
+        .copied()
+        .filter(|column| column.is_muted())
+        .collect();
+    assert_eq!(
+        muted,
+        [
+            Column::City,
+            Column::Network,
+            Column::Type,
+            Column::LastPacket,
+            Column::SeenBefore,
+            Column::Note,
+        ]
+    );
+}

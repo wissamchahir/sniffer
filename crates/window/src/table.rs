@@ -277,7 +277,6 @@ impl Render for Lifted {
             .border_color(tokens.rule)
             .text_size(px(tokens::HEADING_SIZE))
             .text_color(tokens.text)
-            .font_family(tokens::SANS)
             .child(wording::heading(self.column))
     }
 }
@@ -641,9 +640,7 @@ fn cell(column: Column, width: f32) -> Div {
         .px(px(CELL_INSET))
         .overflow_hidden()
         .whitespace_nowrap()
-        .when(column.is_number(), |number| {
-            number.justify_end().font_family(tokens::MONO)
-        })
+        .when(column.is_number(), Styled::justify_end)
 }
 
 pub(crate) fn row(
@@ -669,7 +666,8 @@ pub(crate) fn row(
                     peer.addresses,
                 );
                 let selector = format!("{} of {address}: {text}", wording::heading(column));
-                let color = ink(peer.place, status, column, tokens);
+                let color = ink(peer.place, status, column, tokens)
+                    .or_else(|| column.is_muted().then_some(tokens.muted));
                 let flag = sighting
                     .country
                     .as_ref()
@@ -680,6 +678,11 @@ pub(crate) fn row(
                     .flatten()
                     .map(|sparkline| strip(sparkline, address, (tokens, inks)));
                 cell(column, width)
+                    .when(column.is_figures(), |figures| {
+                        figures
+                            .font_family(tokens::MONO)
+                            .text_size(px(tokens::FIGURES_SIZE))
+                    })
                     .debug_selector(|| selector)
                     .when_some(color, Div::text_color)
                     .when_some(flag, |marked, drawn| {
