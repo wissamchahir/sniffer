@@ -66,6 +66,7 @@ pub(crate) enum Change {
     Sidebar(Sidebar),
     Details(Details),
     Charts(Charts),
+    ResetLayout,
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -217,6 +218,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::CHARTS,
             wording::CHARTS_DOES,
             segments(&charts),
+        ),
+        entry(
+            Category::Layout,
+            wording::RESET_LAYOUT,
+            wording::RESET_LAYOUT_DOES,
+            Control::Button(wording::RESET, Change::ResetLayout),
         ),
         entry(
             Category::Table,

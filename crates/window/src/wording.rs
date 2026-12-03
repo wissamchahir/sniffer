@@ -109,6 +109,9 @@ pub(crate) const DETAILS_DOES: &str =
     "Shows a peer\u{2019}s details to the right of the table or below it.";
 pub(crate) const CHARTS: &str = "Charts";
 pub(crate) const CHARTS_DOES: &str = "Shows the packets, players and ping charts above the table.";
+pub(crate) const RESET_LAYOUT: &str = "Reset layout";
+pub(crate) const RESET_LAYOUT_DOES: &str =
+    "Returns the sidebar, details and charts to their defaults.";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";

@@ -1,4 +1,5 @@
 use super::{Category, Facts, entries, found};
+use crate::choices::Choices;
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
 use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, open_on, refresh};
@@ -211,6 +212,34 @@ fn the_charts_hide_from_layout_and_stay_hidden(app: &mut TestAppContext) {
     );
     let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
     assert!(!is_drawn(again, "Packets/s"));
+}
+
+#[gpui::test]
+fn reset_layout_returns_the_sidebar_details_and_charts_to_their_defaults(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Layout");
+    click(window, "Sidebar Hidden");
+    click(window, "Details Below");
+    click(window, "Charts Hidden");
+    assert_ne!(
+        shell.read_with(window, |view, _| view.window_choices()),
+        Choices::default()
+    );
+    click(window, "Reset");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.window_choices()),
+        Choices::default()
+    );
+    let saved = window_words(&shell, window);
+    for (name, value) in [
+        ("sidebar", "shown"),
+        ("details", "right"),
+        ("charts", "shown"),
+    ] {
+        assert_eq!(saved.get(&word(name)), Some(&word(value)), "{name}");
+    }
 }
 
 #[gpui::test]

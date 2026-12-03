@@ -563,6 +563,19 @@ impl Shell {
                 self.choices.charts = charts;
                 charts.saved()
             }
+            Change::ResetLayout => {
+                let first = Choices::default();
+                self.choices.sidebar = first.sidebar;
+                self.choices.details = first.details;
+                self.choices.charts = first.charts;
+                let values = [
+                    first.sidebar.saved(),
+                    first.details.saved(),
+                    first.charts.saved(),
+                ];
+                self.submit(Edit::Set(values.into_iter().flatten().collect()), context);
+                None
+            }
             Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
             Change::Alert(kind, is_enabled) => Some(SettingValue::Alert { kind, is_enabled }),
