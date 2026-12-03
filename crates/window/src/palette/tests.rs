@@ -159,7 +159,9 @@ fn the_capture_shortcuts_start_pause_resume_and_stop(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn arrows_move_the_selection_and_escape_closes_the_details(app: &mut TestAppContext) {
+fn arrows_move_the_selection_and_escape_closes_the_details_then_clears_it(
+    app: &mut TestAppContext,
+) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
     let selected =
@@ -178,6 +180,8 @@ fn arrows_move_the_selection_and_escape_closes_the_details(app: &mut TestAppCont
     );
     key(window, "up");
     assert_eq!(selected(window), Some(first));
+    key(window, "escape");
+    assert_eq!(selected(window), Some(first), "the row stays selected");
     key(window, "escape");
     assert_eq!(selected(window), None);
 }

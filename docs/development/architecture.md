@@ -94,7 +94,8 @@ The details show the focused row, and their list toggles and the row menu's list
 The details' Traffic section starts with the peer's latest 2 minutes, received above and sent below, on a scale of its own.
 Hovering it names one second's capture time and its packets in and out, and a left peer's chart stays as it was when it left.
 While the details sit to the right and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
-Escape or the details' close button closes them.
+Escape closes the details and keeps the selection, and the details' close button closes them and clears it.
+Return or a click on a selected row opens the details again.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 Under Your notes, the details' History section shows the peer's sniffs in all, in the past day, week, month and year, and the dates it was first and last seen, from `Sniffer::history` read when the details open.
 The periods are the engine's `SeenCounts` windows of 1, 7, 30 and 365 days, and the dates are in UTC.
@@ -149,7 +150,7 @@ The palette and Settings write them as each system does, such as ⇧⌘P on a Ma
 On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, import and export commands.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
-Escape closes the palette, an import, a menu or other open layer, a text field's focus, Settings and then the details, in that order.
+Escape closes the palette, an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
 An open layer is the row menu, the picker, Filter, Columns, a heading's menu, the list name field, a list's menu, the Delete question or the Hide anyway question.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.

@@ -17,7 +17,7 @@ use crate::peers::{self, Column, Sort, Status};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
-use crate::selection::{Click, Selection};
+use crate::selection::{Click, Pane, Selection};
 use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
@@ -592,6 +592,9 @@ impl Shell {
                 let list = asked.clone();
                 self.delete_list(&list, context);
             }
+            ("enter", None) if is_bare && can_step && self.selected.is_some() => {
+                self.open_details(window, context);
+            }
             (_, _) => match Step::in_table(keystroke, System::CURRENT) {
                 Some(step) if can_step => self.step(step, window, context),
                 _ => return,
@@ -618,8 +621,11 @@ impl Shell {
             window.focus(&self.focus, context);
         } else if self.place == Place::Settings {
             self.leave_settings(window, context);
-        } else if self.selected.is_some() {
-            self.close_details(window, context);
+        } else if let Some(selection) = &self.selected {
+            match selection.pane() {
+                Pane::Open => self.hide_details(window, context),
+                Pane::Closed => self.close_details(window, context),
+            }
         }
         context.notify();
     }
@@ -982,6 +988,22 @@ impl Shell {
         context.notify();
     }
 
+    fn open_details(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if let Some(selection) = self.selected.clone() {
+            self.show_selection(selection.with_pane(Pane::Open), window, context);
+        }
+    }
+
+    fn hide_details(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.save_all(context);
+        self.selected = self
+            .selected
+            .take()
+            .map(|selection| selection.with_pane(Pane::Closed));
+        window.focus(&self.focus, context);
+        context.notify();
+    }
+
     pub(crate) fn close_details(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.save_all(context);
         self.selected = None;
@@ -1042,7 +1064,7 @@ impl Shell {
     }
 
     fn save(&self, field: Field, context: &Context<'_, Self>) {
-        let Some(peer) = self.selected() else {
+        let Some(peer) = self.shown().map(Selection::focus) else {
             return;
         };
         let Ok(notebook) = self.engine.notebook() else {
@@ -1756,7 +1778,7 @@ impl Shell {
     }
 
     fn has_details_beside(&self) -> bool {
-        self.selected.is_some() && self.choices.details == Details::Right
+        self.shown().is_some() && self.choices.details == Details::Right
     }
 
     fn table_left(&self) -> f32 {
@@ -2026,6 +2048,12 @@ impl Shell {
         self.selected.as_ref().map(Selection::focus)
     }
 
+    fn shown(&self) -> Option<&Selection> {
+        self.selected
+            .as_ref()
+            .filter(|selection| selection.pane() == Pane::Open)
+    }
+
     fn is_selected(&self, address: IpAddr) -> bool {
         self.selected
             .as_ref()
@@ -2062,7 +2090,7 @@ impl Render for Shell {
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
         let current = self.engine.view();
-        let details = self.selected.as_ref().map(|selection| {
+        let details = self.shown().map(|selection| {
             let address = selection.focus();
             let in_capture = current.and_then(|known| {
                 known

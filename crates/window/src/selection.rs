@@ -24,11 +24,18 @@ impl Click {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pane {
+    Open,
+    Closed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
     anchor: IpAddr,
     focus: IpAddr,
     others: BTreeSet<IpAddr>,
+    pane: Pane,
 }
 
 impl Selection {
@@ -37,11 +44,20 @@ impl Selection {
             anchor: address,
             focus: address,
             others: BTreeSet::new(),
+            pane: Pane::Open,
         }
     }
 
     pub(crate) fn focus(&self) -> IpAddr {
         self.focus
+    }
+
+    pub(crate) fn pane(&self) -> Pane {
+        self.pane
+    }
+
+    pub(crate) fn with_pane(self, pane: Pane) -> Self {
+        Self { pane, ..self }
     }
 
     pub(crate) fn contains(&self, address: IpAddr) -> bool {
@@ -76,6 +92,7 @@ impl Selection {
             self.focus = address;
         }
         self.anchor = self.focus;
+        self.pane = Pane::Open;
         Some(self)
     }
 
@@ -95,6 +112,7 @@ impl Selection {
                 .copied()
                 .filter(|shown| *shown != address)
                 .collect(),
+            pane: Pane::Open,
         }
     }
 }

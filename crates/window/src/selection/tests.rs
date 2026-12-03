@@ -193,6 +193,11 @@ fn selected(shell: &Entity<Shell>, window: &VisualTestContext) -> Option<IpAddr>
     shell.read_with(window, |view, _| view.selected())
 }
 
+fn press(window: &mut VisualTestContext, keys: &str) {
+    window.simulate_keystrokes(keys);
+    window.run_until_parked();
+}
+
 fn rows_from_the_top(window: &mut VisualTestContext) -> [(&'static str, IpAddr); 3] {
     let mut rows = [(ROWS[0], RESOLVER), (ROWS[1], QUAD), (ROWS[2], CLOUD)].map(|(row, peer)| {
         let top = window
@@ -227,4 +232,90 @@ fn a_shift_click_moves_the_details_to_the_clicked_row_and_keeps_the_anchor(
     click(window, "Menu Add to Friends");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::from([top.1, middle.1]));
+}
+
+#[gpui::test]
+fn escape_hides_the_details_and_keeps_the_row_then_a_second_escape_clears_it(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    click_with(window, ROWS[0], Modifiers::none());
+    assert!(is_drawn(window, "Header 8.8.8.8"));
+    press(window, "escape");
+    assert!(!is_drawn(window, "Header 8.8.8.8"));
+    assert!(!is_drawn(window, "Close details"));
+    assert_eq!(selected(&shell, window), Some(RESOLVER));
+    press(window, "escape");
+    assert_eq!(selected(&shell, window), None);
+    assert!(!is_drawn(window, "Header 8.8.8.8"));
+}
+
+#[gpui::test]
+fn return_or_a_click_on_the_selected_row_opens_the_hidden_details(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    click_with(window, ROWS[0], Modifiers::none());
+    press(window, "escape");
+    assert!(!is_drawn(window, "Header 8.8.8.8"));
+    press(window, "enter");
+    assert!(is_drawn(window, "Header 8.8.8.8"));
+    press(window, "escape");
+    click_with(window, ROWS[0], Modifiers::none());
+    assert!(is_drawn(window, "Header 8.8.8.8"));
+    assert_eq!(selected(&shell, window), Some(RESOLVER));
+}
+
+#[gpui::test]
+fn return_with_nothing_selected_opens_no_details(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    press(window, "enter");
+    assert_eq!(selected(&shell, window), None);
+    assert!(!is_drawn(window, "Close details"));
+}
+
+#[gpui::test]
+fn a_label_typed_before_escape_is_kept_and_shown_when_the_details_open_again(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    click_with(window, ROWS[0], Modifiers::none());
+    click(window, "Field Label");
+    window.simulate_input("Resolver");
+    window.run_until_parked();
+    press(window, "escape");
+    press(window, "escape");
+    refresh(&shell, window);
+    let label = |drawn: &VisualTestContext| {
+        shell.read_with(drawn, |view, _| {
+            view.engine()
+                .notebook()
+                .expect("the notebook reads")
+                .labels
+                .get(&RESOLVER)
+                .cloned()
+        })
+    };
+    assert_eq!(label(window).as_deref(), Some("Resolver"));
+    press(window, "enter");
+    assert!(is_drawn(window, "Header 8.8.8.8"));
+    assert_eq!(label(window).as_deref(), Some("Resolver"));
+}
+
+#[gpui::test]
+fn the_row_menu_acts_on_every_selected_row_with_the_details_hidden(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    let secondary = window.update(|_, application| Modifiers::secondary_key(application));
+    click_with(window, ROWS[0], Modifiers::none());
+    click_with(window, ROWS[1], secondary);
+    press(window, "escape");
+    assert!(!is_drawn(window, "Close details"));
+    right_click(window, ROWS[0]);
+    click(window, "Menu Add to Friends");
+    refresh(&shell, window);
+    assert_eq!(friends(&shell, window), BTreeSet::from([RESOLVER, QUAD]));
+    assert!(!is_drawn(window, "Close details"));
 }
