@@ -196,9 +196,15 @@ fn the_charts_show_the_capture_above_the_table_with_a_value_on_hover(app: &mut T
         window.debug_bounds("1 out").is_some(),
         "the packets read 1 out"
     );
+    let sentence = window
+        .debug_bounds(wording::NO_PLAYER_COUNT)
+        .expect("the players need session numbers");
+    let players = window
+        .debug_bounds(wording::metric(Metric::Players))
+        .expect("the players chart is drawn");
     assert!(
-        window.debug_bounds(wording::NO_PLAYER_COUNT).is_some(),
-        "the players need session numbers"
+        sentence.bottom() <= players.bottom(),
+        "the sentence sits inside the players chart"
     );
     assert!(
         window.debug_bounds(wording::NO_PINGS).is_none(),

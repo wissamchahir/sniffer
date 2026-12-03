@@ -551,6 +551,10 @@ fn cell(
     let missing = sources.missing(metric).map(|sentence| {
         div()
             .debug_selector(|| sentence.to_owned())
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
             .text_color(tokens.faint)
             .child(sentence)
     });
@@ -600,7 +604,14 @@ fn cell(
                         .child(more),
                 ),
         )
-        .child(div().flex_1().min_h_0().child(chart).children(missing))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(chart)
+                .children(missing),
+        )
 }
 
 pub(crate) fn tip(
