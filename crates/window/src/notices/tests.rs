@@ -11,14 +11,14 @@ use gpui::{
     App, Entity, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext, point,
     px,
 };
-use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery};
+use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery, Volume};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{Fault, Observation};
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, wi_fi};
 use sniffer_engine::toast::{Blocker, Notice, Refusal};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
@@ -576,4 +576,56 @@ fn a_notification_a_group_policy_turned_off_offers_no_answer(app: &mut TestAppCo
         "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off."
     ));
     assert!(!is_drawn(window, "Open notification settings"));
+}
+
+#[gpui::test]
+fn a_batch_of_alerts_plays_the_sound_once_at_the_volume_unless_every_sound_is_off(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    let news = News {
+        alerts: vec![
+            Alert::NewPeer { address: GOOGLE },
+            Alert::LineLoss {
+                target: GOOGLE,
+                at: SystemTime::UNIX_EPOCH,
+                lost: 1,
+                sent: 3,
+            },
+        ],
+        arp_warnings: Vec::new(),
+        arrivals: Vec::new(),
+        failure: None,
+    };
+    let quieter = Volume::new(25).expect("25 is a volume");
+    let on = AlertSettings::default()
+        .with(AlertKind::NewPeer, true)
+        .with(AlertKind::LineLoss, true)
+        .with_volume(quieter);
+    let silent = on
+        .with_delivery(AlertKind::NewPeer, Delivery::Sound, false)
+        .with_delivery(AlertKind::LineLoss, Delivery::Sound, false);
+    for (settings, expected) in [(on, vec![quieter]), (silent, Vec::new())] {
+        let played = RefCell::new(Vec::new());
+        let mut unseen = Unseen::default();
+        window.update(|opened, opened_app| {
+            raise(
+                &news,
+                &mut Reach {
+                    addresses: Addresses::Hidden,
+                    tokens: Tokens::of(Appearance::Dark, Accent::default()),
+                    settings,
+                    unseen: &mut unseen,
+                    looking_at: None,
+                    shell: shell.downgrade(),
+                    system: |_: &Notice, _: &Opens, _: &App| Ok(()),
+                    sound: |volume| played.borrow_mut().push(volume),
+                },
+                opened,
+                opened_app,
+            );
+        });
+        assert_eq!(played.into_inner(), expected);
+    }
 }
