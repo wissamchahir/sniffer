@@ -6,7 +6,7 @@ use crate::tests::{
 };
 use crate::wording;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use sniffer_engine::storage::{Edit, EditError, ListName, Problem};
+use sniffer_engine::storage::{Edit, EditError, ListColor, ListName, Problem};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -542,4 +542,104 @@ fn an_empty_list_offers_no_add_from_session_without_a_session(app: &mut TestAppC
     click(window, "Crew");
     assert!(is_drawn(window, "Crew is empty"));
     assert!(!is_drawn(window, "Add from session"));
+}
+
+fn undo(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    window.simulate_keystrokes(Keys::Undo.binding(System::CURRENT));
+    window.run_until_parked();
+    refresh(shell, window);
+}
+
+#[gpui::test]
+fn undo_takes_dropped_rows_back_off_the_list(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(&shell, window, vec![listed(CREW, "Friends")]);
+    lift(window, RESOLVER_ROW, "Friends");
+    drop_on(window, "Friends");
+    refresh(&shell, window);
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([CREW, RESOLVER])
+    );
+    undo(&shell, window);
+    assert_eq!(on_list(&shell, window, "Friends"), BTreeSet::from([CREW]));
+}
+
+#[gpui::test]
+fn undo_takes_people_added_from_the_session_back_off_the_list(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER, QUAD])), 2);
+    save(
+        &shell,
+        window,
+        vec![Edit::MakeList(
+            ListName::parse("Crew").expect("a list name"),
+        )],
+    );
+    click(window, "Crew");
+    click(window, "Add from session");
+    window.simulate_input("9.9.9.9");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Crew is empty"));
+    undo(&shell, window);
+    assert!(is_drawn(window, "Crew is empty"));
+    assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::new());
+    assert_eq!(list_names(&shell, window), ["Crew"]);
+}
+
+#[gpui::test]
+fn undo_brings_back_a_deleted_list_with_its_people_color_and_place(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(CREW, "Friends"),
+            listed(FRIEND.into(), "Crew"),
+            Edit::MakeList(ListName::parse("Pals").expect("a list name")),
+            Edit::ColorList {
+                list: ListName::parse("Crew").expect("a list name"),
+                color: ListColor::Red,
+            },
+        ],
+    );
+    right_click(window, "Crew");
+    click(window, "Menu Delete list");
+    click(window, "Delete list");
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Friends", "Pals"]);
+    undo(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Friends", "Crew", "Pals"]);
+    assert!(is_drawn(window, "Sidebar Crew red"));
+    assert_eq!(
+        on_list(&shell, window, "Crew"),
+        BTreeSet::from([FRIEND.into()])
+    );
+}
+
+#[gpui::test]
+fn undo_renames_a_list_back_then_does_nothing_once_no_step_is_left(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    reveal_new_list(window);
+    click(window, "New list");
+    name_list(&shell, window, "Crew");
+    right_click(window, "Crew");
+    click(window, "Menu Rename");
+    window.simulate_keystrokes("secondary-a backspace");
+    name_list(&shell, window, "Mates");
+    assert_eq!(list_names(&shell, window), ["Mates"]);
+    undo(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Crew"]);
+    undo(&shell, window);
+    assert_eq!(list_names(&shell, window), Vec::<String>::new());
+    undo(&shell, window);
+    assert_eq!(list_names(&shell, window), Vec::<String>::new());
+    assert!(!is_drawn(window, "Sidebar Crew blue"));
 }

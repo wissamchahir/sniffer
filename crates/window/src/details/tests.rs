@@ -20,6 +20,12 @@ use crate::shell::Shell;
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
 
+const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Undo \u{2318}Z"
+} else {
+    "Keys Undo Ctrl+Z"
+};
+
 fn notes(shell: &Entity<Shell>, window: &VisualTestContext) -> PeerNotes {
     shell.read_with(window, |view, _| {
         view.engine()
@@ -378,4 +384,67 @@ fn traffic_figures_and_the_hostname_read_in_figures_while_words_do_not() {
             Fact::Stayed,
         ]
     );
+}
+
+fn undo_from_the_palette(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("undo");
+    window.run_until_parked();
+    assert!(is_drawn(window, UNDO_KEYS));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(shell, window);
+}
+
+#[gpui::test]
+fn undo_brings_back_the_note_then_the_label_and_then_does_nothing(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    type_into(window, "Field Label", "Rival");
+    type_into(window, "Field Note", "Sends a lot");
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).note.as_deref(), Some("Sends a lot"));
+    undo_from_the_palette(&shell, window);
+    let saved = notes(&shell, window);
+    assert_eq!(saved.label.as_deref(), Some("Rival"));
+    assert_eq!(saved.note, None);
+    undo_from_the_palette(&shell, window);
+    assert_eq!(notes(&shell, window), PeerNotes::default());
+    undo_from_the_palette(&shell, window);
+    assert_eq!(notes(&shell, window), PeerNotes::default());
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(
+        notes(&shell, window),
+        PeerNotes::default(),
+        "closing the details saves the emptied fields, not the undone text"
+    );
+}
+
+#[gpui::test]
+fn the_undo_keys_in_a_field_undo_its_typing_and_leave_the_notebook(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    type_into(window, "Field Label", "Rival");
+    refresh(&shell, window);
+    window.simulate_input(" two");
+    window.simulate_keystrokes(Keys::Undo.binding(System::CURRENT));
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).label.as_deref(), Some("Rival"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).label.as_deref(), Some("Rival"));
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.simulate_keystrokes(Keys::Undo.binding(System::CURRENT));
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(notes(&shell, window).label, None);
 }

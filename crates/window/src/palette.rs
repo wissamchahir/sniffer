@@ -29,7 +29,7 @@ pub(crate) use action::{
     GoToPage7, GoToPage8, GoToPage9, ImportNotebook, IncreaseTextSize, ListFirst, ListLast,
     ListNext, ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
     PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
-    ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
+    ToggleCapture, ToggleCharts, ToggleSidebar, Undo, ZoomTable,
 };
 pub(crate) use question::{
     Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text, matches,
@@ -182,6 +182,7 @@ pub(crate) enum Command {
     CopyDebug,
     Row(menu::Choice),
     DeleteList(ListName),
+    Undo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
@@ -377,6 +378,7 @@ pub(crate) enum Keys {
     Forward,
     Reveal,
     GoTo,
+    Undo,
     Page(PageNumber),
 }
 
@@ -418,7 +420,8 @@ impl Command {
             | Self::CopyVersion
             | Self::CopyDebug
             | Self::Row(_)
-            | Self::DeleteList(_) => Group::Commands,
+            | Self::DeleteList(_)
+            | Self::Undo => Group::Commands,
         }
     }
 
@@ -457,6 +460,7 @@ impl Command {
             Self::RevealTitleBar => Some(Keys::Reveal),
             Self::GoTo => Some(Keys::GoTo),
             Self::GoToPage(page) => Some(Keys::Page(*page)),
+            Self::Undo => Some(Keys::Undo),
             Self::ClearFilters
             | Self::Columns
             | Self::Source
@@ -521,6 +525,8 @@ impl Keys {
             (Self::Reveal, System::Windows) => "ctrl-shift-t",
             (Self::GoTo, System::Mac) => "cmd-k",
             (Self::GoTo, System::Windows) => "ctrl-k",
+            (Self::Undo, System::Mac) => "cmd-z",
+            (Self::Undo, System::Windows) => "ctrl-z",
             (Self::Page(page), System::Mac) => page.keys().0,
             (Self::Page(page), System::Windows) => page.keys().1,
         }
@@ -649,6 +655,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
         KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
         KeyBinding::new(binding(Keys::Copy), CopyAddress, Some(WINDOW_CONTEXT)),
+        KeyBinding::new(binding(Keys::Undo), Undo, Some(WINDOW_CONTEXT)),
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
         KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
         KeyBinding::new(binding(Keys::Zoom), ZoomTable, None),
@@ -688,6 +695,8 @@ pub(crate) fn bind(app: &mut App) {
                 MenuItem::action(wording::MENU_PAUSE_OR_RESUME, PauseCapture),
             ]),
             Menu::new(wording::MENU_EDIT).items([
+                MenuItem::action(wording::MENU_UNDO, Undo),
+                MenuItem::separator(),
                 MenuItem::action(wording::MENU_COPY_ADDRESS, CopyAddress),
                 MenuItem::action(wording::MENU_FIND_PEER, FindPeer),
                 MenuItem::action(wording::MENU_FILTER_PEERS, FilterPeers),
@@ -723,6 +732,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Capture(Control::Start),
         Command::Capture(Control::Pause),
         Command::Copy,
+        Command::Undo,
         Command::Sidebar(Sidebar::Hidden),
         Command::DismissNotice,
         Command::Zoom,
@@ -794,6 +804,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
             Command::ExportTable(Format::Csv),
             Command::ExportTable(Format::Json),
             Command::NewList,
+            Command::Undo,
         ])
         .chain(offered.list.clone().map(Command::DeleteList))
         .chain(places.map(Command::Show))

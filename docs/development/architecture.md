@@ -147,6 +147,9 @@ Rename asks for the new name in the palette, and the field starts with the prese
 Enter on its Rename list row renames the list, and the palette refuses a name as New list does.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
 Delete on an empty list deletes it at once.
+Undo, in the palette and a Mac's Edit menu, reverses the last change to a label, a note or a list through `Sniffer::undo`, one step at a time.
+Command Z or Ctrl Z runs Undo everywhere except in a text field, where it undoes the field's typing.
+Undo does nothing when no change is left to undo.
 A Saved view lists its people under Here now, for an address the open capture holds as joined, and Not here for the rest, with labelled people first.
 Without session numbers, every address in the open capture counts as here now.
 Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
@@ -181,6 +184,7 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - Find a peer, Filter peers, and Clear filters while a filter is in use
 - Choose columns, and Copy address while a peer is selected
 - Dismiss notice
+- Undo
 - Change adapter…, which opens the picker, and import, export and the two table exports
 - New list, every view and page, and each Settings category
 - Switch appearance, and Change colorway…, which lists the colorways for the theme on screen with the current one marked

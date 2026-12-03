@@ -917,6 +917,7 @@ impl Shell {
                 window.focus(&self.focus, context);
                 self.open_columns(context);
             }
+            Command::Undo => self.undo(window, context),
             Command::Copy => {
                 if let Some(address) = self.selected() {
                     context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
@@ -1728,6 +1729,12 @@ impl Shell {
             }
             None => None,
         };
+        self.fill_fields(address, window, context);
+        window.focus(&self.focus, context);
+        context.notify();
+    }
+
+    fn fill_fields(&self, address: IpAddr, window: &mut Window, context: &mut Context<'_, Self>) {
         let notebook = self.engine.notebook().ok();
         let text = |texts: Option<&BTreeMap<IpAddr, String>>| {
             texts
@@ -1738,8 +1745,32 @@ impl Shell {
         let label = text(notebook.map(|known| &known.labels));
         let note = text(notebook.map(|known| &known.notes));
         self.fields.fill([&label, &note], window, context);
-        window.focus(&self.focus, context);
-        context.notify();
+    }
+
+    fn undo(&self, window: &Window, context: &Context<'_, Self>) {
+        self.save_all(context);
+        let Some(pending) = self.engine.undo() else {
+            return;
+        };
+        context
+            .spawn_in(window, async move |shell, application| {
+                let undone = application
+                    .background_executor()
+                    .spawn(async move { pending.wait() })
+                    .await;
+                let _answered =
+                    shell.update_in(application, |opened, opened_window, shell_context| {
+                        if let Err(problem) = undone {
+                            opened.message = Some(wording::unsaved(&problem).into());
+                        }
+                        opened.engine.refresh();
+                        if let Some(address) = opened.shown().map(Selection::focus) {
+                            opened.fill_fields(address, opened_window, shell_context);
+                        }
+                        shell_context.notify();
+                    });
+            })
+            .detach();
     }
 
     fn open_details(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -3722,6 +3753,11 @@ impl Render for Shell {
             .on_action(context.listener(
                 |shell, _: &palette::FilterPeers, action_window, shell_context| {
                     shell.run(Command::Filter, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::Undo, action_window, shell_context| {
+                    shell.run(Command::Undo, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(

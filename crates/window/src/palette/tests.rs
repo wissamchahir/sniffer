@@ -108,6 +108,10 @@ fn each_system_writes_a_shortcut_its_own_way() {
         ]
     );
     assert_eq!(
+        shown(Keys::Undo),
+        ("\u{2318}Z".to_owned(), "Ctrl+Z".to_owned())
+    );
+    assert_eq!(
         (
             Keys::Pause.binding(System::Mac),
             Keys::Pause.binding(System::Windows)
@@ -534,7 +538,10 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
             "Capture",
             vec!["Start or Stop Capture", "Pause or Resume Capture"],
         ),
-        ("Edit", vec!["Copy Address", "Find Peer", "Filter Peers"]),
+        (
+            "Edit",
+            vec!["Undo", "-", "Copy Address", "Find Peer", "Filter Peers"],
+        ),
         (
             "View",
             vec![

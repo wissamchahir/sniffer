@@ -228,6 +228,7 @@ pub(crate) const MENU_START_OR_STOP: &str = "Start or Stop Capture";
 pub(crate) const MENU_PAUSE_OR_RESUME: &str = "Pause or Resume Capture";
 pub(crate) const MENU_EDIT: &str = "Edit";
 pub(crate) const MENU_COPY_ADDRESS: &str = "Copy Address";
+pub(crate) const MENU_UNDO: &str = "Undo";
 pub(crate) const MENU_FIND_PEER: &str = "Find Peer";
 pub(crate) const MENU_FILTER_PEERS: &str = "Filter Peers";
 pub(crate) const MENU_VIEW: &str = "View";
@@ -1728,6 +1729,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::CopyDebug => "Copy debug info".to_owned(),
         Command::Row(chosen) => choice(chosen),
         Command::DeleteList(_) => DELETE_LIST.to_owned(),
+        Command::Undo => MENU_UNDO.to_owned(),
     }
 }
 
@@ -1769,7 +1771,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::CopyVersion
         | Command::CopyDebug
         | Command::Row(_)
-        | Command::DeleteList(_) => self::command(command),
+        | Command::DeleteList(_)
+        | Command::Undo => self::command(command),
     }
 }
 

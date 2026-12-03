@@ -319,6 +319,13 @@ impl Engine {
         }
     }
 
+    pub(crate) fn undo(&self) -> Option<Pending<()>> {
+        match self {
+            Self::Running(running) => Some(running.sniffer.undo()),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
     pub(crate) fn check_import(
         &self,
         file: &NotebookFile,

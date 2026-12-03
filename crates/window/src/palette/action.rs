@@ -45,6 +45,7 @@ gpui::actions!(
         GoToPage6,
         GoToPage7,
         GoToPage8,
-        GoToPage9
+        GoToPage9,
+        Undo
     ]
 );
