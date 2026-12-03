@@ -81,6 +81,7 @@ pub(crate) enum Overlay {
     Columns,
     Heading(Column, Point<Pixels>),
     Arrange(ListName, Point<Pixels>),
+    Place(Place, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
     Hide(Target, Vec<CompanyNetwork>, Point<Pixels>),
     Fact(Fact, Point<Pixels>),
@@ -2428,6 +2429,16 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn open_place_menu(
+        &mut self,
+        place: Place,
+        position: Point<Pixels>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Place(place, position));
+        context.notify();
+    }
+
     pub(crate) fn arrange(
         &mut self,
         list: &ListName,
@@ -3848,6 +3859,9 @@ impl Render for Shell {
                 (tokens, icon_side),
                 context,
             ),
+            Overlay::Place(place, position) => {
+                sidebar::place_layer((place, *position), tokens, context)
+            }
             Overlay::Fact(fact, position) => menu::fact_layer(*fact, *position, tokens, context),
             Overlay::Hide(target, networks, position) => menu::hide_layer(
                 (target, networks, *position),

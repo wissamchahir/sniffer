@@ -1,5 +1,8 @@
 use crate::assets::Icon;
+use crate::choices::Sidebar;
 use crate::lists::Dragged;
+use crate::menu;
+use crate::palette::Command;
 use crate::parts;
 use crate::peers::{self, Status};
 use crate::saved;
@@ -7,12 +10,15 @@ use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Role, SharedString,
-    Stateful, canvas, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Pixels,
+    Point, Role, SharedString, Stateful, canvas, div, prelude::*, px,
 };
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
 use std::rc::Rc;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
@@ -91,6 +97,27 @@ impl Place {
             Self::Devices => wording::DEVICES.into(),
             Self::Settings => wording::SETTINGS.into(),
         }
+    }
+
+    pub(crate) fn commands(&self) -> Vec<Command> {
+        let own = match self {
+            Self::AllSaved => vec![Command::NewList, Command::Import, Command::Export],
+            Self::Devices => vec![Command::Source, Command::CheckCaptureSetup],
+            Self::Everyone
+            | Self::Joined
+            | Self::Left
+            | Self::NoDirectLink
+            | Self::Services
+            | Self::Hidden
+            | Self::List(_)
+            | Self::History
+            | Self::Settings => Vec::new(),
+        };
+        [Command::Show(self.clone())]
+            .into_iter()
+            .chain(own)
+            .chain([Command::Sidebar(Sidebar::Hidden)])
+            .collect()
     }
 
     fn mark(&self, tokens: Tokens, color: Option<ListColor>) -> (Icon, Hsla) {
@@ -316,22 +343,51 @@ fn item(
                 .text_size(px(tokens::COUNT_SIZE))
                 .child(text)
         }))
-        .when_some(list, |item, arranged| {
-            let target = arranged.clone();
-            item.on_mouse_down(
-                MouseButton::Right,
-                context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
-                    shell.open_arrange(arranged.clone(), event.position, shell_context);
-                }),
-            )
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
-            .on_drop(context.listener(
-                move |shell, dragged: &Dragged, _, shell_context| {
-                    shell.drop_on_list(target.clone(), dragged, shell_context);
+        .on_mouse_down(MouseButton::Right, {
+            let pointed = place.clone();
+            let arranged = list.clone();
+            context.listener(
+                move |shell, event: &MouseDownEvent, _, shell_context| match &arranged {
+                    Some(pointed_list) => {
+                        shell.open_arrange(pointed_list.clone(), event.position, shell_context);
+                    }
+                    None => shell.open_place_menu(pointed.clone(), event.position, shell_context),
                 },
-            ))
+            )
+        })
+        .when_some(list, |item, target| {
+            item.drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
+                .on_drop(
+                    context.listener(move |shell, dragged: &Dragged, _, shell_context| {
+                        shell.drop_on_list(target.clone(), dragged, shell_context);
+                    }),
+                )
         })
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.choose(place.clone(), shell_context);
         }))
+}
+
+pub(crate) fn place_layer(
+    (place, position): (&Place, Point<Pixels>),
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let entries = place
+        .commands()
+        .into_iter()
+        .zip(0_u64..)
+        .map(|(command, order)| {
+            menu::entry(wording::command(&command), order, tokens).on_click(context.listener(
+                move |shell, _, window, shell_context| {
+                    shell.close_overlay(shell_context);
+                    shell.run(command.clone(), window, shell_context);
+                },
+            ))
+        });
+    let body = div()
+        .w(px(menu::MENU_WIDTH))
+        .py(px(tokens::FACT_INSET))
+        .children(entries);
+    menu::popover(position, body, tokens, context)
 }

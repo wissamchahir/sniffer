@@ -19,7 +19,7 @@ use std::net::IpAddr;
 #[cfg(test)]
 mod tests;
 
-const MENU_WIDTH: f32 = 240.0;
+pub(crate) const MENU_WIDTH: f32 = 240.0;
 const QUESTION_WIDTH: f32 = 320.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
