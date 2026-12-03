@@ -3108,11 +3108,7 @@ impl Render for Shell {
         let strip = self
             .engine
             .charts()
-            .map(|(charts, line)| Sources {
-                charts,
-                line,
-                now: current.map_or_else(SystemTime::now, |known| known.now),
-            })
+            .map(|(charts, line)| Sources { charts, line })
             .filter(|sources| has_charts && sources.has_data())
             .map(|sources| {
                 charts::strip(

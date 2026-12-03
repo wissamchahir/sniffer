@@ -1,16 +1,20 @@
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Duration;
 
 use crate::capture::Observation;
-use crate::charts::{PEER_SECONDS, Packets, Until};
+use crate::capturing::{PauseAnswer, ResumeAnswer};
+use crate::charts::{PEER_SECONDS, Packets, Second, Until};
 use crate::datagram::Datagram;
 use crate::recording::{self, Entry};
+use crate::service::Waited;
 use crate::session::numbers::tests::REPORT;
 use crate::session::{EveryAddressUnlisted, Numbers};
 use crate::sniffer::{Need, Readiness, Sniffer};
 use crate::testing::{ManualClock, Scratch, TestCapture, TestEngine, until};
 
 const RECONNECT: &str = include_str!("../../../tests/recordings/reconnect.recording");
+const PAUSE: Duration = Duration::from_secs(30);
 const RECONNECTER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 22);
 
 fn recorded() -> Vec<Datagram> {
@@ -136,5 +140,38 @@ fn charts_no_players_without_session_numbers() {
     let charts = sniffer.charts();
     assert_eq!(total(&charts.packets.values), expected);
     assert_eq!(charts.players, None);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn stamps_each_echo_with_the_capture_second_so_a_pause_adds_none() {
+    let scratch = Scratch::new();
+    let clock = ManualClock::default();
+    let (sniffer, _) = replayed(TestEngine::default().on(&clock).keeping(&scratch));
+    let heard = sniffer.charts().packets.last;
+    assert_eq!(heard, Second(67));
+    assert!(matches!(
+        sniffer.pause(),
+        Waited::Ready(PauseAnswer::Paused(_))
+    ));
+    clock.advance(PAUSE);
+    assert_eq!(sniffer.charts().packets.last, heard);
+    assert!(matches!(
+        sniffer.resume(),
+        Waited::Ready(ResumeAnswer::Resumed(_))
+    ));
+    assert!(until(&sniffer, || sniffer.line().sent == 2));
+    let line = sniffer.line();
+    let [started, resumed] = line.capture_echoes() else {
+        panic!("the capture sent two echoes: {line:?}");
+    };
+    assert!(started.second <= heard);
+    assert_eq!(resumed.second, heard);
+    assert!(
+        resumed
+            .at
+            .duration_since(started.at)
+            .is_ok_and(|between| between >= PAUSE)
+    );
     assert_eq!(sniffer.stop(), Ok(()));
 }

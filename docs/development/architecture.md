@@ -52,10 +52,13 @@ A replay starts at launch, as `sniffer watch` starts its capture, and a capture 
 Three charts sit above the table of every Session and Saved view once the capture has kept a packet, in `crates/window/src/charts.rs`.
 Packets/s mirrors the packets received above the packets sent each second, from `Sniffer::charts`.
 Players draws the joined players each second from `Sniffer::charts`, and a fading trail keeps the earlier count after a drop.
-Ping draws the line's latest 600 echoes from `Sniffer::line`, with each lost echo as a line to the top, and its value names the jitter and the lost echoes.
+Ping draws the current capture's echoes from `Sniffer::line` at the second of capture time each was sent in, with each lost echo as a line to the top.
+Its value names the jitter and the echoes lost in the shown 10 minutes.
+The three charts build their columns from the same last second, so a column above another is the same moment, also after a pause.
+A column with no echo draws only the track, as the prototype does.
 Each chart groups its seconds into columns of 2 pixels.
 Packets/s and Players shade them with an 8×8 Bayer pattern, as the prototype does, and Ping fades each dot instead.
-Hovering a chart shows the value under the pointer, with its capture time or how long ago the echo was.
+Hovering a chart shows the value under the pointer with its capture time.
 `tokens::Inks` holds the charts' colors for the light and dark appearances.
 
 The peer table lists the chosen Session view's rows from `View.sightings`, in `crates/window/src/peers.rs`.

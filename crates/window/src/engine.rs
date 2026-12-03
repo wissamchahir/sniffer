@@ -425,6 +425,16 @@ impl Engine {
 
 #[cfg(test)]
 impl Engine {
+    pub(crate) fn wait_for_charts(&mut self, is_done: impl Fn(&Charts, &Quality) -> bool) -> bool {
+        let Self::Running(running) = self else {
+            return false;
+        };
+        let sniffer = &running.sniffer;
+        until(&Rung(sniffer), || {
+            is_done(&sniffer.charts(), &sniffer.line())
+        })
+    }
+
     pub(crate) fn wait_for(&mut self, is_done: impl Fn(&Snapshot) -> bool) -> bool {
         let Self::Running(running) = self else {
             return false;

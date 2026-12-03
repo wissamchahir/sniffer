@@ -11,6 +11,7 @@ use crate::capture::{Observation, Statistics};
 use crate::capturing::{
     CaptureState, Capturing, PauseAnswer, ResumeAnswer, Run, RunNumber, Snapshot, Source,
 };
+use crate::charts::Second;
 use crate::datagram::Datagram;
 use crate::devices::DeviceChoice;
 use crate::hiding::{Rule, RuleId, Target};
@@ -163,7 +164,7 @@ fn moves_for_the_line_only_when_its_delay_jitter_or_loss_as_shown_changes() {
     let mut line = Quality::new(DEFAULT_TARGET);
     let mut at = clock();
     let mut echo = |state: &mut Quality, delay: Option<Duration>| {
-        state.record(at, delay);
+        state.record((at, Second::default()), delay);
         at += Duration::from_secs(1);
         View {
             line: Some(state.clone()),

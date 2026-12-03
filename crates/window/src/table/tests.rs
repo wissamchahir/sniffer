@@ -3,7 +3,9 @@ use crate::engine::Engine;
 use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tests::past_first_run;
-use crate::tests::{capturing, engine, engine_keeping, hearing, label, refresh, save, search};
+use crate::tests::{
+    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, label, refresh, save, search,
+};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px,
@@ -19,15 +21,6 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 use strum::VariantArray as _;
 
-const NUMBERS: &str = "## Session numbers\n\n\
-    - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
-    - Sends before an answer: 8 packets, from 9 peers, of a test, before their first answer\n\
-    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
-    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Voice smallest: not measured, no party chat\n\
-    - Voice largest: not measured, no party chat\n\
-    - Relaying above: not measured, no peer relay\n";
 const TO_THE_LAST_ROW: &str = if cfg!(target_os = "macos") {
     "cmd-end"
 } else {
@@ -122,7 +115,7 @@ fn open_from(
     let sniffer = engine
         .capturing(TestCapture::with(vec![wi_fi()], Opening::Delivers(lobby())))
         .with_session(
-            Numbers::read(NUMBERS).expect("the numbers read"),
+            Numbers::read(SESSION_NUMBERS).expect("the numbers read"),
             ScriptedOwners::answering(owner),
         )
         .build()

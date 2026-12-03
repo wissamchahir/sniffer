@@ -8,10 +8,11 @@ use super::{
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::Subnet;
-use crate::capturing::{Closing, Feed, Run, RunNumber};
+use crate::capturing::{Capturing, Closing, Feed, Run, RunNumber};
+use crate::charts::Second;
 use crate::datagram::Datagram;
 use crate::service;
-use crate::service::{Changes, Handle, Service as _, Sink, start};
+use crate::service::{Changes, Handle, Service as _, Sink, View, start};
 use crate::testing;
 use crate::testing::{
     Asked, FRIEND, GOOGLE, ManualClock, ScriptedPinger, THIS_COMPUTER, reply_after, until,
@@ -33,9 +34,10 @@ impl Started {
         let changes = Changes::with_clock(clock.clock());
         let (sinks, sink) = mpsc::channel();
         let given = pinger.clone();
+        let capture = stopped_capture(&changes);
         let handle = start(Quality::new(target), &changes, move |state, mailbox| {
             drop(sinks.send(mailbox.sink(|event| event)));
-            Monitor::new(state, Box::new(given))
+            Monitor::new(state, Box::new(given), capture)
         })
         .expect("the line service starts");
         let feed = sink.recv().expect("a feed sink");
@@ -114,6 +116,10 @@ fn run(number: u64) -> Run {
             origin: Origin::ThisComputer,
         },
     }
+}
+
+fn stopped_capture(changes: &Changes) -> View<Capturing> {
+    service::publishing(Capturing::default(), changes).view()
 }
 
 fn milliseconds(milliseconds: u64) -> Duration {
@@ -365,7 +371,10 @@ fn the_log_keeps_only_the_latest_3600_results() {
     let mut state = Quality::new(DEFAULT_TARGET);
     for second in 0..=u64::try_from(LOG_LIMIT).expect("the bound fits a u64") {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(second);
-        state.record(at, (second % 2 == 0).then_some(milliseconds(second)));
+        state.record(
+            (at, Second(second)),
+            (second % 2 == 0).then_some(milliseconds(second)),
+        );
     }
     assert_eq!(state.log.len(), LOG_LIMIT);
     assert_eq!(
@@ -445,7 +454,11 @@ fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
     let changes = Changes::default();
     let pinger = ScriptedPinger::default();
     let publisher = service::publishing(Quality::new(CLOUDFLARE.into()), &changes);
-    let mut service = Monitor::new(publisher, Box::new(pinger.clone()));
+    let mut service = Monitor::new(
+        publisher,
+        Box::new(pinger.clone()),
+        stopped_capture(&changes),
+    );
     let now = changes.clock().now();
     service.event(Event::Feed(Feed::Started(run(1))), now);
     service.event(
@@ -554,4 +567,42 @@ fn a_reply_names_its_responder_and_delay_only_when_a_host_answered() {
         assert_eq!(reply.responder(), None, "{reply:?}");
         assert_eq!(reply.delay(), None, "{reply:?}");
     }
+}
+
+#[test]
+fn a_new_capture_counts_only_its_own_echoes() {
+    let changes = Changes::default();
+    let publisher = service::publishing(Quality::new(CLOUDFLARE.into()), &changes);
+    let mut service = Monitor::new(
+        publisher,
+        Box::new(answering(
+            [12, 20, 30].map(|delay| Some(milliseconds(delay))),
+        )),
+        stopped_capture(&changes),
+    );
+    let now = changes.clock().now();
+    let closing = |number| Closing {
+        run: RunNumber::of(number),
+        statistics: None,
+    };
+    let delays = |monitor: &Monitor| {
+        monitor.state.read(|state| {
+            state
+                .capture_echoes()
+                .iter()
+                .map(|echo| echo.delay)
+                .collect::<Vec<_>>()
+        })
+    };
+    service.event(Event::Feed(Feed::Started(run(1))), now);
+    service.event(Event::Feed(Feed::Paused(closing(1))), now);
+    service.event(Event::Feed(Feed::Resumed(run(2))), now);
+    assert_eq!(
+        delays(&service),
+        [Some(milliseconds(12)), Some(milliseconds(20))]
+    );
+    service.event(Event::Feed(Feed::Closed(closing(2))), now);
+    service.event(Event::Feed(Feed::Started(run(3))), now);
+    assert_eq!(delays(&service), [Some(milliseconds(30))]);
+    assert_eq!(service.state.read(|state| state.log.len()), 3);
 }

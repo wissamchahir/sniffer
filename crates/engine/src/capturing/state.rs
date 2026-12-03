@@ -221,8 +221,13 @@ impl Capturing {
 
     #[must_use]
     pub fn packet_seconds(&self, now: Instant) -> Timeline<Packets> {
-        let second = Second::of(self.tally.clock.reading_at(now));
-        self.tally.packets.until(second, Packets::default())
+        self.tally
+            .packets
+            .until(self.second_at(now), Packets::default())
+    }
+
+    pub(crate) fn second_at(&self, now: Instant) -> Second {
+        Second::of(self.tally.clock.reading_at(now))
     }
 
     pub(super) fn sent_feed(&mut self) {

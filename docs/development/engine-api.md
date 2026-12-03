@@ -125,6 +125,8 @@ A resume starts it again at once, from where it stopped, as the session model's 
 The capture's clock and the session's clock each hear only the packets the peer table keeps.
 The players are the count `Lobby.players` gives, and `players` is `None` without session numbers.
 A new capture starts every timeline over.
+Each `line::Echo` holds the second of capture time it was sent in, read from the capture's clock.
+`Quality::capture_echoes` gives the echoes of the current capture, so the Ping chart shares the time axis of the other two.
 
 ## Saving the peer table
 

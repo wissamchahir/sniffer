@@ -9,8 +9,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capture::STATISTICS_INTERVAL;
-use crate::capturing::Feed;
-use crate::service::{Moment, Publisher, Service};
+use crate::capturing::{Capturing, Feed};
+use crate::charts::Second;
+use crate::service::{Moment, Publisher, Service, View};
 
 #[cfg(windows)]
 pub use windows::WindowsPinger;
@@ -121,6 +122,7 @@ pub struct Delay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Echo {
     pub at: SystemTime,
+    pub second: Second,
     pub delay: Option<Duration>,
 }
 
@@ -140,6 +142,7 @@ pub struct Bookkeeping {
     previous: Option<Duration>,
     scaled_jitter: u64,
     runs_seen: u64,
+    sent_before_capture: u64,
 }
 
 impl Default for Quality {
@@ -166,11 +169,27 @@ impl Quality {
         self.bookkeeping.runs_seen
     }
 
+    #[must_use]
+    pub fn capture_echoes(&self) -> &[Echo] {
+        let count = self
+            .sent
+            .saturating_sub(self.bookkeeping.sent_before_capture);
+        let kept = self
+            .log
+            .len()
+            .saturating_sub(usize::try_from(count).unwrap_or(usize::MAX));
+        self.log.get(kept..).unwrap_or_default()
+    }
+
+    fn begin_capture(&mut self) {
+        self.bookkeeping.sent_before_capture = self.sent;
+    }
+
     fn see_run(&mut self) {
         self.bookkeeping.runs_seen = self.bookkeeping.runs_seen.saturating_add(1);
     }
 
-    pub(crate) fn record(&mut self, at: SystemTime, answer: Option<Duration>) {
+    pub(crate) fn record(&mut self, (at, second): (SystemTime, Second), answer: Option<Duration>) {
         self.sent = self.sent.saturating_add(1);
         if let Some(delay) = answer {
             let kept = self.delay.get_or_insert(Delay {
@@ -207,7 +226,11 @@ impl Quality {
         if self.log.len() == LOG_LIMIT {
             self.log.remove(0);
         }
-        self.log.push(Echo { at, delay: answer });
+        self.log.push(Echo {
+            at,
+            second,
+            delay: answer,
+        });
     }
 }
 
@@ -227,6 +250,7 @@ pub enum Event {
 pub struct Monitor {
     state: Publisher<Quality>,
     pinger: Box<dyn Pinger>,
+    capture: View<Capturing>,
     pinging: Pinging,
     last_echo: Option<Instant>,
     has_met_peer: bool,
@@ -234,10 +258,15 @@ pub struct Monitor {
 
 impl Monitor {
     #[must_use]
-    pub fn new(state: Publisher<Quality>, pinger: Box<dyn Pinger>) -> Self {
+    pub fn new(
+        state: Publisher<Quality>,
+        pinger: Box<dyn Pinger>,
+        capture: View<Capturing>,
+    ) -> Self {
         Self {
             state,
             pinger,
+            capture,
             pinging: Pinging::Stopped,
             last_echo: None,
             has_met_peer: false,
@@ -254,8 +283,10 @@ impl Monitor {
 
     fn echo(&mut self, now: Moment) {
         let target = self.state.read(|state| state.target);
+        let second = self.capture.read(|capture| capture.second_at(now.instant));
         let answer = self.pinger.ping(target, ECHO_TIMEOUT);
-        self.state.update(|state| state.record(now.wall, answer));
+        self.state
+            .update(|state| state.record((now.wall, second), answer));
         self.last_echo = Some(now.instant);
         self.pinging = now
             .instant
@@ -297,7 +328,11 @@ impl Service for Monitor {
             }
         };
         match feed {
-            Feed::Started(_) | Feed::Resumed(_) => self.echo(now),
+            Feed::Started(_) => {
+                self.state.update(Quality::begin_capture);
+                self.echo(now);
+            }
+            Feed::Resumed(_) => self.echo(now),
             Feed::Paused(_) | Feed::Closed(_) => self.pinging = Pinging::Stopped,
             Feed::Datagram(_) => return,
         }

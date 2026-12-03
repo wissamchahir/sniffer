@@ -8,7 +8,7 @@ use gpui::{
 use sniffer_engine::charts::{Charts, Packets, SESSION_SECONDS, Second, Timeline};
 use sniffer_engine::line::{Echo, Quality};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use strum::VariantArray;
 
 #[cfg(test)]
@@ -97,7 +97,6 @@ pub(crate) struct Plot {
 pub(crate) struct Sources<'data> {
     pub(crate) charts: &'data Charts,
     pub(crate) line: &'data Quality,
-    pub(crate) now: SystemTime,
 }
 
 impl Sources<'_> {
@@ -114,7 +113,7 @@ impl Sources<'_> {
             }
             Metric::Players => {
                 let players = self.charts.players.as_ref()?;
-                spans(players.last.0, columns, |from, to| {
+                spans(self.charts.packets.last.0, columns, |from, to| {
                     (from..to)
                         .rev()
                         .find_map(|second| players.at(Second(second)))
@@ -122,19 +121,15 @@ impl Sources<'_> {
                 })
             }
             Metric::Ping => {
-                let last = self.line.sent.checked_sub(1)?;
-                let first = self
-                    .line
-                    .sent
-                    .saturating_sub(u64::try_from(self.line.log.len()).unwrap_or(u64::MAX));
-                spans(last, columns, |from, to| {
-                    let echoes: Vec<Echo> = self
-                        .line
-                        .log
+                let sent = self.line.capture_echoes();
+                if sent.is_empty() {
+                    return None;
+                }
+                spans(self.charts.packets.last.0, columns, |from, to| {
+                    let echoes: Vec<Echo> = sent
                         .iter()
-                        .zip(first..)
-                        .filter(|(_, number)| (from..to).contains(number))
-                        .map(|(echo, _)| *echo)
+                        .filter(|echo| (from..to).contains(&echo.second.0))
+                        .copied()
                         .collect();
                     if echoes.is_empty() {
                         Reading::Empty
@@ -185,13 +180,15 @@ impl Sources<'_> {
             }
             Metric::Ping => {
                 let delay = self.line.delay?;
-                let shown = self.line.log.len().saturating_sub(SESSION_SECONDS);
+                let shown = u64::try_from(SESSION_SECONDS).unwrap_or(u64::MAX);
+                let newest = self.charts.packets.last.0;
                 let lost = self
                     .line
-                    .log
+                    .capture_echoes()
                     .iter()
-                    .skip(shown)
-                    .filter(|echo| echo.delay.is_none())
+                    .filter(|echo| {
+                        echo.delay.is_none() && echo.second.0.saturating_add(shown) > newest
+                    })
                     .count();
                 Some((
                     wording::milliseconds(delay.last),
@@ -225,7 +222,7 @@ impl Plot {
         )
     }
 
-    pub(crate) fn caption(&self, fraction: f32, now: SystemTime) -> Option<(String, String)> {
+    pub(crate) fn caption(&self, fraction: f32) -> Option<(String, String)> {
         let span = self.spans.get(self.index(fraction)?)?;
         let capture_time = || wording::minutes_and_seconds(Second(span.first).elapsed());
         match &span.reading {
@@ -236,15 +233,13 @@ impl Plot {
             )),
             Reading::Players(count) => Some((capture_time(), wording::players(*count))),
             Reading::Ping(echoes) => {
-                let first = echoes.first()?;
-                let since = now.duration_since(first.at).unwrap_or_default();
                 let answered = || echoes.iter().filter_map(|echo| echo.delay);
                 let delay = match (answered().min(), answered().max()) {
                     (Some(least), Some(most)) => wording::delays(least, most),
                     _ => wording::NO_ANSWER.to_owned(),
                 };
                 let lost = echoes.iter().filter(|echo| echo.delay.is_none()).count();
-                Some((wording::ago(since), wording::with_lost(&delay, lost)))
+                Some((capture_time(), wording::with_lost(&delay, lost)))
             }
         }
     }
@@ -502,7 +497,7 @@ fn cell(
         .filter(|hovered| hovered.metric == metric)
         .map(|hovered| hovered.fraction);
     let tip = fraction.and_then(|at| {
-        let (time, text) = plot.as_ref()?.caption(at, sources.now)?;
+        let (time, text) = plot.as_ref()?.caption(at)?;
         Some(tip(at * width, width, (time, text), (tokens, inks)))
     });
     let tracked = Rc::clone(&area);
@@ -633,6 +628,7 @@ pub(crate) fn tip(
         .h_full()
         .bg(tokens.muted);
     let caption = text.clone();
+    let moment = time.clone();
     let card = div()
         .absolute()
         .left(px(left))
@@ -645,6 +641,7 @@ pub(crate) fn tip(
         .border_color(inks.strong)
         .child(
             div()
+                .debug_selector(move || moment)
                 .font_family(tokens.mono)
                 .text_size(px(tokens::CHART_TIP_TIME_SIZE))
                 .text_color(tokens.muted)

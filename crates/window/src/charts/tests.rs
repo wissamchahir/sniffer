@@ -1,16 +1,30 @@
 use super::{Ink, Metric, Sources};
-use crate::tests::{capturing, engine, hearing};
+use crate::engine::Engine;
+use crate::tests::{SESSION_NUMBERS, capturing, click, engine, hearing, is_drawn, refresh};
 use crate::wording;
-use gpui::{Modifiers, TestAppContext, point, px};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use sniffer_engine::capture::Observation;
+use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::charts::{Charts, Packets, Second, Timeline};
+use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::line::{Delay, Echo, Quality};
-use sniffer_engine::testing::after_epoch;
+use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::testing::{ManualClock, Opening, TestCapture, TestEngine, after_epoch, wi_fi};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 const WIDE: f32 = 1_200.0;
 const NARROW: f32 = 120.0;
 const NEWEST: f32 = 0.999;
+const PLAYER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+const GAME_PORT: u16 = 6672;
+const SECONDS_BEFORE_THE_PAUSE: u64 = 8;
+const PAUSED_FOR: Duration = Duration::from_secs(600);
+const FIRST_PACKET_AFTER_THE_RESUME: Duration = Duration::from_secs(2);
+const SECOND_PACKET_AFTER_THE_RESUME: Duration = Duration::from_millis(2_500);
+const MOMENTS: [&str; 11] = [
+    "0:00", "0:01", "0:02", "0:03", "0:04", "0:05", "0:06", "0:07", "0:08", "0:09", "0:10",
+];
 
 fn packets(received: u32, sent: u32) -> Packets {
     Packets { received, sent }
@@ -50,9 +64,10 @@ fn line() -> Quality {
     line.lost = 1;
     line.log = [Some(12), Some(15), None, Some(14)]
         .into_iter()
-        .zip(100_u64..)
+        .zip(6_u64..)
         .map(|(delay, second)| Echo {
             at: at(second),
+            second: Second(second),
             delay: delay.map(Duration::from_millis),
         })
         .collect();
@@ -71,7 +86,6 @@ fn reads_the_last_whole_second_the_most_players_and_the_line() {
     let sources = Sources {
         charts: &charts,
         line: &line,
-        now: at(104),
     };
     assert_eq!(
         sources.reading(Metric::Packets),
@@ -93,28 +107,27 @@ fn captions_each_second_of_a_wide_chart_and_the_mean_of_a_narrow_one() {
     let sources = Sources {
         charts: &charts,
         line: &line,
-        now: at(104),
     };
     let wide = sources.plot(Metric::Packets, WIDE).expect("packets plot");
     assert_eq!(
-        wide.caption(NEWEST, sources.now),
+        wide.caption(NEWEST),
         Some(("0:09".to_owned(), "3 in, 1 out".to_owned()))
     );
-    assert_eq!(wide.caption(0.0, sources.now), None);
+    assert_eq!(wide.caption(0.0), None);
     let narrow = sources.plot(Metric::Packets, NARROW).expect("packets plot");
     assert_eq!(
-        narrow.caption(NEWEST, sources.now),
+        narrow.caption(NEWEST),
         Some(("0:00".to_owned(), "6 in, 2 out".to_owned()))
     );
     let players = sources.plot(Metric::Players, WIDE).expect("players plot");
     assert_eq!(
-        players.caption(NEWEST, sources.now),
+        players.caption(NEWEST),
         Some(("0:09".to_owned(), "1 player".to_owned()))
     );
     let ping = sources.plot(Metric::Ping, NARROW).expect("ping plot");
     assert_eq!(
-        ping.caption(NEWEST, sources.now),
-        Some(("4 s ago".to_owned(), "12\u{2013}15 ms, 1 lost".to_owned()))
+        ping.caption(NEWEST),
+        Some(("0:00".to_owned(), "12\u{2013}15 ms, 1 lost".to_owned()))
     );
 }
 
@@ -124,7 +137,6 @@ fn draws_in_above_out_a_trail_after_a_drop_and_a_lost_ping_at_the_bottom() {
     let sources = Sources {
         charts: &charts,
         line: &line,
-        now: at(104),
     };
     let tall = 0.02;
     let packets = sources.plot(Metric::Packets, WIDE).expect("packets plot");
@@ -171,7 +183,6 @@ fn shows_no_players_without_session_numbers_and_no_ping_before_an_echo() {
     let sources = Sources {
         charts: &charts,
         line: &line,
-        now: at(104),
     };
     assert_eq!(sources.plot(Metric::Players, WIDE), None);
     assert_eq!(sources.reading(Metric::Players), None);
@@ -227,4 +238,102 @@ fn the_charts_show_the_capture_above_the_table_with_a_value_on_hover(app: &mut T
         window.debug_bounds("1 in, 1 out").is_some(),
         "the hover shows the second"
     );
+}
+
+fn both_ways(start: SystemTime, after: Duration) -> [Observation; 2] {
+    [Direction::Sent, Direction::Received].map(|direction| {
+        Observation::Datagram(Datagram {
+            direction,
+            ports: Ports {
+                local: GAME_PORT,
+                remote: GAME_PORT,
+            },
+            time: start.checked_add(after).expect("the time fits"),
+            ..Datagram::sample(PLAYER.into())
+        })
+    })
+}
+
+fn paused_and_resumed(start: SystemTime) -> TestCapture {
+    TestCapture::with(
+        vec![wi_fi()],
+        Opening::Replays {
+            first: (0..=SECONDS_BEFORE_THE_PAUSE)
+                .flat_map(|second| both_ways(start, Duration::from_secs(second)))
+                .collect(),
+            later: [
+                FIRST_PACKET_AFTER_THE_RESUME,
+                SECOND_PACKET_AFTER_THE_RESUME,
+            ]
+            .into_iter()
+            .flat_map(|after| {
+                both_ways(
+                    start,
+                    Duration::from_secs(SECONDS_BEFORE_THE_PAUSE)
+                        .saturating_add(PAUSED_FOR)
+                        .saturating_add(after),
+                )
+            })
+            .collect(),
+        },
+    )
+}
+
+fn hovered_moment(window: &mut VisualTestContext, metric: Metric) -> Option<&'static str> {
+    let chart = window.debug_bounds(wording::metric(metric))?;
+    window.simulate_mouse_move(
+        point(px(f32::from(chart.right()) - 1.0), chart.center().y),
+        None,
+        Modifiers::none(),
+    );
+    window.run_until_parked();
+    MOMENTS.into_iter().find(|moment| {
+        window
+            .debug_bounds(moment)
+            .is_some_and(|tip| chart.contains(&tip.origin))
+    })
+}
+
+#[gpui::test]
+fn the_three_charts_show_one_moment_after_a_pause_and_a_resume(app: &mut TestAppContext) {
+    let clock = ManualClock::default();
+    let sniffer = TestEngine::default()
+        .on(&clock)
+        .capturing(paused_and_resumed(clock.start()))
+        .with_session(
+            Numbers::read(SESSION_NUMBERS).expect("the numbers read"),
+            EveryAddressUnlisted,
+        )
+        .build()
+        .expect("the engine starts");
+    let (shell, window) = capturing(app, Engine::running(sniffer), 1);
+    click(window, "Pause");
+    let has_paused = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| matches!(capture.state, CaptureState::Paused { .. }))
+    });
+    assert!(has_paused, "the capture paused");
+    clock.advance(PAUSED_FOR);
+    click(window, "Resume");
+    let has_resumed = shell.update(window, |view, _| {
+        view.engine_mut().wait_for_charts(|charts, line| {
+            let heard = charts
+                .packets
+                .values
+                .iter()
+                .map(|second| second.received.saturating_add(second.sent))
+                .sum::<u32>();
+            line.capture_echoes().len() == 2 && heard == 22
+        })
+    });
+    assert!(has_resumed, "the resumed run pinged and heard its packets");
+    refresh(&shell, window);
+    for (metric, caption) in [
+        (Metric::Packets, "1 in, 1 out"),
+        (Metric::Players, "1 player"),
+        (Metric::Ping, "14 ms"),
+    ] {
+        assert_eq!(hovered_moment(window, metric), Some("0:08"), "{metric:?}");
+        assert!(is_drawn(window, caption), "{metric:?} reads {caption}");
+    }
 }

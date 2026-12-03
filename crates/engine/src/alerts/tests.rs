@@ -9,6 +9,7 @@ use super::{
 };
 use crate::VariantArray as _;
 use crate::capture::Observation;
+use crate::charts::Second;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
 use crate::hiding::Target;
@@ -489,7 +490,10 @@ fn at(seconds: u64) -> SystemTime {
 
 fn echoes(line: &mut Quality, from: u64, answers: &[bool]) {
     for (second, &is_answered) in (from..).zip(answers) {
-        line.record(at(second), is_answered.then_some(STEADY_DELAY));
+        line.record(
+            (at(second), Second(second)),
+            is_answered.then_some(STEADY_DELAY),
+        );
     }
 }
 
