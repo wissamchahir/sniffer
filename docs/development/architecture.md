@@ -36,17 +36,18 @@ The main panel names the chosen view, and a view with nothing to list shows its 
 The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from its own thread, because a `Sniffer`'s wake channel can't be shared between threads.
 Every `watch::NEW_PEER_WAIT`, 100 milliseconds, its timer asks the engine whether anything changed.
 It reads a new `View` when something changed and at least once a second.
-It draws again when the view's revision or its second moves, or when the notebook, the saved people or the saved lists change.
+It draws again when the view's revision or its second moves, or when the notebook, the saved people, the saved lists or the lists' unseen and muted marks change.
 The title bar holds the sidebar button, the source button and the Start, Pause, Resume and Stop buttons, which call the engine's intents.
 Before the palette button, an attention button shows while the capture setup's Npcap or adapter line in `first_run::checklist` is unmet, and opens first run at its Capture step.
 A capture of this PC's own traffic leaves it away, because Sniffer also watches PC games.
 The title bar ends with the palette button, whose tooltip names the palette's shortcut, and it shows even when the engine isn't running.
 The title bar shows the capture's state only when the capture isn't running normally, such as when it's paused, stopped or dropping packets.
 A paused capture also shows the prototype's pause mark in the color of `Tokens::paused`.
-While a capture runs or pauses, the title bar shows its time in minutes and seconds, from the capture clock's last second in `Sniffer::packet_seconds`, which stops while the capture pauses.
+While a capture runs or pauses, the title bar shows its time in minutes and seconds, from the last second of the packets chart in `Sniffer::charts`, which stops while the capture pauses.
 The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
 The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
-Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.
+Choosing a device or an adapter calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.
+The Port mirroring row is a switch, which turns the Port mirroring setting on or off and closes the picker.
 An adapter with no address stays listed with No IPv4 address as its second line and can't be chosen.
 While a capture runs on another adapter, the picker names the one the next capture opens.
 The picker opens with a field on top and its first row that can be chosen highlighted.
@@ -55,7 +56,7 @@ Each row starts with a mark: Ethernet or Wi-Fi from the adapter's `adapter::Medi
 A replay lists its one adapter.
 Quitting the window stops the engine.
 On Windows without `--replay`, the window runs the engine on `Parts::windows()`.
-On any system, `--numbers REPORT` starts the session model as `sniffer watch --numbers` does.
+`--numbers REPORT` starts the session model as `sniffer watch --numbers` does, on Windows or together with `--replay`.
 On any system, `--replay FILE` runs it on `Parts::offline` with the recording's `Replay::as_recorded`, so the replay's adapter is the one the title bar names.
 A replay starts at launch, as `sniffer watch` starts its capture, and a capture on Windows waits for Start.
 
@@ -78,14 +79,14 @@ A click on a heading sorts the rows by that column, numbers from the largest and
 An empty cell stays last in either order.
 Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
-Right-clicking one of the first 3 headings opens Pin up to that column, Unpin all while columns are pinned, and Choose columns.
+Right-clicking one of the first 3 headings opens Pin up to that column unless the pinned columns already end there, Unpin all while columns are pinned, and Choose columns.
 On a page with the table, the palette offers Pin up to for each of the first 3 columns that isn't where the pinned columns end, and Unpin all while columns are pinned.
 The same menu ends with Zoom table and the three text size commands, each with its shortcut, and pressing one of those shortcuts while the menu is open runs it and closes the menu.
 A column past the third says that 3 is the limit instead.
 The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
 Type, Received, Sent and Note start hidden, as in the prototype.
-Reset returns every column to that start, unpins them and clears the sort, and keeps the order and the widths.
+Reset returns every column to that start, pins only Address again and clears the sort, and keeps the order and the widths.
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 Dragging a heading onto another moves its column to that place, and the order is a window choice that stays after a restart.
@@ -99,7 +100,7 @@ The status reads as the prototype's status hint does, such as "Left 3 min ago", 
 Each row waits its own delay, so moving to the next row waits again, and the card draws inside the window, so it never brings a background window to the front.
 An address, label or network name too long for its cell shows in full in a tooltip, and hovering that text shows the tooltip instead of the card.
 The card and these tooltips show the address as the table does, so Hide addresses covers them too.
-Its columns but Traffic, Seen before and Note are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
+Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
 The window embeds one flag for each of the 250 codes DB-IP Country Lite answers, from the Sniffer Pixel set made from flag-icons, and its MIT License sits beside them in `crates/window/assets/flags`.
@@ -215,7 +216,7 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - Switch appearance, and Change colorway…, which lists the colorways for the theme on screen with the current one marked
 - Open first run… and Check capture setup…, which open first run on Welcome or on Capture
 - Copy version info, which copies Sniffer's version, the system and the processor architecture
-- Copy debug info, which adds Npcap's version, the capture's state, and the counts of peers, lists and saved people, and never an address, label or note
+- Copy debug info, which adds Npcap's version, the capture's state, the counts of peers, lists and saved people, and whether Hide addresses is on, and never an address, label or note
 
 While a peer is selected, every entry of its row menu is a command with the entry's name, such as Label, Copy row, Show only this country and Hide this address, and runs as the entry does.
 While a list is on screen, Delete list deletes it, and asks first in the Delete question when people are on it.
@@ -224,11 +225,13 @@ Every other setting is a command from `settings::commands`: a switch reads Turn 
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
 While something is typed, `palette::Fit` ranks each match as exact, the start of the name, the start of a word in it, inside it, or spread over several of its texts.
 The commands, settings, pages and lists form groups, and each group comes in the order of its best match, so the highlighted first row is the best match.
-Once something is typed, the palette also lists the peers whose address, label or note holds it, as the last group.
+Once something is typed, the palette also lists the peers whose address, label or note holds it, as one more group.
+That group ranks by its best match like the others, and comes last when the matches tie.
 These are the session's peers and the saved people who aren't in it, from `Shell::people`.
 A peer row shows the label, or the address when there's none, with the address below a label, covered while Hide addresses is on.
 Its right side shows where the peer is: Here now, Joined, Left, No direct link, Service or relay, or Not here.
-Enter on a peer row selects the peer, on the session page that holds it, or on All saved when the peer isn't in the session.
+Enter on a peer row selects the peer on the page you are on when that page holds the peer.
+Otherwise it selects the peer on the first session page that holds it, or on All saved when the peer isn't in the session.
 Go to…, on Command or Ctrl with K and in the palette, shows the palette as `Scope::GoTo`: the pages and lists in sidebar order, then every peer, with "Search peers, lists and pages" in the field.
 The same key closes it, and from the palette it's a step that Escape leaves.
 Go to page 1 to Go to page 9, on Command or Ctrl with 1 to 9, open the page at that place in the sidebar, counted from Everyone through the lists to History, Devices and Settings by `Place::in_order`.
@@ -259,7 +262,7 @@ A change of keyboard layout loads the keys again.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
-An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Delete question or the Hide anyway question.
+An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a sidebar row's menu, a list's menu, a fact's menu, the Delete question or the Hide anyway question.
 Every menu closes when the window loses focus, the picker, Filter and Columns among them, while the palette and the two questions stay open.
 Each right-click menu is a `menu::Listing` that `Shell::listing` builds from the open layer, so the keys answer exactly the entries it draws.
 Every entry with a shortcut shows it, as the palette writes it, and pressing that shortcut while the menu is open picks the entry.
@@ -285,7 +288,8 @@ Interface holds Animation, which slides the sidebar open over gpui-component's `
 Off, or Windows asking for reduced motion through `effects::motion`, opens it at once and sets GPUI's `reduce_motion`, so notices stop sliding in too, while the saved choice stays.
 The window reads the system's choice when it opens and each time it becomes active.
 Interface holds Title bar, with Always show, Show on hover and Hidden, in `crates/window/src/bar.rs`.
-Show on hover and Hidden replace the title bar with an 8-pixel strip that drags the window, through `WindowControlArea::Drag` on Windows and `start_window_move` elsewhere.
+Show on hover and Hidden replace the title bar with an 8-pixel strip that drags the window on every system.
+The strip is a `WindowControlArea::Drag`, and it also calls `start_window_move` when the pointer moves with the button down.
 Show on hover floats the title bar over the top of the window while the pointer is on the strip or the bar, and Hidden floats it in only for Reveal title bar, ⌥⌘T on the Mac and Ctrl+Shift+T on Windows.
 Windows reads Ctrl+Alt as AltGr on some keyboards, so the Windows key leaves out Ctrl+Alt.
 While the title bar is away on the Mac, `set_native_titlebar_visibility` hides the window buttons too.
@@ -299,7 +303,7 @@ Layout shows or hides the sidebar, places the details to the right of the table 
 Reset layout also returns the sidebar to the left at 224 pixels.
 Showing or hiding the sidebar keeps the window's width, and the table takes or gives up the room.
 Restore window position, on at first, opens the window at the position and size it had when it closed, and maximized or full screen if it was.
-The window keeps its last bounds from `observe_window_bounds` and saves them as window words when it's asked to close or the app quits, so a drag writes nothing.
+The window keeps its last bounds from `observe_window_bounds`, and saves them as window words only while Restore window position is on, when it's asked to close or the app quits, so a drag writes nothing.
 `resume::Placement` keeps the display's UUID, and a display that's gone, or one too small for the saved size, opens the window centered at that size in the same state.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
@@ -316,11 +320,12 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, Restore window position, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the text size, Text size by wheel, the sidebar's width, side and text size, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, Restore window position, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 The page, the selected list, the table's sort, the pinned columns, the filters and the Settings page are kept too, in `crates/window/src/resume.rs`.
 After each change the window compares them with what it last saved and writes only the words that changed, so no control has to save them itself.
-Settings isn't kept as the page, so the window reopens on the page Settings returns to, and Settings opens on General until you choose another page.
+Settings isn't kept as the page, so the window reopens on the page Settings returns to.
+Settings opens on the category it showed last, or on General the first time.
 A word the window can't show, such as a list that no longer exists or a sort on a hidden column, falls back to its default.
 A filter keeps each value as its UTF-8 bytes in hexadecimal, joined by hyphens, and `all` means no filter on that field.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
@@ -328,7 +333,8 @@ First run, in `crates/window/src/first_run.rs`, covers the window with one page 
 It shows when the window opens with a notebook and the `first-run` window word isn't `seen`, so a replay never shows it.
 Return or Space goes to the next page, Escape and Skip setup leave it, and the step names and Back move between pages, so every page can be skipped.
 Leaving it from any page saves `first-run` as `seen`.
-Capture is a checklist read from the capture's snapshot on every draw, so each line ticks as the engine finds it met: Npcap installed, an adapter found, and the console's traffic passing through this PC through an adapter whose `Origin` is a console's.
+Capture is a checklist read from the capture's snapshot on every draw, so each line ticks as the engine finds it met: Npcap installed, an adapter found, and the console's traffic passing through this PC.
+That last line is met when the adapter's `Origin` is a console's or one you chose, and unmet when it is only this PC's.
 Capture also says how to turn on Mobile hotspot or Internet Connection Sharing, and first run never changes either.
 Console shows the Devices page's list, Appearance shows the Theme and colorway rows of Settings > Appearance with their previews, and Import runs Import saved people.
 Import also shows the message line's sentence about the last import under that button, so a failed import says why while first run covers the message line.
@@ -453,7 +459,7 @@ The first run's console step offers Look again, and in Settings a search without
 ### Questions in the palette
 
 A command that needs an answer asks for it in the palette, in a step from `crates/window/src/palette/question.rs`.
-`palette::Shown` is what the palette shows: the command list, `Text` for a line of text, `One` for one choice, or `Several` for choices with ticks.
+`palette::Shown` is what the palette shows: the command list, `Text` for a line of text, `One` for one choice, `Several` for choices with ticks, or `Shortcut` for recording a key.
 `Palette` keeps the levels below the shown one, each with its typed text and its highlighted row.
 To ask, a command builds a step and calls `Shell::ask`, which shows the step above the command list, or opens the palette on it.
 `Text::new` takes a `Prompt`, the starting text, the words of its confirm row and a reply.
