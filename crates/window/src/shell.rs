@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{self, Choice as _, Choices, Sidebar, column_saved};
+use crate::choices::{self, Choice as _, Choices, Details, Sidebar, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -282,6 +282,7 @@ impl Shell {
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
             sidebar: self.choices.sidebar,
+            details: self.choices.details,
             lists,
         };
         palette::commands(&offered, &self.command_search.read(context).value())
@@ -352,6 +353,9 @@ impl Shell {
             }
             Command::Sidebar(sidebar) => {
                 self.change_setting(Change::Sidebar(sidebar), window, context);
+            }
+            Command::Details(details) => {
+                self.change_setting(Change::Details(details), window, context);
             }
         }
         context.notify();
@@ -546,6 +550,10 @@ impl Shell {
             Change::Sidebar(sidebar) => {
                 self.choices.sidebar = sidebar;
                 sidebar.saved()
+            }
+            Change::Details(details) => {
+                self.choices.details = details;
+                details.saved()
             }
             Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
@@ -1379,6 +1387,10 @@ impl Shell {
         self.choices.sidebar == Sidebar::Shown || self.place == Place::Settings
     }
 
+    fn has_details_beside(&self) -> bool {
+        self.selected.is_some() && self.choices.details == Details::Right
+    }
+
     fn table_left(&self) -> f32 {
         let sidebar = if self.has_sidebar() {
             tokens::SIDEBAR_WIDTH
@@ -1389,7 +1401,7 @@ impl Shell {
     }
 
     fn table_room(&self, width: f32) -> f32 {
-        let details = if self.selected.is_some() {
+        let details = if self.has_details_beside() {
             tokens::DETAILS_WIDTH + tokens::GAP
         } else {
             0.0
@@ -1402,7 +1414,7 @@ impl Shell {
         Layout::of(
             (self.engine.places(), &self.choices.hidden),
             self.pins.pinned,
-            (room, self.selected.is_some()),
+            (room, self.has_details_beside()),
             self.choices.rows.height(),
         )
     }
@@ -1680,6 +1692,7 @@ impl Render for Shell {
                     peers: selection.peers(),
                     fields: &self.fields,
                     scale: window.scale_factor(),
+                    placement: self.choices.details,
                 },
                 tokens,
                 context,
@@ -1773,6 +1786,7 @@ impl Render for Shell {
                         .flex_1()
                         .min_h_0()
                         .gap(px(tokens::GAP))
+                        .when(self.choices.details == Details::Below, Styled::flex_col)
                         .child(panel::panel(
                             panel::Shown {
                                 place: &self.place,

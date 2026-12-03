@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::choices::Details;
 use crate::flags::{self, Flag};
 use crate::parts;
 use crate::shell::Shell;
@@ -121,6 +122,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) peers: BTreeSet<IpAddr>,
     pub(crate) fields: &'shell Fields,
     pub(crate) scale: f32,
+    pub(crate) placement: Details,
 }
 
 pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec<FactRow> {
@@ -273,8 +275,10 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(tokens::DETAILS_WIDTH))
-        .h_full()
+        .map(|pane| match shown.placement {
+            Details::Right => pane.w(px(tokens::DETAILS_WIDTH)).h_full(),
+            Details::Below => pane.w_full().h(px(tokens::DETAILS_HEIGHT)),
+        })
         .bg(tokens.background)
         .border_1()
         .border_color(tokens.rule)

@@ -1,7 +1,7 @@
 mod action;
 
 use crate::assets::Icon;
-use crate::choices::Sidebar;
+use crate::choices::{Details, Sidebar};
 use crate::engine::Control;
 use crate::settings::Category;
 use crate::shell::Shell;
@@ -58,6 +58,7 @@ pub(crate) enum Command {
     Show(Place),
     Category(Category),
     Sidebar(Sidebar),
+    Details(Details),
 }
 
 pub(crate) struct Offered<'shell> {
@@ -65,6 +66,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) has_selection: bool,
     pub(crate) has_filters: bool,
     pub(crate) sidebar: Sidebar,
+    pub(crate) details: Details,
     pub(crate) lists: Vec<Place>,
 }
 
@@ -98,7 +100,8 @@ impl Command {
             | Self::Export
             | Self::NewList
             | Self::Show(_)
-            | Self::Category(_) => None,
+            | Self::Category(_)
+            | Self::Details(_) => None,
         }
     }
 }
@@ -227,7 +230,11 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .map(Command::Capture)
         .chain([Command::Find, Command::Filter])
         .chain(offered.has_filters.then_some(Command::ClearFilters))
-        .chain([Command::Columns, Command::Sidebar(offered.sidebar.other())])
+        .chain([
+            Command::Columns,
+            Command::Sidebar(offered.sidebar.other()),
+            Command::Details(offered.details.other()),
+        ])
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([
             Command::Source,

@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Choices, Rows, Sidebar, Theme};
+use crate::choices::{Choices, Details, Rows, Sidebar, Theme};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
@@ -64,6 +64,7 @@ pub(crate) enum Change {
     Accent(Accent),
     Rows(Rows),
     Sidebar(Sidebar),
+    Details(Details),
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -161,6 +162,16 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             )
         })
         .collect::<Vec<_>>();
+    let details = Details::VARIANTS
+        .iter()
+        .map(|&details| {
+            (
+                wording::details(details),
+                details == choices.details,
+                Change::Details(details),
+            )
+        })
+        .collect::<Vec<_>>();
     let swatches = Accent::VARIANTS
         .iter()
         .map(|&accent| (accent, accent == choices.accent))
@@ -183,6 +194,12 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::SIDEBAR,
             wording::SIDEBAR_DOES,
             segments(&sidebar),
+        ),
+        entry(
+            Category::Layout,
+            wording::DETAILS,
+            wording::DETAILS_DOES,
+            segments(&details),
         ),
         entry(
             Category::Table,

@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Rows, Sidebar, Theme};
+use crate::choices::{Details, Rows, Sidebar, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -104,6 +104,9 @@ pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
 pub(crate) const SHOW_SIDEBAR: &str = "Show sidebar";
 pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
+pub(crate) const DETAILS: &str = "Details";
+pub(crate) const DETAILS_DOES: &str =
+    "Shows a peer\u{2019}s details to the right of the table or below it.";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
@@ -697,6 +700,13 @@ pub(crate) fn sidebar(sidebar: Sidebar) -> &'static str {
     }
 }
 
+pub(crate) fn details(details: Details) -> &'static str {
+    match details {
+        Details::Right => "Right",
+        Details::Below => "Below",
+    }
+}
+
 pub(crate) fn switch(is_on: bool) -> &'static str {
     if is_on { "On" } else { "Off" }
 }
@@ -831,6 +841,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Category(chosen) => format!("{} settings", category(*chosen)),
         Command::Sidebar(Sidebar::Shown) => SHOW_SIDEBAR.to_owned(),
         Command::Sidebar(Sidebar::Hidden) => HIDE_SIDEBAR.to_owned(),
+        Command::Details(Details::Right) => "Move details to the right".to_owned(),
+        Command::Details(Details::Below) => "Move details below".to_owned(),
     }
 }
 
@@ -850,7 +862,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Export
         | Command::NewList
         | Command::Show(_)
-        | Command::Category(_) => self::command(command),
+        | Command::Category(_)
+        | Command::Details(_) => self::command(command),
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{Choice as _, Choices, Rows, Sidebar, Theme, column_saved, hidden_at_first};
+use super::{Choice as _, Choices, Details, Rows, Sidebar, Theme, column_saved, hidden_at_first};
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
@@ -24,6 +24,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         accent: Accent::Ultramarine,
         rows: Rows::Compact,
         sidebar: Sidebar::Shown,
+        details: Details::Right,
         hidden: hidden_at_first(),
     };
     assert_eq!(Choices::read(&BTreeMap::new()), first);
@@ -33,13 +34,15 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("theme", "dark"),
             ("accent", "ember"),
             ("rows", "comfortable"),
-            ("sidebar", "hidden")
+            ("sidebar", "hidden"),
+            ("details", "below")
         ])),
         Choices {
             theme: Theme::Dark,
             accent: Accent::Ember,
             rows: Rows::Comfortable,
             sidebar: Sidebar::Hidden,
+            details: Details::Below,
             ..first.clone()
         }
     );

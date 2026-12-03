@@ -1,7 +1,7 @@
 use super::{Category, Facts, entries, found};
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
-use crate::tests::{click, engine_keeping, is_drawn, open_on, refresh};
+use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, open_on, refresh};
 use crate::tokens::{Accent, Appearance};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
@@ -11,6 +11,9 @@ use sniffer_engine::setting::{PlaceColumn, WindowWord};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
+
+const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
 
 fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
     click(window, field);
@@ -162,6 +165,33 @@ fn the_sidebar_hides_from_layout_the_title_bar_or_its_shortcut_and_stays_hidden(
     let (_, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     assert!(!is_drawn(again, "Everyone"));
     assert!(is_drawn(again, "Show sidebar"));
+}
+
+#[gpui::test]
+fn the_details_move_below_the_table_and_stay_there(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    click(window, ROW);
+    let place = |opened: &mut VisualTestContext| {
+        let section = opened
+            .debug_bounds("Section Location")
+            .expect("the details are drawn");
+        let row = opened.debug_bounds(ROW).expect("the row is drawn");
+        (section.left() > row.right(), section.top() > row.bottom())
+    };
+    assert_eq!(place(window), (true, false));
+    click(window, "Settings");
+    click(window, "Layout");
+    click(window, "Details Below");
+    click(window, "Back");
+    assert_eq!(place(window), (false, true));
+    assert_eq!(
+        window_words(&shell, window).get(&word("details")),
+        Some(&word("below"))
+    );
+    let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    click(again, ROW);
+    assert_eq!(place(again), (false, true));
 }
 
 #[gpui::test]
