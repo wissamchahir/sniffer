@@ -626,7 +626,7 @@ fn category_word(category: Category) -> &'static str {
         Category::Layout => "layout",
         Category::Table => "table",
         Category::Capture => "capture",
-        Category::Alerts => "alerts",
+        Category::Notifications => "alerts",
         Category::Rules => "rules",
         Category::Privacy => "privacy",
         Category::Data => "data",

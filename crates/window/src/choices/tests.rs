@@ -1,8 +1,8 @@
 use super::{
     Addresses, Animation, Bar, Charts, Choice as _, Choices, Colorways, Details, Developer,
-    FirstRun, FontRole, Fonts, Order, OwnAddresses, Reopen, Resize, Rows, Rules, Scrollbars,
-    Sidebar, SidebarSide, SidebarText, SidebarWidth, SourceLines, TextSize, Theme, Toward,
-    WheelText, Widths, column_saved, hidden_at_first,
+    FirstRun, FontRole, Fonts, Order, OwnAddresses, Position, Reopen, Resize, Rows, Rules,
+    Scrollbars, Sidebar, SidebarSide, SidebarText, SidebarWidth, SourceLines, TextSize, Theme,
+    Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::details::Section;
 use crate::peers::Column;
@@ -41,6 +41,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         wheel: WheelText::On,
         animation: Animation::Natural,
         bar: Bar::Always,
+        notices: Position::BottomRight,
         rules: Rules::Thin,
         scrollbars: Scrollbars::Thin,
         sidebar: Sidebar::Shown,
@@ -71,6 +72,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("rules", "stronger"),
             ("animation", "snappy"),
             ("title-bar", "hover"),
+            ("notices", "top-center"),
             ("scrollbars", "wider"),
             ("sidebar", "hidden"),
             ("details", "below"),
@@ -101,6 +103,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             rules: Rules::Stronger,
             animation: Animation::Snappy,
             bar: Bar::OnHover,
+            notices: Position::TopCenter,
             scrollbars: Scrollbars::Wider,
             sidebar: Sidebar::Hidden,
             sidebar_width: SidebarWidth::Icons,

@@ -287,7 +287,7 @@ impl Tokens {
         app.try_global::<Self>().copied().unwrap_or(self)
     }
 
-    pub(crate) fn apply(self, appearance: Appearance, app: &mut App) {
+    pub(crate) fn apply(self, appearance: Appearance, notices: Anchor, app: &mut App) {
         app.set_global(self);
         let mode = match appearance {
             Appearance::Light => ThemeMode::Light,
@@ -309,7 +309,7 @@ impl Tokens {
             theme.caret = self.accent;
             theme.title_bar = self.panel;
             theme.title_bar_border = self.panel;
-            theme.notification.placement = Anchor::BottomRight;
+            theme.notification.placement = notices;
         });
     }
 }

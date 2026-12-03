@@ -3,6 +3,7 @@ use crate::peers::Column;
 use crate::sidebar::Group;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
+use gpui::Anchor;
 use sniffer_engine::effects::Motion;
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
@@ -327,6 +328,45 @@ impl Choice for Bar {
             Self::Always => "always",
             Self::OnHover => "hover",
             Self::Hidden => HIDDEN,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Position {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    #[default]
+    BottomRight,
+}
+
+impl Position {
+    pub(crate) fn anchor(self) -> Anchor {
+        match self {
+            Self::TopLeft => Anchor::TopLeft,
+            Self::TopCenter => Anchor::TopCenter,
+            Self::TopRight => Anchor::TopRight,
+            Self::BottomLeft => Anchor::BottomLeft,
+            Self::BottomCenter => Anchor::BottomCenter,
+            Self::BottomRight => Anchor::BottomRight,
+        }
+    }
+}
+
+impl Choice for Position {
+    const NAME: &'static str = "notices";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top-left",
+            Self::TopCenter => "top-center",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::BottomCenter => "bottom-center",
+            Self::BottomRight => "bottom-right",
         }
     }
 }
@@ -752,6 +792,7 @@ pub(crate) struct Choices {
     pub(crate) wheel: WheelText,
     pub(crate) animation: Animation,
     pub(crate) bar: Bar,
+    pub(crate) notices: Position,
     pub(crate) rules: Rules,
     pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
@@ -804,6 +845,7 @@ impl Choices {
             wheel: WheelText::read(saved),
             animation: Animation::read(saved),
             bar: Bar::read(saved),
+            notices: Position::read(saved),
             rules: Rules::read(saved),
             scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),

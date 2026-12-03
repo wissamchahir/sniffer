@@ -1,8 +1,8 @@
 use crate::assets::Icon;
 use crate::choices::{
     Addresses, Animation, Bar, Charts, Choices, Colorways, Details, Developer, FontRole,
-    OwnAddresses, Reopen, Rows, Rules, Scrollbars, Sidebar, SidebarSide, SidebarText, SourceLines,
-    TextSize, Theme, WheelText,
+    OwnAddresses, Position, Reopen, Rows, Rules, Scrollbars, Sidebar, SidebarSide, SidebarText,
+    SourceLines, TextSize, Theme, WheelText,
 };
 use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
 use crate::parts;
@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::alerts::switch_of;
-use sniffer_engine::alerts::{AlertKind, AlertSettings};
+use sniffer_engine::alerts::{AlertKind, AlertSettings, Delivery, Volume};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::line::DEFAULT_TARGET;
 use sniffer_engine::mirroring::Mirroring;
@@ -43,8 +43,11 @@ const PREVIEW_BAR: f32 = 10.0;
 const PREVIEW_BUTTON: f32 = 12.0;
 const PREVIEW_LINE: f32 = 3.0;
 const PREVIEW_INSET: f32 = 4.0;
+const DIAGRAM_COLUMNS: usize = 3;
+const DIAGRAM_NOTICE_WIDTH: f32 = 20.0;
 const PREVIEW_SIDEBAR_SHARE: f32 = 0.25;
 const FIELD_WIDTH: f32 = 220.0;
+const VOLUMES: [u8; 5] = [0, 25, 50, 75, 100];
 const LICENSE_WIDTH: f32 = 380.0;
 const LICENSE_HEIGHT: f32 = 160.0;
 
@@ -57,7 +60,7 @@ pub(crate) enum Category {
     Layout,
     Table,
     Capture,
-    Alerts,
+    Notifications,
     Rules,
     Privacy,
     Data,
@@ -75,7 +78,7 @@ impl Category {
             Self::Layout => "layout",
             Self::Table => "table",
             Self::Capture => "capture",
-            Self::Alerts => "alerts",
+            Self::Notifications => "alerts",
             Self::Rules => "rules",
             Self::Privacy => "privacy",
             Self::Data => "data",
@@ -93,7 +96,7 @@ impl Category {
             Self::Layout => Icon::Sidebar,
             Self::Table => Icon::Columns,
             Self::Capture => Icon::Radar,
-            Self::Alerts => Icon::Bell,
+            Self::Notifications => Icon::Bell,
             Self::Rules => Icon::EyeOff,
             Self::Privacy => Icon::Eye,
             Self::Data => Icon::Data,
@@ -149,7 +152,10 @@ pub(crate) enum Key {
     Npcap,
     Access,
     LineTarget,
+    Position,
     Alert(AlertKind),
+    Delivery(AlertKind, Delivery),
+    Volume,
     Rule(RuleId),
     Lookup(Lookup),
     Import,
@@ -190,7 +196,10 @@ impl Key {
             | Self::Lookups
             | Self::Npcap
             | Self::Access
+            | Self::Position
             | Self::Alert(_)
+            | Self::Delivery(..)
+            | Self::Volume
             | Self::Rule(_)
             | Self::Lookup(_)
             | Self::Import
@@ -222,7 +231,9 @@ impl Key {
                 Category::Table
             }
             Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
-            Self::Alert(_) => Category::Alerts,
+            Self::Position | Self::Alert(_) | Self::Delivery(..) | Self::Volume => {
+                Category::Notifications
+            }
             Self::Rule(_) => Category::Rules,
             Self::Lookup(_) => Category::Privacy,
             Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
@@ -291,7 +302,10 @@ pub(crate) enum Change {
     Developer(Developer),
     Lookups(bool),
     Place(PlaceColumn, bool),
+    Position(Position),
     Alert(AlertKind, bool),
+    Delivery(AlertKind, Delivery, bool),
+    Volume(Volume),
     Mirroring(Mirroring),
     RuleOn(Target),
     RuleOff(RuleId),
@@ -310,6 +324,7 @@ pub(crate) enum Control {
     Segments(Vec<(SharedString, bool, Change)>),
     Themes(Colorways, Vec<(Theme, bool)>),
     Swatches(Appearance, Vec<(Accent, bool)>),
+    Position(Position),
     Switch(bool, Change),
     Button(&'static str, Change),
     Choose(String, Change),
@@ -536,6 +551,17 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             segments(&animations),
         )
     };
+    let volumes = VOLUMES
+        .iter()
+        .filter_map(|&percent| Volume::new(percent))
+        .map(|volume| {
+            (
+                wording::volume(volume),
+                volume == facts.alerts.volume(),
+                Change::Volume(volume),
+            )
+        })
+        .collect::<Vec<_>>();
     let bars = Bar::VARIANTS
         .iter()
         .map(|&bar| (wording::bar(bar), bar == choices.bar, Change::Bar(bar)))
@@ -679,15 +705,41 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::LineTarget,
         ),
     ]);
-    all.extend(AlertKind::VARIANTS.iter().map(|&kind| {
+    all.push(entry(
+        Key::Position,
+        wording::POSITION,
+        wording::POSITION_DOES,
+        Control::Position(facts.choices.notices),
+    ));
+    for &kind in AlertKind::VARIANTS {
         let is_on = facts.alerts.is_enabled(kind);
-        entry(
+        all.push(entry(
             Key::Alert(kind),
             wording::alert(kind),
             &wording::alert_does(kind),
             Control::Switch(is_on, Change::Alert(kind, !is_on)),
-        )
-    }));
+        ));
+        if is_on {
+            all.extend(Delivery::VARIANTS.iter().map(|&delivery| {
+                let is_delivered = facts.alerts.is_delivery_on(kind, delivery);
+                entry(
+                    Key::Delivery(kind, delivery),
+                    &wording::delivery(kind, delivery),
+                    &wording::delivery_does(kind, delivery),
+                    Control::Switch(
+                        is_delivered,
+                        Change::Delivery(kind, delivery, !is_delivered),
+                    ),
+                )
+            }));
+        }
+    }
+    all.push(entry(
+        Key::Volume,
+        wording::VOLUME,
+        wording::VOLUME_DOES,
+        Control::Segments(volumes),
+    ));
     all.extend(facts.rules.iter().map(|rule| {
         entry(
             Key::Rule(rule.id),
@@ -801,6 +853,13 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                     (
                         wording::set_to(&entry.name, wording::accent(accent)),
                         Change::Colorway(mode, accent),
+                    )
+                }
+                Control::Position(chosen) => {
+                    let position = following(Position::VARIANTS, |&position| position == chosen)?;
+                    (
+                        wording::set_to(&entry.name, wording::position(position)),
+                        Change::Position(position),
                     )
                 }
                 Control::Choose(_, change) => (wording::choose_setting(&entry.name), change),
@@ -921,6 +980,21 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
                 Change::Alert(kind, is_enabled),
             )
         }
+        Key::Delivery(kind, delivery) => {
+            let is_on = AlertSettings::default().is_delivery_on(kind, delivery);
+            differs(
+                facts.alerts.is_delivery_on(kind, delivery) != is_on,
+                Change::Delivery(kind, delivery, is_on),
+            )
+        }
+        Key::Volume => {
+            let loudest = AlertSettings::default().volume();
+            differs(facts.alerts.volume() != loudest, Change::Volume(loudest))
+        }
+        Key::Position => differs(
+            choices.notices != first.notices,
+            Change::Position(first.notices),
+        ),
         Key::LineTarget => differs(
             facts
                 .line_target
@@ -1361,6 +1435,7 @@ fn control(
                 ))
             }))
             .into_any_element(),
+        Control::Position(chosen) => diagram(&name, *chosen, tokens, context).into_any_element(),
         Control::Swatches(drawn, accents) => div()
             .flex()
             .flex_none()
@@ -1504,6 +1579,49 @@ fn control(
                 .into_any_element()
         }
     }
+}
+
+fn diagram(name: &str, chosen: Position, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
+    let rows = Position::VARIANTS.chunks(DIAGRAM_COLUMNS).map(|row| {
+        div()
+            .flex()
+            .justify_between()
+            .children(row.iter().map(|&position| {
+                let label = wording::position(position);
+                let selector = format!("{name} {label}");
+                let is_on = position == chosen;
+                div()
+                    .id(ElementId::Name(selector.clone().into()))
+                    .debug_selector(|| selector)
+                    .role(Role::RadioButton)
+                    .aria_label(format!("{name}: {label}"))
+                    .aria_selected(is_on)
+                    .tab_index(0)
+                    .flex_none()
+                    .w(px(DIAGRAM_NOTICE_WIDTH))
+                    .h(px(PREVIEW_BAR))
+                    .border_1()
+                    .border_color(if is_on { tokens.accent } else { tokens.rule })
+                    .when(is_on, |notice| notice.bg(tokens.accent))
+                    .cursor_pointer()
+                    .hover(move |style| style.border_color(tokens.text))
+                    .focus_visible(move |style| style.border_color(tokens.text))
+                    .on_click(context.listener(move |shell, _, window, shell_context| {
+                        shell.change_setting(Change::Position(position), window, shell_context);
+                    }))
+            }))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .justify_between()
+        .w(px(PREVIEW_WIDTH))
+        .h(px(PREVIEW_HEIGHT))
+        .p(px(PREVIEW_INSET))
+        .border_1()
+        .border_color(tokens.rule)
+        .children(rows)
 }
 
 fn card(

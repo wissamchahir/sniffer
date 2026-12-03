@@ -1,7 +1,7 @@
 use crate::charts::Metric;
 use crate::choices::{
-    Addresses, Animation, Bar, Charts, Details, FontRole, Resize, Rows, Sidebar, SidebarSide,
-    SidebarText, Theme, Toward,
+    Addresses, Animation, Bar, Charts, Details, FontRole, Position, Resize, Rows, Sidebar,
+    SidebarSide, SidebarText, Theme, Toward,
 };
 use crate::columns::Pin;
 use crate::details::{Evidence, Fact, Section};
@@ -21,7 +21,7 @@ use crate::tokens::{Accent, Appearance};
 use crate::trail::Way;
 use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{InterfaceAddress, ListFailure, Origin, Sharing};
-use sniffer_engine::alerts::{Alert, AlertKind};
+use sniffer_engine::alerts::{Alert, AlertKind, Delivery, Volume};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
@@ -134,6 +134,12 @@ pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
 pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
+pub(crate) const POSITION: &str = "Notice position";
+pub(crate) const POSITION_DOES: &str = "Places notices at the top or bottom of the window, on the left, in the center or on the right.";
+pub(crate) const VOLUME: &str = "Sound volume";
+pub(crate) const VOLUME_DOES: &str =
+    "Sets how loud alert sounds play, up to the level of your Windows notification sound.";
+
 pub(crate) const TITLE_BAR: &str = "Title bar";
 pub(crate) const TITLE_BAR_DOES: &str = "Sets when the title bar shows. Show on hover floats it in when the pointer reaches the top of the window. Hidden shows it only for Reveal title bar.";
 pub(crate) const REVEAL_TITLE_BAR: &str = "Reveal title bar";
@@ -975,7 +981,7 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Layout => "Layout",
         Category::Table => "Table",
         Category::Capture => "Capture",
-        Category::Alerts => "Alerts",
+        Category::Notifications => "Notifications",
         Category::Rules => "Hide rules",
         Category::Privacy => "Privacy",
         Category::Data => "Data",
@@ -1219,6 +1225,22 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Alert(AlertKind::LineLoss) => {
             &["notification", "notify", "packet loss", "lag", "disconnect"]
         }
+        Key::Position => &[
+            "placement",
+            "corner",
+            "toast",
+            "banner",
+            "top",
+            "bottom",
+            "left",
+            "center",
+            "right",
+        ],
+        Key::Delivery(_, Delivery::Mark) => &["dot", "badge", "indicator", "unread", "sidebar"],
+        Key::Delivery(_, Delivery::System) => &["toast", "notification center", "background"],
+        Key::Delivery(_, Delivery::Badge) => &["count", "unread", "taskbar", "dock", "icon"],
+        Key::Delivery(_, Delivery::Sound) => &["audio", "chime", "beep", "mute", "silence"],
+        Key::Volume => &["loudness", "louder", "quieter", "mute", "audio", "gain"],
         Key::Rule(_) => &["hide rule", "ignore"],
         Key::Lookup(Lookup::Rdap) => &["whois", "registry", "connection", "telemetry", "sends"],
         Key::Lookup(Lookup::ReverseDns) => &["hostname", "ptr", "dns", "connection", "sends"],
@@ -1436,6 +1458,67 @@ pub(crate) fn place_column_does(column: PlaceColumn) -> &'static str {
         PlaceColumn::Zone => {
             "Shows each peer\u{2019}s time zone in sniffer watch. Sniffer downloads DB-IP City Lite the next time it starts."
         }
+    }
+}
+
+pub(crate) fn position(position: Position) -> &'static str {
+    match position {
+        Position::TopLeft => "Top left",
+        Position::TopCenter => "Top center",
+        Position::TopRight => "Top right",
+        Position::BottomLeft => "Bottom left",
+        Position::BottomCenter => "Bottom center",
+        Position::BottomRight => "Bottom right",
+    }
+}
+
+pub(crate) fn volume(volume: Volume) -> gpui::SharedString {
+    match volume.percent() {
+        0 => "Off".into(),
+        percent => format!("{percent}%").into(),
+    }
+}
+
+pub(crate) fn delivery(kind: AlertKind, delivery: Delivery) -> String {
+    let way = match delivery {
+        Delivery::Mark => "sidebar mark",
+        Delivery::System => "notification",
+        Delivery::Badge => "taskbar badge",
+        Delivery::Sound => "sound",
+    };
+    format!("{} {way}", alert(kind))
+}
+
+pub(crate) fn delivery_does(kind: AlertKind, delivery: Delivery) -> String {
+    match delivery {
+        Delivery::Mark => format!(
+            "Marks {} in the sidebar until you open it.",
+            alert_place(kind)
+        ),
+        Delivery::System => format!(
+            "Sends a Windows notification while Sniffer is in the background. Selecting the notification opens {}.",
+            alert_target(kind)
+        ),
+        Delivery::Badge => {
+            "Counts the alert on Sniffer\u{2019}s taskbar button until you see it.".to_owned()
+        }
+        Delivery::Sound => "Plays your Windows notification sound at the sound volume.".to_owned(),
+    }
+}
+
+fn alert_place(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::NewPeer | AlertKind::LineLoss => EVERYONE,
+        AlertKind::ListedPeer | AlertKind::ListedRejoin => "the peer\u{2019}s lists",
+        AlertKind::NewDevice => DEVICES,
+    }
+}
+
+fn alert_target(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::NewPeer | AlertKind::ListedPeer | AlertKind::ListedRejoin => "the peer",
+        AlertKind::NewDevice => DEVICES,
+        AlertKind::LineLoss => EVERYONE,
     }
 }
 

@@ -9,9 +9,9 @@ use crate::tests::{
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Anchor, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use gpui_component::{Theme, ThemeMode};
-use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::alerts::{AlertKind, Delivery};
 use sniffer_engine::effects::Motion;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::mirroring::Mirroring;
@@ -93,7 +93,11 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
         ["City", "Region", "Time zone"]
     );
     assert_eq!(
-        names(found(all.clone(), Category::Appearance, "ALERTS listed")),
+        names(found(
+            all.clone(),
+            Category::Appearance,
+            "NOTIFICATIONS listed"
+        )),
         ["Listed peer", "Listed peer returns"]
     );
     assert!(found(all, Category::Data, "zzz").is_empty());
@@ -404,8 +408,8 @@ fn searching_settings_shows_matches_from_every_category_or_says_none_match(
     );
     type_into(window, "Field Search settings", "zzz");
     assert!(is_drawn(window, "No settings match."));
-    click(window, "Alerts");
-    assert!(is_drawn(window, "Title Alerts"));
+    click(window, "Notifications");
+    assert!(is_drawn(window, "Title Notifications"));
     assert!(is_drawn(window, "Setting New peer"));
 }
 
@@ -882,7 +886,7 @@ fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) 
     click(window, "Table");
     click(window, "City Off");
     assert!(is_drawn(window, "City On"));
-    click(window, "Alerts");
+    click(window, "Notifications");
     click(window, "Line loss Off");
     assert!(is_drawn(window, "Line loss On"));
     assert!(is_drawn(
@@ -1077,4 +1081,44 @@ fn a_switch_ticks_its_box_when_it_turns_on(app: &mut TestAppContext) {
     click(window, "Show sources Off");
     assert!(is_drawn(window, "Mark Show sources On"));
     assert!(!is_drawn(window, "Mark Show sources Off"));
+}
+
+#[gpui::test]
+fn notifications_place_notices_and_switch_each_way_an_alert_reaches_you(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Notifications");
+    assert!(is_drawn(window, "Title Notifications"));
+    assert!(is_drawn(
+        window,
+        "Places notices at the top or bottom of the window, on the left, in the center or on the right."
+    ));
+    assert!(!is_drawn(window, "Line loss sound On"));
+    click(window, "Notice position Top left");
+    let placement = window.update(|_, opened| Theme::global(opened).notification.placement);
+    assert_eq!(placement, Anchor::TopLeft);
+    click(window, "Line loss Off");
+    assert!(is_drawn(window, "Line loss sidebar mark On"));
+    assert!(is_drawn(window, "Line loss notification On"));
+    assert!(is_drawn(window, "Line loss taskbar badge On"));
+    assert!(is_drawn(
+        window,
+        "Plays your Windows notification sound at the sound volume."
+    ));
+    click(window, "Line loss sound On");
+    assert!(is_drawn(window, "Line loss sound Off"));
+    click(window, "Sound volume 50%");
+    shell.read_with(window, |view, _| {
+        let alerts = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .alert_settings();
+        assert!(!alerts.delivers(AlertKind::LineLoss, Delivery::Sound));
+        assert!(alerts.delivers(AlertKind::LineLoss, Delivery::Badge));
+        assert_eq!(alerts.volume().percent(), 50);
+    });
+    let words = window_words(&shell, window);
+    assert_eq!(words.get(&word("notices")), Some(&word("top-left")));
 }

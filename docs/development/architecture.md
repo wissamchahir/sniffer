@@ -273,7 +273,7 @@ The search field narrows History as it narrows the peer table, with the history'
 Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
 As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
-Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Interface, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
+Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Interface, Layout, Table, Capture, Notifications, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
 Appearance also chooses the Interface font and the Figures font in a palette list of the fonts GPUI's text system reports plus the two that ship, with the shipped font first and, for figures, monospaced fonts next, found by comparing the advance of i and M.
@@ -330,7 +330,9 @@ Capture is a checklist read from the capture's snapshot on every draw, so each l
 Capture also says how to turn on Mobile hotspot or Internet Connection Sharing, and first run never changes either.
 Console shows the Devices page's list, Appearance shows the Theme and colorway rows of Settings > Appearance with their previews, and Import runs Import saved people.
 Finish lists the keys for the palette, the capture, Find, Filter and Settings from the keymap, as the window writes them for the system.
-Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
+Each alert from `View.alerts` rises as a notice, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
+Notices sit in the window's bottom-right corner until Settings > Notifications places them elsewhere, in a window diagram with six spots at the top or bottom, on the left, in the center or on the right, kept as the `notices` window choice.
+Settings > Notifications shows, under each alert kind that is on, its switches for the sidebar mark, the notification, the taskbar badge and the sound, and one Sound volume row below them with the steps Off, 25%, 50%, 75% and 100%.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
 While the window isn't active, the same alerts go to the system's notifications, through `toast::show` on Windows and through GPUI on a Mac.
 A notification that Windows refuses says why in a notice that stays.

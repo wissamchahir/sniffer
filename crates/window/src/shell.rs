@@ -1940,6 +1940,16 @@ impl Shell {
             }
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
             Change::Alert(kind, is_enabled) => Some(SettingValue::Alert { kind, is_enabled }),
+            Change::Delivery(kind, delivery, is_on) => Some(SettingValue::Delivery {
+                kind,
+                delivery,
+                is_on,
+            }),
+            Change::Volume(volume) => Some(SettingValue::Volume(volume)),
+            Change::Position(position) => {
+                self.choices.notices = position;
+                position.saved()
+            }
             Change::Mirroring(mirroring) => {
                 if let Some(sniffer) = self.engine.sniffer() {
                     let _chosen = sniffer.choose_mirroring(mirroring);
@@ -3819,7 +3829,8 @@ impl Shell {
     }
 
     fn restyle(&self, context: &mut Context<'_, Self>) {
-        self.tokens().apply(self.appearance(), context);
+        self.tokens()
+            .apply(self.appearance(), self.choices.notices.anchor(), context);
         context.set_reduce_motion(self.animation() == Animation::Off);
     }
 
