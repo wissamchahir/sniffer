@@ -39,6 +39,7 @@ const FIELD_WIDTH: f32 = 220.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Category {
     #[default]
+    General,
     Appearance,
     Layout,
     Table,
@@ -52,6 +53,7 @@ pub(crate) enum Category {
 impl Category {
     fn icon(self) -> Icon {
         match self {
+            Self::General => Icon::Gear,
             Self::Appearance => Icon::Theme,
             Self::Layout => Icon::Sidebar,
             Self::Table => Icon::Columns,
@@ -101,17 +103,11 @@ pub(crate) enum Key {
 impl Key {
     pub(crate) fn category(self) -> Category {
         match self {
+            Self::Source | Self::Lookups | Self::Addresses => Category::General,
             Self::Theme | Self::Color => Category::Appearance,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
-            Self::Rows | Self::Columns | Self::Sources | Self::Addresses | Self::Place(_) => {
-                Category::Table
-            }
-            Self::Source
-            | Self::Lookups
-            | Self::Mirroring
-            | Self::Npcap
-            | Self::Access
-            | Self::LineTarget => Category::Capture,
+            Self::Rows | Self::Columns | Self::Sources | Self::Place(_) => Category::Table,
+            Self::Mirroring | Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
             Self::Alert(_) => Category::Alerts,
             Self::Rule(_) => Category::Rules,
             Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
@@ -261,6 +257,30 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         .collect();
     let mut all = vec![
         entry(
+            Key::Source,
+            wording::ADAPTER_AND_DEVICE,
+            wording::ADAPTER_AND_DEVICE_DOES,
+            Control::Button(wording::CHOOSE, Change::ChooseSource),
+        ),
+        entry(
+            Key::Lookups,
+            wording::LOOK_UP_PEERS,
+            wording::LOOK_UP_PEERS_DOES,
+            Control::Switch(
+                facts.is_lookups_enabled,
+                Change::Lookups(!facts.is_lookups_enabled),
+            ),
+        ),
+        entry(
+            Key::Addresses,
+            wording::HIDE_ADDRESSES,
+            wording::HIDE_ADDRESSES_DOES,
+            Control::Switch(
+                choices.addresses == Addresses::Hidden,
+                Change::Addresses(choices.addresses.other()),
+            ),
+        ),
+        entry(
             Key::Theme,
             wording::THEME,
             wording::THEME_DOES,
@@ -317,15 +337,6 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 Change::Sources(choices.sources.other()),
             ),
         ),
-        entry(
-            Key::Addresses,
-            wording::HIDE_ADDRESSES,
-            wording::HIDE_ADDRESSES_DOES,
-            Control::Switch(
-                choices.addresses == Addresses::Hidden,
-                Change::Addresses(choices.addresses.other()),
-            ),
-        ),
     ];
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {
         let is_shown = facts.places.is_shown(column);
@@ -345,21 +356,6 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     let (npcap_value, npcap_text) = wording::npcap_version(facts.npcap);
     let (access_value, access_text) = wording::capture_access(facts.npcap);
     all.extend([
-        entry(
-            Key::Source,
-            wording::ADAPTER_AND_DEVICE,
-            wording::ADAPTER_AND_DEVICE_DOES,
-            Control::Button(wording::CHOOSE, Change::ChooseSource),
-        ),
-        entry(
-            Key::Lookups,
-            wording::LOOK_UP_PEERS,
-            wording::LOOK_UP_PEERS_DOES,
-            Control::Switch(
-                facts.is_lookups_enabled,
-                Change::Lookups(!facts.is_lookups_enabled),
-            ),
-        ),
         entry(
             Key::Mirroring,
             wording::MIRRORING,

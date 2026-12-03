@@ -60,10 +60,12 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
         ["Theme", "Color"]
     );
     assert_eq!(
+        names(found(all.clone(), Category::General, "")),
+        ["Adapter and device", "Look up peers", "Hide addresses"]
+    );
+    assert_eq!(
         names(found(all.clone(), Category::Capture, "  ")),
         [
-            "Adapter and device",
-            "Look up peers",
             "Port mirroring",
             "Npcap version",
             "Capture access",
@@ -99,10 +101,15 @@ fn a_search_finds_a_setting_by_its_synonyms_or_an_old_name() {
 }
 
 #[gpui::test]
-fn settings_open_on_appearance_and_go_back_to_the_peers(app: &mut TestAppContext) {
+fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
+    assert!(is_drawn(window, "Title General"));
+    assert!(is_drawn(window, "Setting Adapter and device"));
+    assert!(is_drawn(window, "Setting Look up peers"));
+    assert!(is_drawn(window, "Setting Hide addresses"));
+    click(window, "Appearance");
     assert!(is_drawn(window, "Title Appearance"));
     assert!(is_drawn(
         window,
@@ -116,7 +123,7 @@ fn settings_open_on_appearance_and_go_back_to_the_peers(app: &mut TestAppContext
     assert!(!is_drawn(window, "Everyone"));
     click(window, "Capture");
     assert!(is_drawn(window, "Title Capture"));
-    assert!(is_drawn(window, "Setting Look up peers"));
+    assert!(is_drawn(window, "Setting Line target"));
     assert!(!is_drawn(window, "Setting Theme"));
     click(window, "Back");
     assert!(is_drawn(window, "Everyone"));
@@ -131,6 +138,7 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     assert_eq!(mode(window), ThemeMode::Light);
     click(window, "Settings");
+    click(window, "Appearance");
     click(window, "Theme Dark");
     click(window, "Color Ember");
     assert_eq!(mode(window), ThemeMode::Dark);
@@ -293,7 +301,6 @@ fn hide_addresses_covers_the_table_the_details_saved_people_and_copies(app: &mut
     click(window, ROW);
     assert!(is_drawn(window, "Header 8.8.8.8"));
     click(window, "Settings");
-    click(window, "Table");
     click(window, "Hide addresses Off");
     click(window, "Back");
     let covered_row: &'static str = format!("Address of 8.8.8.8: {COVERED}").leak();
@@ -353,12 +360,12 @@ fn a_search_result_names_its_page_and_opens_it_with_the_setting_highlighted(
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
     type_into(window, "Field Search settings", "whois");
-    assert!(is_drawn(window, "Place Look up peers Capture"));
+    assert!(is_drawn(window, "Place Look up peers General"));
     click(window, "Setting Look up peers");
-    assert!(is_drawn(window, "Title Capture"));
+    assert!(is_drawn(window, "Title General"));
     assert!(is_drawn(window, "Highlighted Look up peers"));
-    assert!(!is_drawn(window, "Place Look up peers Capture"));
-    assert!(!is_drawn(window, "Highlighted Port mirroring"));
+    assert!(!is_drawn(window, "Place Look up peers General"));
+    assert!(!is_drawn(window, "Highlighted Hide addresses"));
     type_into(window, "Field Search settings", "night");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -376,6 +383,7 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
+    click(window, "Appearance");
     hover(window, "Setting Theme");
     assert!(
         !is_drawn(window, "Reset Theme"),
@@ -392,11 +400,12 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
     click(window, "Reset Theme");
     assert_eq!(mode(window), ThemeMode::Light);
     assert!(!is_drawn(window, "Reset Theme"));
-    click(window, "Capture");
+    click(window, "General");
     click(window, "Look up peers On");
     hover(window, "Setting Look up peers");
     click(window, "Reset Look up peers");
     assert!(is_drawn(window, "Look up peers On"));
+    click(window, "Capture");
     type_into(window, "Field Line target", "9.9.9.9");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -414,7 +423,6 @@ fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) 
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
-    click(window, "Capture");
     click(window, "Look up peers On");
     assert!(is_drawn(window, "Look up peers Off"));
     click(window, "Table");

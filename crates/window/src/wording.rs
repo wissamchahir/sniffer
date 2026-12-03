@@ -802,6 +802,7 @@ pub(crate) fn since_text(since: Duration) -> String {
 
 pub(crate) fn category(category: Category) -> &'static str {
     match category {
+        Category::General => "General",
         Category::Appearance => "Appearance",
         Category::Layout => "Layout",
         Category::Table => "Table",

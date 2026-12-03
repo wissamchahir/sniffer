@@ -256,7 +256,6 @@ fn copy_row_copies_the_cells_of_each_selected_row_in_table_order(app: &mut TestA
 fn copy_row_covers_the_address_while_hide_addresses_is_on(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     click(window, "Settings");
-    click(window, "Table");
     click(window, "Hide addresses Off");
     click(window, "Back");
     let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
@@ -333,7 +332,6 @@ fn the_hide_question_covers_the_address_while_hide_addresses_is_on(app: &mut Tes
     let scratch = Scratch::new();
     let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[relay])), 1);
     click(window, "Settings");
-    click(window, "Table");
     click(window, "Hide addresses Off");
     click(window, "Back");
     let row: &'static str = format!("Address of 155.133.224.10: {covered}").leak();

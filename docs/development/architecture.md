@@ -161,11 +161,12 @@ The search field narrows History as it narrows the peer table, with the history'
 Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
 As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
-Settings replaces the sidebar with Back, a search field and the categories Appearance, Layout, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
+Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Layout, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
+Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table adds each fact's source under it in the details, and it starts off.
-Hide addresses in Table covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address`.
+Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address`.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
 A search looks through each category's name and each setting's name, description and synonyms, and every word must match.
