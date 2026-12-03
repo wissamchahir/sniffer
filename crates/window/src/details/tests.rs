@@ -195,6 +195,27 @@ fn copy_in_a_values_menu_copies_that_value(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_more_button_opens_the_row_menu_for_the_shown_peer(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    click(window, "More actions");
+    for entry in [
+        "Menu Copy address",
+        "Menu Copy row",
+        "Menu Label",
+        "Menu Hide this address",
+    ] {
+        assert!(is_drawn(window, entry), "{entry} is drawn");
+    }
+    click(window, "Menu Copy address");
+    assert_eq!(copied(window).as_deref(), Some("8.8.8.8"));
+    assert_eq!(
+        shell.read_with(window, |view, _| view.selected()),
+        Some(RESOLVER)
+    );
+}
+
+#[gpui::test]
 fn escape_closes_the_details(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     click(window, ROW);

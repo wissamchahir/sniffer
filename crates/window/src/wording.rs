@@ -83,6 +83,7 @@ pub(crate) const RENAME_LIST: &str = "Rename list";
 pub(crate) const DELETE_LIST: &str = "Delete list";
 pub(crate) const COPY: &str = "Copy";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
+pub(crate) const MORE_ACTIONS: &str = "More actions";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
 pub(crate) const CLOSE_MESSAGE: &str = "Close message";
 pub(crate) const NPCAP_VERSION: &str = "Npcap version";

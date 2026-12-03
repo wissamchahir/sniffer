@@ -96,6 +96,7 @@ The Network section also shows the IP version from the address, the newest UDP p
 Each section's heading opens or closes it, and the window keeps each closed section as a window setting, so it stays closed after a restart.
 Right-clicking a fact's value opens a menu whose Copy copies that value, with a hidden hostname copied as it is, as Copy address does.
 The note is a `Textarea` that grows with its text, and Return saves it while Shift+Return starts a new line.
+The details' More actions button opens the row menu for the peer they show, as the prototype's does.
 A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
 A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.
 The anchor is the row of the last plain or Command or Ctrl click, and it stays while further Shift clicks change the range.

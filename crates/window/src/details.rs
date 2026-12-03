@@ -7,8 +7,8 @@ use crate::sparkline::{self, Chart};
 use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight, MouseButton,
+    MouseDownEvent, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
 use sniffer_engine::sightings::Sighting;
@@ -333,6 +333,7 @@ pub(crate) fn details(
     let address = wording::address(shown.address, shown.addresses);
     let copied = address.clone();
     let copy_text = shown.address.to_string();
+    let menu_address = shown.address;
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
         facts(sighting, shown.now, (shown.has_city, shown.addresses))
     });
@@ -388,6 +389,19 @@ pub(crate) fn details(
             parts::button(wording::COPY_ADDRESS, tokens).on_click(context.listener(
                 move |_, _, _, shell_context| {
                     shell_context.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                },
+            )),
+        )
+        .child(
+            parts::icon_button(
+                wording::MORE_ACTIONS,
+                Icon::More,
+                tokens::icon_side(shown.scale),
+                tokens,
+            )
+            .on_click(context.listener(
+                move |shell, event: &ClickEvent, window, shell_context| {
+                    shell.open_menu(menu_address, event.position(), window, shell_context);
                 },
             )),
         )
