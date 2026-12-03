@@ -1,6 +1,6 @@
 use super::{Click, Selection};
 use crate::shell::Shell;
-use crate::tests::{capturing, click, engine_keeping, hearing, refresh, save};
+use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, refresh, save};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::Scratch;
@@ -62,13 +62,22 @@ fn taking_off_the_focus_moves_it_to_another_selected_row() {
 }
 
 #[test]
-fn a_shift_click_selects_every_row_between_the_focus_and_the_click() {
+fn a_shift_click_moves_the_focus_to_the_click_and_keeps_the_anchor() {
     let first = after(None, 2, Click::Only);
     let range = after(first, 0, Click::Extend);
     assert_eq!(peers(range.as_ref()), [ORDER[0], ORDER[1], ORDER[2]]);
-    assert_eq!(range.as_ref().map(Selection::focus), Some(ORDER[2]));
+    assert_eq!(range.as_ref().map(Selection::focus), Some(ORDER[0]));
     let shorter = after(range, 3, Click::Extend);
     assert_eq!(peers(shorter.as_ref()), [ORDER[2], ORDER[3]]);
+    assert_eq!(shorter.as_ref().map(Selection::focus), Some(ORDER[3]));
+}
+
+#[test]
+fn a_shift_click_after_a_secondary_click_runs_from_the_row_it_added() {
+    let first = after(None, 0, Click::Only);
+    let both = after(first, 2, Click::Toggle);
+    let range = after(both, 3, Click::Extend);
+    assert_eq!(peers(range.as_ref()), [ORDER[2], ORDER[3]]);
 }
 
 #[test]
@@ -178,4 +187,44 @@ fn a_shift_click_selects_the_rows_between_for_the_details_list_toggle(app: &mut 
     click(window, "List Friends");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::new());
+}
+
+fn selected(shell: &Entity<Shell>, window: &VisualTestContext) -> Option<IpAddr> {
+    shell.read_with(window, |view, _| view.selected())
+}
+
+fn rows_from_the_top(window: &mut VisualTestContext) -> [(&'static str, IpAddr); 3] {
+    let mut rows = [(ROWS[0], RESOLVER), (ROWS[1], QUAD), (ROWS[2], CLOUD)].map(|(row, peer)| {
+        let top = window
+            .debug_bounds(row)
+            .unwrap_or_else(|| panic!("{row} is drawn"))
+            .top();
+        (top, row, peer)
+    });
+    rows.sort_by(|first, second| f32::from(first.0).total_cmp(&f32::from(second.0)));
+    rows.map(|(_, row, peer)| (row, peer))
+}
+
+fn header(peer: IpAddr) -> &'static str {
+    format!("Header {peer}").leak()
+}
+
+#[gpui::test]
+fn a_shift_click_moves_the_details_to_the_clicked_row_and_keeps_the_anchor(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened(app, &scratch);
+    let [top, middle, bottom] = rows_from_the_top(window);
+    click_with(window, top.0, Modifiers::none());
+    click_with(window, bottom.0, Modifiers::shift());
+    assert!(is_drawn(window, header(bottom.1)));
+    assert!(!is_drawn(window, header(top.1)));
+    assert_eq!(selected(&shell, window), Some(bottom.1));
+    click_with(window, middle.0, Modifiers::shift());
+    assert!(is_drawn(window, header(middle.1)));
+    right_click(window, middle.0);
+    click(window, "Menu Add to Friends");
+    refresh(&shell, window);
+    assert_eq!(friends(&shell, window), BTreeSet::from([top.1, middle.1]));
 }

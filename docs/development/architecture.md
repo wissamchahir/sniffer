@@ -87,7 +87,9 @@ The column adds 8 pixels on each side, unless you resized it.
 Its heading doesn't sort, and it hides and pins like the other columns.
 Each sparkline paints in its own GPUI layer, so the scene orders the whole chart once instead of each dot.
 Clicking a row selects its peer, and the details to the right of the table or below it show the engine's facts about it, each with its source where the engine gives one.
-A Command or Ctrl click adds a row to the selection or takes it off, and a Shift click selects every row between the focused row and the clicked one, in `crates/window/src/selection.rs`.
+A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
+A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.
+The anchor is the row of the last plain or Command or Ctrl click, and it stays while further Shift clicks change the range.
 The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.
 The details' Traffic section starts with the peer's latest 2 minutes, received above and sent below, on a scale of its own.
 Hovering it names one second's capture time and its packets in and out, and a left peer's chart stays as it was when it left.

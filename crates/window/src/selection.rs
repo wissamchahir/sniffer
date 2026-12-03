@@ -26,6 +26,7 @@ impl Click {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
+    anchor: IpAddr,
     focus: IpAddr,
     others: BTreeSet<IpAddr>,
 }
@@ -33,6 +34,7 @@ pub(crate) struct Selection {
 impl Selection {
     pub(crate) fn one(address: IpAddr) -> Self {
         Self {
+            anchor: address,
             focus: address,
             others: BTreeSet::new(),
         }
@@ -73,23 +75,25 @@ impl Selection {
             self.others.insert(self.focus);
             self.focus = address;
         }
+        self.anchor = self.focus;
         Some(self)
     }
 
     fn extended(self, address: IpAddr, order: &[IpAddr]) -> Self {
         let place = |wanted: IpAddr| order.iter().position(|shown| *shown == wanted);
-        let (Some(anchor), Some(end)) = (place(self.focus), place(address)) else {
+        let (Some(anchor), Some(end)) = (place(self.anchor), place(address)) else {
             return Self::one(address);
         };
         let range = order
             .get(anchor.min(end)..=anchor.max(end))
             .unwrap_or_default();
         Self {
-            focus: self.focus,
+            anchor: self.anchor,
+            focus: address,
             others: range
                 .iter()
                 .copied()
-                .filter(|shown| *shown != self.focus)
+                .filter(|shown| *shown != address)
                 .collect(),
         }
     }
