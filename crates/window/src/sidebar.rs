@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::{Sidebar, SidebarWidth};
+use crate::hover::{self, Measure};
 use crate::lists::Dragged;
 use crate::menu;
 use crate::palette::Command;
@@ -10,8 +11,8 @@ use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent, Pixels,
-    Point, Role, SharedString, Stateful, canvas, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    Pixels, Point, Role, SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
@@ -180,6 +181,7 @@ pub(crate) fn sidebar(
     (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
     sightings: Option<&Sightings>,
     (tokens, icon_side): (Tokens, f32),
+    window: &Window,
     context: &Context<'_, Shell>,
 ) -> Div {
     let session_places = Place::SESSION.into_iter().map(|place| (place, None));
@@ -216,6 +218,7 @@ pub(crate) fn sidebar(
                 count,
                 shown,
                 (tokens, icon_side),
+                window,
                 context,
             )
         });
@@ -291,6 +294,7 @@ pub(crate) fn sidebar(
             None,
             shown,
             (tokens, icon_side),
+            window,
             context,
         ))
         .child(edge(context))
@@ -408,6 +412,7 @@ fn item(
     count: Option<usize>,
     shown: &Shown<'_>,
     (tokens, icon_side): (Tokens, f32),
+    window: &Window,
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let chosen = shown.chosen;
@@ -431,7 +436,17 @@ fn item(
     let selector = name.to_string();
     let counted = count
         .filter(|&people| people > 0 && !is_chosen)
-        .map(|people| (people.to_string(), format!("{name} {people}")));
+        .map(|people| (people.to_string(), format!("{name} {people}")))
+        .filter(|_| !is_icons);
+    let is_cut = is_icons || {
+        let count_room = counted.as_ref().map_or(0.0, |(text, _)| {
+            Measure::of(tokens.mono, FontWeight::NORMAL, tokens::COUNT_SIZE, 0.0)
+                .width(text, window)
+                + tokens::GAP
+        });
+        let room = shown.width.pixels() - 4.0 * tokens::GAP - icon_side - tokens::GAP - count_room;
+        Measure::of(tokens.sans, FontWeight::NORMAL, tokens::TEXT_SIZE, room).is_cut(&name, window)
+    };
     div()
         .id(ElementId::NamedInteger("place".into(), order))
         .debug_selector(|| selector)
@@ -457,7 +472,10 @@ fn item(
         .when(!is_icons, |named| {
             named.child(div().flex_1().min_w_0().truncate().child(name.clone()))
         })
-        .children(counted.filter(|_| !is_icons).map(|(text, count_selector)| {
+        .when(is_cut, |cut| {
+            cut.tooltip(hover::full_text(name.to_string()))
+        })
+        .children(counted.map(|(text, count_selector)| {
             div()
                 .debug_selector(|| count_selector)
                 .flex_none()

@@ -165,6 +165,10 @@ impl Measure {
     }
 
     pub(crate) fn is_cut(&self, text: &str, window: &Window) -> bool {
+        self.width(text, window) > self.room
+    }
+
+    pub(crate) fn width(&self, text: &str, window: &Window) -> f32 {
         let run = TextRun {
             len: text.len(),
             font: self.font.clone(),
@@ -179,7 +183,7 @@ impl Measure {
             &[run],
             None,
         );
-        f32::from(line.width) > self.room
+        f32::from(line.width)
     }
 }
 

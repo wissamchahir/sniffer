@@ -1,9 +1,12 @@
 use crate::keymap::Keys;
 use crate::palette::System;
 use crate::sidebar::Place;
-use crate::tests::{click, engine_keeping, is_drawn, open_on, right_click};
+use crate::tests::{click, engine_keeping, is_drawn, listed, open_on, right_click, save};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
-use sniffer_engine::testing::{Scratch, TestCapture};
+use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
+use std::time::Duration;
+
+const LONG_LIST: &str = "Friends from the regional tournament weekend";
 
 #[gpui::test]
 fn every_row_opens_a_menu_with_the_palette_commands_for_it(app: &mut TestAppContext) {
@@ -167,4 +170,27 @@ fn hiding_the_sidebar_keeps_the_window_width_and_gives_the_room_to_the_table(
     assert!(!is_drawn(window, "Joined"));
     assert_eq!(window.update(|drawn, _| drawn.viewport_size()), viewport);
     assert_eq!(middle_of(window, "Ready to capture"), note - 108.0);
+}
+
+fn rest_on(window: &mut VisualTestContext, text: &'static str) {
+    point_at(window, text);
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn a_cut_off_row_name_shows_in_full_in_a_tooltip(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(&shell, window, vec![listed(FRIEND.into(), LONG_LIST)]);
+    rest_on(window, LONG_LIST);
+    assert!(is_drawn(
+        window,
+        "Tooltip Friends from the regional tournament weekend"
+    ));
+    rest_on(window, "Joined");
+    assert!(!is_drawn(window, "Tooltip Joined"), "Joined fits");
+    drag_edge(window, -200.0);
+    rest_on(window, "Joined");
+    assert!(is_drawn(window, "Tooltip Joined"), "an icon names its row");
 }

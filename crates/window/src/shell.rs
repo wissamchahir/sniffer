@@ -3863,6 +3863,7 @@ impl Render for Shell {
                     (self.engine.notebook().ok(), self.engine.lists()),
                     self.engine.view().map(|view| &view.sightings),
                     (tokens, icon_side),
+                    window,
                     context,
                 ),
                 context,
