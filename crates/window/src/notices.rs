@@ -35,6 +35,10 @@ pub(crate) fn raise(
         }
         window.push_notification(card(notice, tokens), app);
     }
+    for warning in &news.arp_warnings {
+        let notice = wording::arp_warning(warning, addresses);
+        window.push_notification(card(notice, tokens).autohide(false), app);
+    }
     for sentence in refusals {
         let notice = Notice {
             title: sentence.clone(),

@@ -15,6 +15,7 @@ use crate::tokens::Accent;
 use crate::transfer::{Entries, Outcome, Unread};
 use sniffer_engine::adapter::{Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind};
+use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::devices::DeviceChoice;
@@ -904,6 +905,31 @@ fn notice_line(alert: &Alert, addresses: Addresses) -> String {
 fn list_names(lists: &[String]) -> String {
     let names: Vec<String> = lists.iter().map(|list| text::shown(list)).collect();
     names.join(", ")
+}
+
+pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
+    let body = match *warning {
+        Warning::AddressMoved {
+            address: moved,
+            was,
+            now,
+        } => format!(
+            "{} was at {} and now answers from {}. Sniffer only listens and changed nothing.",
+            address(IpAddr::V4(moved), addresses),
+            DeviceChoice::Device(was),
+            DeviceChoice::Device(now)
+        ),
+        Warning::HardwareHoldsTwo { hardware, was, now } => format!(
+            "{} claimed {} and now also claims {}. Sniffer only listens and changed nothing.",
+            DeviceChoice::Device(hardware),
+            address(IpAddr::V4(was), addresses),
+            address(IpAddr::V4(now), addresses)
+        ),
+    };
+    Notice {
+        title: "Someone on this network may be ARP spoofing".to_owned(),
+        body,
+    }
 }
 
 pub(crate) fn notice_refused(refusal: &toast::Refusal) -> String {

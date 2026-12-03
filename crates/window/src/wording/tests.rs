@@ -1,6 +1,7 @@
-use super::{address, hostname, notice, notice_refused, rule_target};
+use super::{address, arp_warning, hostname, notice, notice_refused, rule_target};
 use crate::choices::Addresses;
 use sniffer_engine::alerts::{Alert, AlertKind};
+use sniffer_engine::arp::Warning;
 use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::message::Message;
@@ -176,6 +177,26 @@ fn words_a_notice_for_each_kind_of_alert_and_hides_its_addresses_when_asked() {
         worded(
             "New peer",
             "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+        )
+    );
+}
+
+#[test]
+fn words_each_arp_warning_with_what_changed() {
+    let router = Ipv4Addr::new(192, 168, 1, 1);
+    let phone = Ipv4Addr::new(192, 168, 1, 31);
+    assert_eq!(
+        arp_warning(
+            &Warning::HardwareHoldsTwo {
+                hardware: [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90],
+                was: phone,
+                now: router,
+            },
+            Addresses::Shown
+        ),
+        worded(
+            "Someone on this network may be ARP spoofing",
+            "B2:E8:59:76:0C:90 claimed 192.168.1.31 and now also claims 192.168.1.1. Sniffer only listens and changed nothing."
         )
     );
 }

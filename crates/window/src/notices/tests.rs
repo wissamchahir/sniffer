@@ -6,14 +6,19 @@ use crate::tests::{engine_keeping, hearing, is_drawn, open_on, refresh, save};
 use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use sniffer_engine::alerts::{Alert, AlertKind};
+use sniffer_engine::arp::Claim;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::storage::{Edit, SettingValue};
-use sniffer_engine::testing::Scratch;
+use sniffer_engine::testing::{Opening, Scratch, TestCapture, wi_fi};
 use sniffer_engine::toast::{Blocker, Refusal};
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
+const ROUTER_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
+const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 const LONGER_THAN_A_NOTICE: Duration = Duration::from_secs(6);
 const SETTLED: Duration = Duration::from_secs(1);
 
@@ -115,6 +120,38 @@ fn an_alert_in_the_window_waits_while_the_pointer_is_on_it_and_then_goes(app: &m
 }
 
 #[gpui::test]
+fn an_arp_warning_stays_in_the_window_after_an_alert_would_go(app: &mut TestAppContext) {
+    let claims = [ROUTER_HARDWARE, PHONE_HARDWARE]
+        .into_iter()
+        .map(|hardware| {
+            Observation::Arp(Claim::new(ROUTER, hardware).expect("a claim of a device"))
+        })
+        .collect();
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(
+        app,
+        engine_keeping(
+            &scratch,
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(claims)),
+        ),
+    );
+    start(&shell, window, 0);
+    assert!(is_drawn(
+        window,
+        "Someone on this network may be ARP spoofing"
+    ));
+    assert!(is_drawn(
+        window,
+        "192.168.1.1 was at 28:6F:B9:01:02:03 and now answers from B2:E8:59:76:0C:90. Sniffer only listens and changed nothing."
+    ));
+    tick(window, LONGER_THAN_A_NOTICE);
+    assert!(is_drawn(
+        window,
+        "Someone on this network may be ARP spoofing"
+    ));
+}
+
+#[gpui::test]
 fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
@@ -129,6 +166,7 @@ fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext
                 sent: 3,
             },
         ],
+        arp_warnings: Vec::new(),
     };
     let asked = Cell::new(0_u32);
     window.update(|opened, opened_app| {

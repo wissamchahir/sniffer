@@ -1,6 +1,7 @@
 use crate::peers::Status;
 use crate::sparkline::{self, Look};
 use sniffer_engine::alerts::Alert;
+use sniffer_engine::arp;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
 use sniffer_engine::charts::{Charts, Second, Until};
@@ -127,11 +128,13 @@ impl Control {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct News {
     pub(crate) alerts: Vec<Alert>,
+    pub(crate) arp_warnings: Vec<arp::Warning>,
 }
 
 impl News {
     fn take(&mut self, view: &mut View) {
         self.alerts.append(&mut view.alerts);
+        self.arp_warnings.append(&mut view.arp_warnings);
     }
 }
 

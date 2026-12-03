@@ -135,6 +135,7 @@ Each alert from `View.alerts` rises as a notice in the window's bottom-right cor
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
 While the window isn't active, the same alerts go to the system's notifications, through `toast::show` on Windows and through GPUI on a Mac.
 A notification that Windows refuses says why in a notice that stays.
+Each ARP warning from `View.arp_warnings` stays as a notice until you close it, because the engine hands each warning over once.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.
 
