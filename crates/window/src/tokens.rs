@@ -314,6 +314,10 @@ pub(crate) fn icon_side(scale: f32) -> f32 {
     dot_pixels(scale) * ICON_DOTS / scale
 }
 
+pub(crate) fn sized_icon_side(scale: f32, factor: f32) -> f32 {
+    dots_for(ICON_SIDE * factor, scale) * ICON_DOTS / scale
+}
+
 pub(crate) fn small_icon_side(scale: f32) -> f32 {
     dots_for(SMALL_ICON_SIDE, scale) * ICON_DOTS / scale
 }

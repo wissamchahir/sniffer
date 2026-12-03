@@ -1,6 +1,7 @@
 use crate::charts::Metric;
 use crate::choices::{
-    Addresses, Animation, Bar, Charts, Details, FontRole, Resize, Rows, Sidebar, Theme, Toward,
+    Addresses, Animation, Bar, Charts, Details, FontRole, Resize, Rows, Sidebar, SidebarSide,
+    SidebarText, Theme, Toward,
 };
 use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
@@ -140,6 +141,10 @@ pub(crate) const MENU_REVEAL_TITLE_BAR: &str = "Reveal Title Bar";
 pub(crate) const TITLE_BAR_STRIP: &str = "Title bar strip";
 pub(crate) const STRONGER_RULES: &str = "Stronger rules";
 pub(crate) const STRONGER_RULES_DOES: &str = "Draws the lines between panels, rows and fields darker in the light theme and brighter in the dark theme.";
+pub(crate) const SIDEBAR_SIDE: &str = "Sidebar position";
+pub(crate) const SIDEBAR_SIDE_DOES: &str = "Sets the side of the window that shows the sidebar.";
+pub(crate) const SIDEBAR_TEXT: &str = "Sidebar text size";
+pub(crate) const SIDEBAR_TEXT_DOES: &str = "Sets the size of the sidebar\u{2019}s text, in points, with its rows and gaps scaling to match.";
 pub(crate) const WIDER_SCROLLBARS: &str = "Wider scrollbars";
 pub(crate) const WIDER_SCROLLBARS_DOES: &str =
     "Doubles the thickness of the table\u{2019}s scrollbar so it\u{2019}s easier to grab.";
@@ -1131,6 +1136,14 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "visibility",
         ],
         Key::Scrollbars => &["scroll bar", "thumb", "thicker", "accessibility", "target"],
+        Key::SidebarSide => &["left", "right", "flip", "swap", "navigation"],
+        Key::SidebarText => &[
+            "font size",
+            "bigger",
+            "smaller",
+            "navigation",
+            "accessibility",
+        ],
         Key::Sidebar => &["navigation", "sessions", "pages", "panel"],
         Key::Details => &["inspector", "pane", "right", "below", "bottom", "info"],
         Key::Charts => &["graphs", "packets", "players", "ping", "plots"],
@@ -1332,6 +1345,21 @@ pub(crate) fn sidebar(sidebar: Sidebar) -> &'static str {
     match sidebar {
         Sidebar::Shown => HIDE_SIDEBAR,
         Sidebar::Hidden => SHOW_SIDEBAR,
+    }
+}
+
+pub(crate) fn sidebar_side(side: SidebarSide) -> &'static str {
+    match side {
+        SidebarSide::Left => "Left",
+        SidebarSide::Right => "Right",
+    }
+}
+
+pub(crate) fn sidebar_text(text: SidebarText) -> &'static str {
+    match text {
+        SidebarText::Small => "13",
+        SidebarText::Medium => "14",
+        SidebarText::Large => "15",
     }
 }
 

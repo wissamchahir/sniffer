@@ -3,7 +3,8 @@ use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
     self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Reopen,
-    Resize, Rules, Sidebar, SidebarWidth, Toward, WheelText, column_saved, section_saved,
+    Resize, Rules, Sidebar, SidebarSide, SidebarWidth, Toward, WheelText, column_saved,
+    section_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, Field, Fields, Section};
@@ -1734,6 +1735,14 @@ impl Shell {
                 self.choices.scrollbars = scrollbars;
                 scrollbars.saved()
             }
+            Change::SidebarSide(side) => {
+                self.choices.sidebar_side = side;
+                side.saved()
+            }
+            Change::SidebarText(text) => {
+                self.choices.sidebar_text = text;
+                text.saved()
+            }
             Change::Rows(rows) => {
                 self.choices.rows = rows;
                 rows.saved()
@@ -1786,11 +1795,13 @@ impl Shell {
                 let first = Choices::default();
                 self.choices.sidebar = first.sidebar;
                 self.choices.sidebar_width = first.sidebar_width;
+                self.choices.sidebar_side = first.sidebar_side;
                 self.choices.details = first.details;
                 self.choices.charts = first.charts;
                 let values = [
                     first.sidebar.saved(),
                     first.sidebar_width.saved(),
+                    first.sidebar_side.saved(),
                     first.details.saved(),
                     first.charts.saved(),
                 ];
@@ -3002,7 +3013,12 @@ impl Shell {
         };
         if event.pressed_button == Some(MouseButton::Left) {
             let moved = f32::from(event.position.x) - from_x;
-            self.choices.sidebar_width = SidebarWidth::dragged_to(from_width.pixels() + moved);
+            let toward = match self.choices.sidebar_side {
+                SidebarSide::Left => moved,
+                SidebarSide::Right => -moved,
+            };
+            self.choices.sidebar_width =
+                SidebarWidth::dragged_to(from_width.pixels(self.choices.sidebar_text) + toward);
         } else {
             self.let_go_of_sidebar(context);
         }
@@ -3120,15 +3136,22 @@ impl Shell {
         self.details_shown().is_some() && self.choices.details == Details::Right
     }
 
-    fn table_left(&self) -> f32 {
-        let sidebar = if self.place == Place::Settings {
+    fn sidebar_room(&self) -> f32 {
+        if self.place == Place::Settings {
             tokens::SIDEBAR_WIDTH
         } else if self.has_sidebar() {
-            self.choices.sidebar_width.pixels()
+            self.choices.sidebar_width.pixels(self.choices.sidebar_text)
         } else {
             tokens::GAP
+        }
+    }
+
+    fn table_left(&self) -> f32 {
+        let left = match self.choices.sidebar_side {
+            SidebarSide::Left => self.sidebar_room(),
+            SidebarSide::Right => tokens::GAP,
         };
-        sidebar + PANEL_BORDERS / 2.0
+        left + PANEL_BORDERS / 2.0
     }
 
     fn table_room(&self, width: f32) -> f32 {
@@ -3137,7 +3160,11 @@ impl Shell {
         } else {
             0.0
         };
-        width - self.table_left() - tokens::GAP - PANEL_BORDERS / 2.0 - details
+        let right = match self.choices.sidebar_side {
+            SidebarSide::Left => tokens::GAP,
+            SidebarSide::Right => self.sidebar_room(),
+        };
+        width - self.table_left() - right - PANEL_BORDERS / 2.0 - details
     }
 
     fn layout(&self, window: &Window) -> Layout {
@@ -3562,7 +3589,7 @@ impl Shell {
             Animation::Natural => (motion.duration_slow, motion.easing_move.clone()),
             Animation::Off => return drawn.into_any_element(),
         };
-        let width = self.choices.sidebar_width.pixels();
+        let width = self.choices.sidebar_width.pixels(self.choices.sidebar_text);
         let Some((at, count)) = self
             .sidebar_opened
             .filter(|(at, _)| at.elapsed() < duration)
@@ -3887,8 +3914,17 @@ impl Render for Shell {
             .min_w_0()
             .h_full()
             .gap(px(tokens::GAP))
-            .when(!self.has_sidebar(), |panel| panel.pl(px(tokens::GAP)))
-            .pr(px(tokens::GAP))
+            .map(|panel| {
+                let is_beside = self.has_sidebar();
+                match self.choices.sidebar_side {
+                    SidebarSide::Left => panel
+                        .when(!is_beside, |bare| bare.pl(px(tokens::GAP)))
+                        .pr(px(tokens::GAP)),
+                    SidebarSide::Right => panel
+                        .pl(px(tokens::GAP))
+                        .when(!is_beside, |bare| bare.pr(px(tokens::GAP))),
+                }
+            })
             .pb(px(tokens::GAP))
             .children(message)
             .children(strip)
@@ -3972,10 +4008,18 @@ impl Render for Shell {
                         folded: &self.choices.folded,
                         width: self.choices.sidebar_width,
                         renaming: self.renaming.as_ref(),
+                        side: self.choices.sidebar_side,
+                        text: self.choices.sidebar_text,
                     },
                     (self.engine.notebook().ok(), self.engine.lists()),
                     self.engine.view().map(|view| &view.sightings),
-                    (tokens, icon_side),
+                    (
+                        tokens,
+                        tokens::sized_icon_side(
+                            window.scale_factor(),
+                            self.choices.sidebar_text.factor(),
+                        ),
+                    ),
                     window,
                     context,
                 ),
@@ -4211,8 +4255,10 @@ impl Render for Shell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .children(sidebar)
-                    .child(main_panel),
+                    .map(|body| match self.choices.sidebar_side {
+                        SidebarSide::Left => body.children(sidebar).child(main_panel),
+                        SidebarSide::Right => body.child(main_panel).children(sidebar),
+                    }),
             )
             .children(floating)
     }

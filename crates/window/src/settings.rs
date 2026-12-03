@@ -1,8 +1,8 @@
 use crate::assets::Icon;
 use crate::choices::{
     Addresses, Animation, Bar, Charts, Choices, Colorways, Details, Developer, FontRole,
-    OwnAddresses, Reopen, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme,
-    WheelText,
+    OwnAddresses, Reopen, Rows, Rules, Scrollbars, Sidebar, SidebarSide, SidebarText, SourceLines,
+    TextSize, Theme, WheelText,
 };
 use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
 use crate::parts;
@@ -129,6 +129,8 @@ pub(crate) enum Key {
     Bar,
     Rules,
     Scrollbars,
+    SidebarSide,
+    SidebarText,
     Sidebar,
     Details,
     Charts,
@@ -171,6 +173,8 @@ impl Key {
             | Self::Bar
             | Self::Rules
             | Self::Scrollbars
+            | Self::SidebarSide
+            | Self::SidebarText
             | Self::Sidebar
             | Self::Details
             | Self::Charts
@@ -205,7 +209,12 @@ impl Key {
                 Category::General
             }
             Self::Theme | Self::Colorway(_) | Self::Font(_) => Category::Appearance,
-            Self::Animation | Self::Bar | Self::Rules | Self::Scrollbars => Category::Interface,
+            Self::Animation
+            | Self::Bar
+            | Self::Rules
+            | Self::Scrollbars
+            | Self::SidebarSide
+            | Self::SidebarText => Category::Interface,
             Self::Sidebar | Self::Details | Self::Charts | Self::Reopen | Self::ResetLayout => {
                 Category::Layout
             }
@@ -265,6 +274,8 @@ pub(crate) enum Change {
     Bar(Bar),
     Rules(Rules),
     Scrollbars(Scrollbars),
+    SidebarSide(SidebarSide),
+    SidebarText(SidebarText),
     Rows(Rows),
     TextSize(TextSize),
     Wheel(WheelText),
@@ -376,6 +387,26 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 wording::shown(sidebar == Sidebar::Shown),
                 sidebar == choices.sidebar,
                 Change::Sidebar(sidebar),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sides = SidebarSide::VARIANTS
+        .iter()
+        .map(|&side| {
+            (
+                wording::sidebar_side(side),
+                side == choices.sidebar_side,
+                Change::SidebarSide(side),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sidebar_texts = SidebarText::VARIANTS
+        .iter()
+        .map(|&text| {
+            (
+                wording::sidebar_text(text),
+                text == choices.sidebar_text,
+                Change::SidebarText(text),
             )
         })
         .collect::<Vec<_>>();
@@ -534,6 +565,18 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 choices.scrollbars == Scrollbars::Wider,
                 Change::Scrollbars(choices.scrollbars.other()),
             ),
+        ),
+        entry(
+            Key::SidebarSide,
+            wording::SIDEBAR_SIDE,
+            wording::SIDEBAR_SIDE_DOES,
+            segments(&sides),
+        ),
+        entry(
+            Key::SidebarText,
+            wording::SIDEBAR_TEXT,
+            wording::SIDEBAR_TEXT_DOES,
+            segments(&sidebar_texts),
         ),
         entry(
             Key::Sidebar,
@@ -809,6 +852,14 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Sidebar => differs(
             choices.sidebar != first.sidebar,
             Change::Sidebar(first.sidebar),
+        ),
+        Key::SidebarSide => differs(
+            choices.sidebar_side != first.sidebar_side,
+            Change::SidebarSide(first.sidebar_side),
+        ),
+        Key::SidebarText => differs(
+            choices.sidebar_text != first.sidebar_text,
+            Change::SidebarText(first.sidebar_text),
         ),
         Key::Details => differs(
             choices.details != first.details,

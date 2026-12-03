@@ -426,6 +426,62 @@ impl Choice for Sidebar {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum SidebarSide {
+    #[default]
+    Left,
+    Right,
+}
+
+impl Choice for SidebarSide {
+    const NAME: &'static str = "sidebar-side";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum SidebarText {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl SidebarText {
+    pub(crate) fn points(self) -> u8 {
+        match self {
+            Self::Small => 13,
+            Self::Medium => 14,
+            Self::Large => 15,
+        }
+    }
+
+    pub(crate) fn factor(self) -> f32 {
+        f32::from(self.points()) / f32::from(Self::Small.points())
+    }
+
+    pub(crate) fn sized(self, size: f32) -> f32 {
+        (size * self.factor()).round()
+    }
+}
+
+impl Choice for SidebarText {
+    const NAME: &'static str = "sidebar-text-size";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Small => "13",
+            Self::Medium => "14",
+            Self::Large => "15",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarWidth {
     Icons,
@@ -460,9 +516,9 @@ impl SidebarWidth {
         }
     }
 
-    pub(crate) fn pixels(self) -> f32 {
+    pub(crate) fn pixels(self, text: SidebarText) -> f32 {
         match self {
-            Self::Icons => tokens::SIDEBAR_ICONS_WIDTH,
+            Self::Icons => text.sized(tokens::SIDEBAR_ICONS_WIDTH),
             Self::Names(width) => f32::from(width),
         }
     }
@@ -700,6 +756,8 @@ pub(crate) struct Choices {
     pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
     pub(crate) sidebar_width: SidebarWidth,
+    pub(crate) sidebar_side: SidebarSide,
+    pub(crate) sidebar_text: SidebarText,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
     pub(crate) sources: SourceLines,
@@ -750,6 +808,8 @@ impl Choices {
             scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),
             sidebar_width: SidebarWidth::read(saved),
+            sidebar_side: SidebarSide::read(saved),
+            sidebar_text: SidebarText::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),
             sources: SourceLines::read(saved),

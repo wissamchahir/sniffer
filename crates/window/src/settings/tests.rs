@@ -75,7 +75,9 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
             "Animation",
             "Title bar",
             "Stronger rules",
-            "Wider scrollbars"
+            "Wider scrollbars",
+            "Sidebar position",
+            "Sidebar text size"
         ]
     );
     assert_eq!(

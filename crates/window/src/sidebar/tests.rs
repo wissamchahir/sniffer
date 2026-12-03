@@ -325,3 +325,69 @@ fn double_clicking_a_list_renames_it_in_place(app: &mut TestAppContext) {
     assert!(!is_drawn(window, "Field List name"));
     assert_eq!(list_names(&shell, window), ["Mates", "Rivals"]);
 }
+
+fn height_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .size
+            .height,
+    )
+}
+
+fn leave_settings(window: &mut VisualTestContext) {
+    click(window, "Back");
+}
+
+#[gpui::test]
+fn interface_settings_put_the_sidebar_on_the_right_and_stay_after_a_restart(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let note = middle_of(window, "Ready to capture");
+    click(window, "Settings");
+    click(window, "Interface");
+    assert!(is_drawn(
+        window,
+        "Sets the side of the window that shows the sidebar."
+    ));
+    click(window, "Sidebar position Right");
+    leave_settings(window);
+    assert!(middle_of(window, "Joined") > middle_of(window, "Ready to capture"));
+    assert_eq!(middle_of(window, "Ready to capture"), note - 216.0);
+    let edge = middle_of(window, "Resize sidebar");
+    assert!(
+        edge < middle_of(window, "Joined"),
+        "the edge faces the table"
+    );
+    drag_edge(window, -40.0);
+    assert_eq!(width_of(window, "Joined"), 248.0);
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (_, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(middle_of(reopened, "Joined") > middle_of(reopened, "Ready to capture"));
+    assert_eq!(width_of(reopened, "Joined"), 248.0);
+}
+
+#[gpui::test]
+fn the_sidebar_text_size_runs_from_13_to_15_and_scales_the_rows(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(height_of(window, "Joined"), 28.0);
+    click(window, "Settings");
+    click(window, "Interface");
+    for size in ["Sidebar text size 13", "Sidebar text size 14"] {
+        assert!(is_drawn(window, size), "{size} is offered");
+    }
+    click(window, "Sidebar text size 15");
+    leave_settings(window);
+    assert_eq!(height_of(window, "Joined"), 32.0);
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("sidebar text size");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Set Sidebar text size to 13"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(height_of(window, "Joined"), 28.0);
+}

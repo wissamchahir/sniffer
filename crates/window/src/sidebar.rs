@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Sidebar, SidebarWidth};
+use crate::choices::{Sidebar, SidebarSide, SidebarText, SidebarWidth};
 use crate::hover::{self, Measure};
 use crate::lists::Dragged;
 use crate::menu;
@@ -216,6 +216,8 @@ pub(crate) struct Shown<'shell> {
     pub(crate) folded: &'shell BTreeSet<Group>,
     pub(crate) width: SidebarWidth,
     pub(crate) renaming: Option<&'shell Renaming>,
+    pub(crate) side: SidebarSide,
+    pub(crate) text: SidebarText,
 }
 
 pub(crate) fn sidebar(
@@ -296,12 +298,17 @@ pub(crate) fn sidebar(
         }
         let is_folded = shown.folded.contains(&group);
         let is_hovered = shown.hovered == Some(group);
-        let mut drawn = heading(group, (is_folded, is_hovered), (tokens, icon_side), context);
+        let mut drawn = heading(
+            group,
+            (is_folded, is_hovered),
+            (tokens, icon_side, shown.text),
+            context,
+        );
         if group == Group::Saved {
             drawn = drawn
                 .child(lists_anchor(shown.lists_area))
                 .when(is_hovered, |hovered| {
-                    hovered.child(new_list(tokens, icon_side, context))
+                    hovered.child(new_list((tokens, icon_side, shown.text), context))
                 });
         }
         div()
@@ -317,7 +324,8 @@ pub(crate) fn sidebar(
         .flex_col()
         .flex_none()
         .relative()
-        .w(px(shown.width.pixels()))
+        .w(px(shown.width.pixels(shown.text)))
+        .text_size(px(shown.text.sized(tokens::TEXT_SIZE)))
         .h_full()
         .pb(px(tokens::GAP))
         .child(
@@ -339,10 +347,10 @@ pub(crate) fn sidebar(
             window,
             context,
         ))
-        .child(edge(context))
+        .child(edge(shown.side, context))
 }
 
-fn edge(context: &Context<'_, Shell>) -> Stateful<Div> {
+fn edge(side: SidebarSide, context: &Context<'_, Shell>) -> Stateful<Div> {
     div()
         .id("sidebar-edge")
         .debug_selector(|| wording::RESIZE_SIDEBAR.to_owned())
@@ -351,7 +359,10 @@ fn edge(context: &Context<'_, Shell>) -> Stateful<Div> {
         .absolute()
         .top_0()
         .bottom_0()
-        .right_0()
+        .map(|placed| match side {
+            SidebarSide::Left => placed.right_0(),
+            SidebarSide::Right => placed.left_0(),
+        })
         .w(px(tokens::SIDEBAR_EDGE))
         .cursor_col_resize()
         .on_mouse_down(
@@ -365,31 +376,31 @@ fn edge(context: &Context<'_, Shell>) -> Stateful<Div> {
 fn heading(
     group: Group,
     (is_folded, is_hovered): (bool, bool),
-    (tokens, icon_side): (Tokens, f32),
+    (tokens, icon_side, text): (Tokens, f32, SidebarText),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
-    let text = group.name();
-    let fold = wording::fold_group(text, is_folded);
+    let title = group.name();
+    let fold = wording::fold_group(title, is_folded);
     div()
         .id(ElementId::Name(group.word().into()))
         .role(Role::Button)
-        .aria_label(SharedString::from(text))
+        .aria_label(SharedString::from(title))
         .aria_expanded(!is_folded)
         .flex()
         .flex_none()
         .items_center()
-        .h(px(tokens::HEADING_HEIGHT))
+        .h(px(text.sized(tokens::HEADING_HEIGHT)))
         .pl(px(tokens::HEADING_INSET))
         .pr(px(tokens::GAP))
         .relative()
         .cursor_pointer()
-        .text_size(px(tokens::HEADING_SIZE))
+        .text_size(px(text.sized(tokens::HEADING_SIZE)))
         .text_color(tokens.faint)
         .child(
             div()
-                .debug_selector(|| text.to_owned())
+                .debug_selector(|| title.to_owned())
                 .flex_1()
-                .child(text),
+                .child(title),
         )
         .when(is_hovered, |hovered| {
             let icon = if is_folded {
@@ -404,8 +415,8 @@ fn heading(
                     icon,
                     (icon_side, tokens),
                 )
-                .h(px(tokens::HEADING_HEIGHT))
-                .w(px(tokens::HEADING_HEIGHT))
+                .h(px(text.sized(tokens::HEADING_HEIGHT)))
+                .w(px(text.sized(tokens::HEADING_HEIGHT)))
                 .on_click(context.listener(
                     move |shell, _: &ClickEvent, _, shell_context| {
                         shell_context.stop_propagation();
@@ -436,10 +447,13 @@ fn lists_anchor(lists_area: &Area) -> impl IntoElement {
     .size_full()
 }
 
-fn new_list(tokens: Tokens, icon_side: f32, context: &Context<'_, Shell>) -> Stateful<Div> {
+fn new_list(
+    (tokens, icon_side, text): (Tokens, f32, SidebarText),
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
     parts::icon_button(wording::NEW_LIST, Icon::Plus, icon_side, tokens)
-        .h(px(tokens::HEADING_HEIGHT))
-        .w(px(tokens::HEADING_HEIGHT))
+        .h(px(text.sized(tokens::HEADING_HEIGHT)))
+        .w(px(text.sized(tokens::HEADING_HEIGHT)))
         .on_click(
             context.listener(|shell, _: &ClickEvent, window, shell_context| {
                 shell_context.stop_propagation();
@@ -458,6 +472,7 @@ fn item(
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let chosen = shown.chosen;
+    let size = shown.text;
     let is_icons = shown.width == SidebarWidth::Icons;
     let renamed = shown.renaming.filter(
         |renaming| matches!(&place, Place::List(text) if text.as_ref() == renaming.list.text()),
@@ -485,12 +500,24 @@ fn item(
         .filter(|_| !is_icons);
     let is_cut = is_icons || {
         let count_room = counted.as_ref().map_or(0.0, |(text, _)| {
-            Measure::of(tokens.mono, FontWeight::NORMAL, tokens::COUNT_SIZE, 0.0)
-                .width(text, window)
+            Measure::of(
+                tokens.mono,
+                FontWeight::NORMAL,
+                size.sized(tokens::COUNT_SIZE),
+                0.0,
+            )
+            .width(text, window)
                 + tokens::GAP
         });
-        let room = shown.width.pixels() - 4.0 * tokens::GAP - icon_side - tokens::GAP - count_room;
-        Measure::of(tokens.sans, FontWeight::NORMAL, tokens::TEXT_SIZE, room).is_cut(&name, window)
+        let room =
+            shown.width.pixels(size) - 4.0 * tokens::GAP - icon_side - tokens::GAP - count_room;
+        Measure::of(
+            tokens.sans,
+            FontWeight::NORMAL,
+            size.sized(tokens::TEXT_SIZE),
+            room,
+        )
+        .is_cut(&name, window)
     };
     let refusal = renamed.and_then(|renaming| renaming.refusal.clone());
     let row = div()
@@ -503,10 +530,10 @@ fn item(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(tokens::GAP))
-        .h(px(tokens::ITEM_HEIGHT))
-        .mx(px(tokens::GAP))
-        .px(px(tokens::GAP))
+        .gap(px(size.sized(tokens::GAP)))
+        .h(px(size.sized(tokens::ITEM_HEIGHT)))
+        .mx(px(size.sized(tokens::GAP)))
+        .px(px(size.sized(tokens::GAP)))
         .cursor_pointer()
         .when(is_chosen, |chosen_item| chosen_item.bg(tokens.selected))
         .when(!is_chosen, |other| {
@@ -538,7 +565,7 @@ fn item(
                 .flex_none()
                 .text_color(tokens.faint)
                 .font_family(tokens.mono)
-                .text_size(px(tokens::COUNT_SIZE))
+                .text_size(px(size.sized(tokens::COUNT_SIZE)))
                 .child(text)
         }))
         .on_mouse_down(MouseButton::Right, {
@@ -601,7 +628,7 @@ fn item(
                         .debug_selector(|| refused)
                         .mx(px(tokens::GAP))
                         .px(px(tokens::GAP))
-                        .text_size(px(tokens::COUNT_SIZE))
+                        .text_size(px(size.sized(tokens::COUNT_SIZE)))
                         .text_color(tokens.muted)
                         .child(text),
                 )
