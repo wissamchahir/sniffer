@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Addresses, Charts, Details, Resize, Rows, Sidebar, Theme, Toward};
+use crate::choices::{Addresses, Animation, Charts, Details, Resize, Rows, Sidebar, Theme, Toward};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -107,6 +107,9 @@ pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+pub(crate) const ANIMATION: &str = "Animation";
+pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
+pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
 pub(crate) const STRONGER_RULES: &str = "Stronger rules";
 pub(crate) const STRONGER_RULES_DOES: &str = "Draws the lines between panels, rows and fields darker in the light theme and brighter in the dark theme.";
 pub(crate) const WIDER_SCROLLBARS: &str = "Wider scrollbars";
@@ -937,6 +940,14 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
+        Key::Animation => &[
+            "motion",
+            "transitions",
+            "snappy",
+            "natural",
+            "reduce motion",
+            "speed",
+        ],
         Key::Rules => &[
             "contrast",
             "borders",
@@ -1045,6 +1056,14 @@ pub(crate) fn credit_does(credit: Credit) -> &'static str {
         Credit::JetBrainsMono => {
             "The figures font is JetBrains Mono by the JetBrains Mono Project Authors, under the SIL Open Font License 1.1."
         }
+    }
+}
+
+pub(crate) fn animation(animation: Animation) -> &'static str {
+    match animation {
+        Animation::Snappy => "Snappy",
+        Animation::Natural => "Natural",
+        Animation::Off => "Off",
     }
 }
 

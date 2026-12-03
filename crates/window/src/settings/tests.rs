@@ -11,6 +11,7 @@ use crate::wording::{capture_access, npcap_version};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::effects::Motion;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
@@ -62,7 +63,7 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     );
     assert_eq!(
         names(found(all.clone(), Category::Interface, "")),
-        ["Stronger rules", "Wider scrollbars"]
+        ["Animation", "Stronger rules", "Wider scrollbars"]
     );
     assert_eq!(
         names(found(all.clone(), Category::General, "")),
@@ -507,6 +508,62 @@ fn stronger_rules_draws_every_rule_in_the_strong_color_and_stays(app: &mut TestA
     assert_eq!(
         window_words(&shell, window),
         BTreeMap::from([(word("rules"), word("stronger"))])
+    );
+}
+
+#[gpui::test]
+fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let is_reduced =
+        |shown: &mut VisualTestContext| shown.update(|_, opened| opened.reduce_motion());
+    let reopen_sidebar = |shown: &mut VisualTestContext| {
+        shown.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
+        shown.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
+        shown.run_until_parked();
+    };
+    assert!(!is_reduced(window));
+    reopen_sidebar(window);
+    assert!(
+        is_drawn(window, "sidebar-opening"),
+        "Natural slides the sidebar open"
+    );
+    press(window, Keys::Settings);
+    click(window, "Interface");
+    assert!(is_drawn(
+        window,
+        "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in."
+    ));
+    click(window, "Animation Off");
+    assert!(is_reduced(window));
+    click(window, "Back");
+    reopen_sidebar(window);
+    assert!(
+        !is_drawn(window, "sidebar-opening"),
+        "Off opens the sidebar at once"
+    );
+    press(window, Keys::Settings);
+    click(window, "Animation Snappy");
+    assert!(!is_reduced(window));
+    shell.update(window, |view, view_context| {
+        view.follow_system_motion(Motion::Reduced, view_context);
+    });
+    assert!(is_reduced(window));
+    assert!(is_drawn(
+        window,
+        "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects."
+    ));
+    assert!(is_drawn(window, "Animation Off"));
+    assert!(!is_drawn(window, "Animation Snappy"));
+    assert_eq!(
+        window_words(&shell, window),
+        BTreeMap::from([
+            (word("animation"), word("snappy")),
+            (word("sidebar"), word("shown"))
+        ]),
+        "the choice stays for when the system animates again"
     );
 }
 

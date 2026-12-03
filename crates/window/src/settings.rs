@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows, Rules,
-    Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
+    Addresses, Animation, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows,
+    Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -103,6 +103,7 @@ pub(crate) enum Level {
 pub(crate) enum Key {
     Theme,
     Colorway(Appearance),
+    Animation,
     Rules,
     Scrollbars,
     Sidebar,
@@ -141,6 +142,7 @@ impl Key {
             Self::Mirroring => Level::Developer,
             Self::Theme
             | Self::Colorway(_)
+            | Self::Animation
             | Self::Rules
             | Self::Scrollbars
             | Self::Sidebar
@@ -176,7 +178,7 @@ impl Key {
                 Category::General
             }
             Self::Theme | Self::Colorway(_) => Category::Appearance,
-            Self::Rules | Self::Scrollbars => Category::Interface,
+            Self::Animation | Self::Rules | Self::Scrollbars => Category::Interface,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
                 Category::Table
@@ -228,6 +230,7 @@ pub(crate) struct Next {
 pub(crate) enum Change {
     Theme(Theme),
     Colorway(Appearance, Accent),
+    Animation(Animation),
     Rules(Rules),
     Scrollbars(Scrollbars),
     Rows(Rows),
@@ -281,6 +284,7 @@ pub(crate) struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub(crate) choices: Choices,
+    pub(crate) is_motion_reduced: bool,
     pub(crate) is_lookups_enabled: bool,
     pub(crate) places: PlaceColumns,
     pub(crate) alerts: AlertSettings,
@@ -420,7 +424,33 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             ),
         )
     }));
+    let animation = if facts.is_motion_reduced {
+        entry(
+            Key::Animation,
+            wording::ANIMATION,
+            wording::ANIMATION_REDUCED,
+            Control::Value(wording::animation(Animation::Off).to_owned()),
+        )
+    } else {
+        let animations = Animation::VARIANTS
+            .iter()
+            .map(|&animation| {
+                (
+                    wording::animation(animation),
+                    animation == choices.animation,
+                    Change::Animation(animation),
+                )
+            })
+            .collect::<Vec<_>>();
+        entry(
+            Key::Animation,
+            wording::ANIMATION,
+            wording::ANIMATION_DOES,
+            segments(&animations),
+        )
+    };
     all.extend([
+        animation,
         entry(
             Key::Rules,
             wording::STRONGER_RULES,
@@ -706,6 +736,10 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
+        Key::Animation => differs(
+            choices.animation != first.animation,
+            Change::Animation(first.animation),
+        ),
         Key::Rules => differs(choices.rules != first.rules, Change::Rules(first.rules)),
         Key::Scrollbars => differs(
             choices.scrollbars != first.scrollbars,

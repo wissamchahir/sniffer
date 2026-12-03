@@ -1,10 +1,11 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Colorways, Details, Developer, Order, OwnAddresses,
-    Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, Toward, WheelText,
-    Widths, column_saved, hidden_at_first,
+    Addresses, Animation, Charts, Choice as _, Choices, Colorways, Details, Developer, Order,
+    OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, Toward,
+    WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
+use sniffer_engine::effects::Motion;
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         rows: Rows::Compact,
         text: TextSize::default(),
         wheel: WheelText::On,
+        animation: Animation::Natural,
         rules: Rules::Thin,
         scrollbars: Scrollbars::Thin,
         sidebar: Sidebar::Shown,
@@ -55,6 +57,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("accent", "ember"),
             ("rows", "comfortable"),
             ("rules", "stronger"),
+            ("animation", "snappy"),
             ("scrollbars", "wider"),
             ("sidebar", "hidden"),
             ("details", "below"),
@@ -73,6 +76,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             },
             rows: Rows::Comfortable,
             rules: Rules::Stronger,
+            animation: Animation::Snappy,
             scrollbars: Scrollbars::Wider,
             sidebar: Sidebar::Hidden,
             details: Details::Below,
@@ -114,6 +118,14 @@ fn keeps_a_colorway_for_each_mode_and_seeds_both_from_an_older_accent() {
         panic!("a window choice");
     };
     assert_eq!((name.text(), value.text()), ("colorway-light", "marble"));
+}
+
+#[test]
+fn animation_is_off_whatever_the_choice_while_the_system_reduces_motion() {
+    for chosen in [Animation::Snappy, Animation::Natural, Animation::Off] {
+        assert_eq!(chosen.under(Motion::Animated), chosen);
+        assert_eq!(chosen.under(Motion::Reduced), Animation::Off);
+    }
 }
 
 #[test]

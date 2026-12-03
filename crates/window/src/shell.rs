@@ -2,8 +2,8 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Charts, Choice as _, Choices, Details, Resize, Rules, Sidebar, Toward, WheelText,
-    column_saved,
+    self, Animation, Charts, Choice as _, Choices, Details, Resize, Rules, Sidebar, Toward,
+    WheelText, column_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
@@ -30,14 +30,16 @@ use crate::trail::{Trail, Visit, Way};
 use crate::transfer::{self, Format, Import, Preview};
 use crate::wording;
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString, Stateful,
-    UniformListScrollHandle, Window, canvas, div, prelude::*, px,
+    AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Entity,
+    FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle,
+    ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, canvas, div,
+    prelude::*, px,
 };
-use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{ActiveTheme as _, WindowExt as _};
 use sniffer_engine::devices::Neighbourhood;
+use sniffer_engine::effects::{self, Motion};
 use sniffer_engine::hiding::{HideError, Refusal, Target};
 use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::setting::{PlaceColumn, Setting};
@@ -55,7 +57,7 @@ use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
 use std::slice;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use strum::VariantArray as _;
 
 #[cfg(test)]
@@ -81,7 +83,9 @@ pub(crate) enum Overlay {
 pub(crate) struct Shell {
     engine: Engine,
     system: Appearance,
+    motion: Motion,
     choices: Choices,
+    sidebar_opened: Option<(Instant, u64)>,
     place: Place,
     before_settings: Place,
     spot: Spot,
@@ -126,6 +130,9 @@ impl Shell {
     ) -> Self {
         context
             .observe_window_appearance(window, Self::follow_system)
+            .detach();
+        context
+            .observe_window_activation(window, Self::follow_motion)
             .detach();
         context
             .on_app_quit(|shell, _| {
@@ -248,7 +255,9 @@ impl Shell {
         let shell = Self {
             engine,
             system: Appearance::of(window.appearance()),
+            motion: effects::motion().unwrap_or(Motion::Animated),
             choices,
+            sidebar_opened: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
             spot: Spot::default(),
@@ -284,7 +293,7 @@ impl Shell {
             wheel_pixels: 0.0,
             trail: Trail::default(),
         };
-        shell.tokens().apply(shell.appearance(), context);
+        shell.restyle(context);
         window.focus(&shell.focus, context);
         shell
     }
@@ -937,12 +946,14 @@ impl Shell {
         let Some(sniffer) = self.engine.sniffer() else {
             return Facts {
                 choices: self.choices.clone(),
+                is_motion_reduced: self.motion == Motion::Reduced,
                 shortcuts: palette::shortcuts(),
                 ..Facts::default()
             };
         };
         Facts {
             choices: self.choices.clone(),
+            is_motion_reduced: self.motion == Motion::Reduced,
             is_lookups_enabled: sniffer.is_lookups_enabled(),
             places: sniffer.columns(),
             alerts: sniffer.alert_settings(),
@@ -970,6 +981,10 @@ impl Shell {
                 self.choices.colorways.set(mode, accent);
                 self.choices.colorways.saved(mode)
             }
+            Change::Animation(animation) => {
+                self.choices.animation = animation;
+                animation.saved()
+            }
             Change::Rules(rules) => {
                 self.choices.rules = rules;
                 rules.saved()
@@ -991,6 +1006,12 @@ impl Shell {
                 wheel.saved()
             }
             Change::Sidebar(sidebar) => {
+                if sidebar == Sidebar::Shown && self.choices.sidebar == Sidebar::Hidden {
+                    let count = self
+                        .sidebar_opened
+                        .map_or(0, |(_, count)| count.wrapping_add(1));
+                    self.sidebar_opened = Some((Instant::now(), count));
+                }
                 self.choices.sidebar = sidebar;
                 sidebar.saved()
             }
@@ -1088,7 +1109,7 @@ impl Shell {
         if let Some(value) = saved {
             self.submit(Edit::from(value), context);
         }
-        self.tokens().apply(self.appearance(), context);
+        self.restyle(context);
         self.engine.refresh();
         context.notify();
     }
@@ -2420,8 +2441,57 @@ impl Shell {
 
     pub(crate) fn follow(&mut self, appearance: Appearance, context: &mut Context<'_, Self>) {
         self.system = appearance;
-        self.tokens().apply(self.appearance(), context);
+        self.restyle(context);
         context.notify();
+    }
+
+    fn follow_motion(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if window.is_window_active() {
+            self.follow_system_motion(effects::motion().unwrap_or(self.motion), context);
+        }
+    }
+
+    pub(crate) fn follow_system_motion(&mut self, motion: Motion, context: &mut Context<'_, Self>) {
+        self.motion = motion;
+        self.restyle(context);
+        context.notify();
+    }
+
+    fn restyle(&self, context: &mut Context<'_, Self>) {
+        self.tokens().apply(self.appearance(), context);
+        context.set_reduce_motion(self.animation() == Animation::Off);
+    }
+
+    fn animation(&self) -> Animation {
+        self.choices.animation.under(self.motion)
+    }
+
+    fn opening(&self, drawn: Div, context: &Context<'_, Self>) -> AnyElement {
+        let motion = context.theme().motion_tokens();
+        let (duration, easing) = match self.animation() {
+            Animation::Snappy => (motion.duration_fast, motion.easing_enter.clone()),
+            Animation::Natural => (motion.duration_slow, motion.easing_move.clone()),
+            Animation::Off => return drawn.into_any_element(),
+        };
+        let Some((at, count)) = self
+            .sidebar_opened
+            .filter(|(at, _)| at.elapsed() < duration)
+        else {
+            return drawn.into_any_element();
+        };
+        div()
+            .debug_selector(|| "sidebar-opening".to_owned())
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .child(drawn)
+            .with_animation(
+                ElementId::NamedInteger("sidebar-opening".into(), count),
+                gpui::Animation::new(duration.saturating_sub(at.elapsed()))
+                    .with_easing(move |progress| easing.sample(progress)),
+                |panel, progress| panel.w(px(tokens::SIDEBAR_WIDTH * progress)),
+            )
+            .into_any_element()
     }
 
     fn tokens(&self) -> Tokens {
@@ -2667,20 +2737,26 @@ impl Render for Shell {
         let sidebar = if !self.has_sidebar() {
             None
         } else if is_settings {
-            Some(settings::sidebar(
-                &settings_shown,
-                &self.settings_search,
-                tokens,
-                icon_side,
-                context,
-            ))
+            Some(
+                settings::sidebar(
+                    &settings_shown,
+                    &self.settings_search,
+                    tokens,
+                    icon_side,
+                    context,
+                )
+                .into_any_element(),
+            )
         } else {
-            Some(sidebar::sidebar(
-                (&self.place, &self.lists_area, self.is_saved_heading_hovered),
-                (self.engine.notebook().ok(), self.engine.lists()),
-                self.engine.view().map(|view| &view.sightings),
-                tokens,
-                icon_side,
+            Some(self.opening(
+                sidebar::sidebar(
+                    (&self.place, &self.lists_area, self.is_saved_heading_hovered),
+                    (self.engine.notebook().ok(), self.engine.lists()),
+                    self.engine.view().map(|view| &view.sightings),
+                    tokens,
+                    icon_side,
+                    context,
+                ),
                 context,
             ))
         };

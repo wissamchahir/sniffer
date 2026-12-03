@@ -1,6 +1,7 @@
 use crate::peers::Column;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
+use sniffer_engine::effects::Motion;
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,6 +220,35 @@ impl Choice for WheelText {
     fn word(self) -> &'static str {
         match self {
             Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Animation {
+    Snappy,
+    #[default]
+    Natural,
+    Off,
+}
+
+impl Animation {
+    pub(crate) fn under(self, system: Motion) -> Self {
+        match system {
+            Motion::Animated => self,
+            Motion::Reduced => Self::Off,
+        }
+    }
+}
+
+impl Choice for Animation {
+    const NAME: &'static str = "animation";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Snappy => "snappy",
+            Self::Natural => "natural",
             Self::Off => "off",
         }
     }
@@ -488,6 +518,7 @@ pub(crate) struct Choices {
     pub(crate) rows: Rows,
     pub(crate) text: TextSize,
     pub(crate) wheel: WheelText,
+    pub(crate) animation: Animation,
     pub(crate) rules: Rules,
     pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
@@ -530,6 +561,7 @@ impl Choices {
             rows: Rows::read(saved),
             text: TextSize::read(saved),
             wheel: WheelText::read(saved),
+            animation: Animation::read(saved),
             rules: Rules::read(saved),
             scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),
