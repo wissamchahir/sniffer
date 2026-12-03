@@ -104,13 +104,12 @@ fn strip(tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
 
 pub(crate) fn bar(
     engine: &Engine,
-    sidebar: Option<Sidebar>,
+    (sidebar, is_unseen): (Option<Sidebar>, bool),
     area: &Area,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> TitleBar {
-    let is_unseen = engine.attention().values().any(|held| held.is_unseen);
     let toggle = sidebar.map(|shown| {
         let name = wording::sidebar(shown);
         parts::icon_button(name, Icon::Sidebar, icon_side, tokens)
@@ -121,7 +120,7 @@ pub(crate) fn bar(
             .when(shown == Sidebar::Hidden && is_unseen, |marked| {
                 marked.relative().child(
                     div()
-                        .debug_selector(|| wording::UNSEEN_LISTS.to_owned())
+                        .debug_selector(|| wording::UNSEEN_SIDEBAR.to_owned())
                         .absolute()
                         .top_0()
                         .right_0()

@@ -281,6 +281,23 @@ fn an_alert_in_the_background_marks_its_place_and_counts_until_you_come_back(
 }
 
 #[gpui::test]
+fn an_alert_marks_the_hidden_sidebars_button_until_you_come_back(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Show sidebar"));
+    assert!(!is_drawn(window, "Unseen in the sidebar"));
+    window.deactivate_window();
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen in the sidebar"));
+    window.update(|opened, _| opened.activate_window());
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Unseen in the sidebar"));
+}
+
+#[gpui::test]
 fn an_alert_about_another_place_stays_marked_until_you_open_that_place(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));

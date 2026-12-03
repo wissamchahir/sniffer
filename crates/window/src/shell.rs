@@ -2117,6 +2117,11 @@ impl Shell {
         );
     }
 
+    fn is_sidebar_unseen(&self) -> bool {
+        self.engine.attention().values().any(|held| held.is_unseen)
+            || self.unseen.is_any_marked(self.alert_settings())
+    }
+
     fn alert_settings(&self) -> AlertSettings {
         self.engine
             .sniffer()
@@ -4587,7 +4592,10 @@ impl Render for Shell {
         let (top, floating) = bar::placed(
             bar::bar(
                 &self.engine,
-                (!is_settings).then_some(self.choices.sidebar),
+                (
+                    (!is_settings).then_some(self.choices.sidebar),
+                    self.is_sidebar_unseen(),
+                ),
                 &self.source_area,
                 tokens,
                 icon_side,

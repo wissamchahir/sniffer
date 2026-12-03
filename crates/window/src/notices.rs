@@ -158,6 +158,12 @@ impl Unseen {
         })
     }
 
+    pub(crate) fn is_any_marked(&self, settings: AlertSettings) -> bool {
+        self.0
+            .iter()
+            .any(|(kind, places)| settings.delivers(*kind, Delivery::Mark) && !places.is_empty())
+    }
+
     pub(crate) fn count(&self, settings: AlertSettings) -> usize {
         self.0
             .iter()

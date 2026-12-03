@@ -149,14 +149,14 @@ fn a_hidden_sidebar_marks_its_toggle_while_a_list_is_unseen(app: &mut TestAppCon
         mark: Mark::Unseen,
     };
     save(&shell, window, vec![crew(), unseen]);
-    assert!(!is_drawn(window, "Unseen lists"));
+    assert!(!is_drawn(window, "Unseen in the sidebar"));
     click(window, "Hide sidebar");
     refresh(&shell, window);
     let toggle = window
         .debug_bounds("Show sidebar")
         .expect("the toggle is drawn");
     let mark = window
-        .debug_bounds("Unseen lists")
+        .debug_bounds("Unseen in the sidebar")
         .expect("the toggle's mark is drawn");
     assert_eq!(mark.top_right(), toggle.top_right());
     let seen = Edit::MarkList {
@@ -165,5 +165,5 @@ fn a_hidden_sidebar_marks_its_toggle_while_a_list_is_unseen(app: &mut TestAppCon
     };
     save(&shell, window, vec![seen]);
     assert!(is_drawn(window, "Show sidebar"));
-    assert!(!is_drawn(window, "Unseen lists"));
+    assert!(!is_drawn(window, "Unseen in the sidebar"));
 }
