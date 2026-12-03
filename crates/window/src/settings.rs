@@ -4,9 +4,12 @@ use crate::choices::{
     OwnAddresses, Position, Reopen, Rows, Rules, Scrollbars, Sidebar, SidebarSide, SidebarText,
     SourceLines, TextSize, Theme, WheelText,
 };
+use crate::empty::{self, Empty};
 use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
+use crate::palette::Command;
 use crate::parts;
 use crate::shell::Shell;
+use crate::sidebar::Place;
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use crate::transfer::Format;
 use crate::wording;
@@ -1150,8 +1153,14 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
     let rows = found(entries(shown.facts), shown.spot.category, shown.query);
     let nothing = match (rows.is_empty(), is_searching) {
         (false, _) => None,
-        (true, true) => Some(wording::NO_SETTINGS_MATCH),
-        (true, false) => Some(wording::NO_RULES),
+        (true, true) => Some(Empty::new(
+            wording::NO_SETTINGS_MATCH,
+            empty::Next::ClearSearch,
+        )),
+        (true, false) => Some(Empty::new(
+            wording::NO_RULES,
+            empty::Next::Run(Command::Show(Place::Everyone)),
+        )),
     };
     let (advanced, basic): (Vec<Entry>, Vec<Entry>) = rows
         .into_iter()
@@ -1234,11 +1243,8 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
                                     row(entry, order, (shown, is_searching), tokens, context)
                                 }),
                         )
-                        .children(nothing.map(|text| {
-                            div()
-                                .debug_selector(|| text.to_owned())
-                                .text_color(tokens.muted)
-                                .child(text)
+                        .children(nothing.map(|shown_empty| {
+                            empty::view(shown_empty, (tokens, shown.icon_side), context)
                         })),
                 ),
         )

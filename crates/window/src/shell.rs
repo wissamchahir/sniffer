@@ -4084,7 +4084,12 @@ impl Shell {
             Next::Run(command) => self.run(command, window, context),
             Next::AddFromSession(list) => self.ask_add_from_session(list, window, context),
             Next::ClearSearch => {
-                self.search.update(context, |input, input_context| {
+                let field = if self.place == Place::Settings {
+                    &self.settings_search
+                } else {
+                    &self.search
+                };
+                field.update(context, |input, input_context| {
                     input.set_value("", window, input_context);
                 });
                 context.notify();

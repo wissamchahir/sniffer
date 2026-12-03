@@ -140,7 +140,7 @@ pub(crate) const NO_SETTINGS_MATCH: &str = "No settings match.";
 pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
-    "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+    "There are no hide rules until you right-click a peer and select Hide this address.";
 pub(crate) const CURRENT: &str = "Current";
 pub(crate) const FILTER_COLORWAYS: &str = "Filter colorways";
 pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";

@@ -936,7 +936,7 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
     click(window, "Hide rules");
     assert!(is_drawn(
         window,
-        "There are no hide rules. To add one, right-click a peer and select Hide this address."
+        "There are no hide rules until you right-click a peer and select Hide this address."
     ));
     shell.update(window, |view, _| {
         assert!(
@@ -955,7 +955,7 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
     click(window, "Delete Address 203.0.113.7");
     assert!(is_drawn(
         window,
-        "There are no hide rules. To add one, right-click a peer and select Hide this address."
+        "There are no hide rules until you right-click a peer and select Hide this address."
     ));
 }
 

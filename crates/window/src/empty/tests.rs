@@ -481,3 +481,23 @@ fn a_window_without_an_engine_offers_to_quit_on_every_page(app: &mut TestAppCont
     }
     click(window, "Action Quit Sniffer");
 }
+
+#[gpui::test]
+fn settings_empty_pages_offer_a_next_step(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Field Search settings");
+    window.simulate_input("zzz");
+    window.run_until_parked();
+    assert!(is_drawn(window, "No settings match."));
+    click(window, "Action Clear search");
+    assert!(!is_drawn(window, "No settings match."));
+    click(window, "Hide rules");
+    assert!(is_drawn(
+        window,
+        "There are no hide rules until you right-click a peer and select Hide this address."
+    ));
+    click(window, "Action Show Everyone");
+    assert!(is_drawn(window, "No capture is running."));
+}

@@ -373,7 +373,7 @@ A button that runs a palette command carries the command's name and shows its ke
 
 Without session numbers, an empty Joined, Left, No direct link or Services and relays view says that Sniffer can't sort peers into it.
 The line about devices names Windows only in the Windows build.
-The first run's console step offers Look again.
+The first run's console step offers Look again, and in Settings a search without results offers Clear search and an empty Hide rules page offers Show Everyone.
 
 ### Questions in the palette
 
