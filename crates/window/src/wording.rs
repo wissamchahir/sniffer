@@ -953,11 +953,14 @@ pub(crate) fn set_to(name: &str, value: &str) -> String {
     format!("Set {name} to {value}")
 }
 
-pub(crate) fn searched(command: &Command) -> String {
+pub(crate) fn searched(command: &Command) -> Vec<String> {
     if let Command::Setting(next) = command {
-        format!("{} {}", next.name, synonyms(next.key).join(" ")).to_lowercase()
+        [next.name.clone()]
+            .into_iter()
+            .chain(synonyms(next.key).iter().map(|&synonym| synonym.to_owned()))
+            .collect()
     } else {
-        self::command(command).to_lowercase()
+        vec![self::command(command)]
     }
 }
 

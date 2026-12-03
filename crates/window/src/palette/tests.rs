@@ -115,9 +115,9 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(
         commands(&offered(false), "capture"),
         [
+            Command::Category(Category::Capture),
             Command::Capture(Control::Pause),
             Command::Capture(Control::Stop),
-            Command::Category(Category::Capture),
             Command::CheckCaptureSetup
         ]
     );
@@ -170,7 +170,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     );
     assert_eq!(
         named("developer"),
-        ["Turn on Developer mode", "Developer settings"]
+        ["Developer settings", "Turn on Developer mode"]
     );
     assert_eq!(named("reset layout"), ["Reset layout"]);
     assert_eq!(named("title bar"), ["Set Title bar to Show on hover"]);
@@ -187,6 +187,82 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         ["Set Title bar to Show on hover", "Reveal title bar"]
     );
     assert_eq!(commands(&offered(false), "zzz"), []);
+}
+
+#[test]
+fn the_best_match_comes_first_and_groups_follow_their_best_result() {
+    let offered = Offered {
+        controls: &[Control::Pause, Control::Stop],
+        has_selection: false,
+        has_filters: false,
+        sidebar: Sidebar::Shown,
+        bar: Bar::Always,
+        details: Details::Right,
+        charts: Charts::Shown,
+        addresses: Addresses::Shown,
+        lists: vec![Place::List("Friends".into())],
+        settings: settings::commands(&Facts::default()),
+        ways: Vec::new(),
+    };
+    let named = |query: &str| -> Vec<String> {
+        commands(&offered, query)
+            .iter()
+            .map(wording::command)
+            .collect()
+    };
+    assert_eq!(
+        named("capture"),
+        [
+            "Capture settings",
+            "Pause capture",
+            "Stop capture",
+            "Check capture setup\u{2026}"
+        ],
+        "a name that starts with the words beats names that only hold them"
+    );
+    assert_eq!(
+        named("hid"),
+        [
+            "Hide sidebar",
+            "Hide charts",
+            "Hide addresses",
+            "Set Title bar to Show on hover",
+            "Hide rules settings",
+            "Show Hidden"
+        ],
+        "the commands come first, because their best result starts with the words"
+    );
+    assert_eq!(named("open devices"), ["Open Devices"]);
+    assert_eq!(
+        named("reset text size"),
+        ["Reset text size"],
+        "an exact name leads"
+    );
+    assert_eq!(
+        named("size"),
+        [
+            "Increase text size",
+            "Decrease text size",
+            "Reset text size",
+            "Turn off Text size by wheel"
+        ],
+        "groups with an equal best result keep the order they're listed in"
+    );
+}
+
+#[gpui::test]
+fn enter_runs_the_best_match_the_palette_highlights_first(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    window.simulate_input("capture");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Capture settings"));
+    assert!(is_drawn(window, "Command Start capture"));
+    key(window, "enter");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Settings
+    );
 }
 
 #[gpui::test]

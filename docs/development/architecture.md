@@ -183,6 +183,8 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
+While something is typed, `palette::Fit` ranks each match as exact, the start of the name, the start of a word in it, inside it, or spread over several of its texts.
+The commands, settings, pages and lists form groups, and each group comes in the order of its best match, so the highlighted first row is the best match.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.

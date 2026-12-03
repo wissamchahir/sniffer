@@ -168,6 +168,61 @@ pub(crate) enum Command {
     RevealTitleBar,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Fit {
+    Exact,
+    Start,
+    WordStart,
+    Inside,
+    Across,
+}
+
+impl Fit {
+    pub(crate) fn of(fields: &[String], typed: &str) -> Option<Self> {
+        let words: Vec<String> = typed.split_whitespace().map(str::to_lowercase).collect();
+        let lowered: Vec<String> = fields.iter().map(|field| field.to_lowercase()).collect();
+        let joined = lowered.join(" ");
+        if !words.iter().all(|word| joined.contains(word.as_str())) {
+            return None;
+        }
+        let wanted = words.join(" ");
+        Some(
+            lowered
+                .iter()
+                .map(|field| Self::within(field, &wanted, &words))
+                .min()
+                .unwrap_or(Self::Across),
+        )
+    }
+
+    fn within(field: &str, wanted: &str, words: &[String]) -> Self {
+        let starts_a_word = |word: &String| {
+            field
+                .split(|letter: char| !letter.is_alphanumeric())
+                .any(|part| part.starts_with(word.as_str()))
+        };
+        if field == wanted {
+            Self::Exact
+        } else if field.starts_with(wanted) {
+            Self::Start
+        } else if words.iter().all(starts_a_word) {
+            Self::WordStart
+        } else if words.iter().all(|word| field.contains(word.as_str())) {
+            Self::Inside
+        } else {
+            Self::Across
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    Commands,
+    Settings,
+    Pages,
+    Lists,
+}
+
 pub(crate) struct Offered<'shell> {
     pub(crate) controls: &'shell [Control],
     pub(crate) has_selection: bool,
@@ -203,6 +258,40 @@ pub(crate) enum Keys {
 }
 
 impl Command {
+    pub(crate) fn group(&self) -> Group {
+        match self {
+            Self::Setting(_) | Self::Category(_) => Group::Settings,
+            Self::Show(Place::AllSaved | Place::List(_)) => Group::Lists,
+            Self::Show(_) => Group::Pages,
+            Self::Palette
+            | Self::Capture(_)
+            | Self::Find
+            | Self::Filter
+            | Self::ClearFilters
+            | Self::Columns
+            | Self::Copy
+            | Self::DismissNotice
+            | Self::Source
+            | Self::Import
+            | Self::Export
+            | Self::ExportTable(_)
+            | Self::NewList
+            | Self::AddToList
+            | Self::Sidebar(_)
+            | Self::Details(_)
+            | Self::Charts(_)
+            | Self::Addresses(_)
+            | Self::Zoom
+            | Self::TextSize(_)
+            | Self::Navigate(_)
+            | Self::SwitchAppearance
+            | Self::ChangeColorway
+            | Self::OpenFirstRun
+            | Self::CheckCaptureSetup
+            | Self::RevealTitleBar => Group::Commands,
+        }
+    }
+
     pub(crate) fn asks(&self) -> bool {
         matches!(
             self,
@@ -479,7 +568,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
     .into_iter()
     .chain(offered.lists.iter().cloned())
     .chain([Place::History, Place::Devices, Place::Settings]);
-    offered
+    let listed = offered
         .controls
         .iter()
         .copied()
@@ -519,9 +608,39 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
-        .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
-        .filter(|command| question::matches(&wording::searched(command), query))
-        .collect()
+        .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar));
+    ranked(listed, query)
+}
+
+fn ranked(listed: impl Iterator<Item = Command>, query: &str) -> Vec<Command> {
+    let fitted: Vec<(Command, Fit)> = listed
+        .filter_map(|command| {
+            let fit = Fit::of(&wording::searched(&command), query)?;
+            Some((command, fit))
+        })
+        .collect();
+    if query.trim().is_empty() {
+        return fitted.into_iter().map(|(command, _)| command).collect();
+    }
+    let mut groups: Vec<(Group, Fit)> = Vec::new();
+    for (command, fit) in &fitted {
+        let group = command.group();
+        match groups.iter_mut().find(|(known, _)| *known == group) {
+            Some((_, best)) => *best = (*best).min(*fit),
+            None => groups.push((group, *fit)),
+        }
+    }
+    let standing = |command: &Command, fit: Fit| {
+        let group = command.group();
+        groups
+            .iter()
+            .enumerate()
+            .find(|(_, (known, _))| *known == group)
+            .map(|(place, (_, best))| (*best, place, fit))
+    };
+    let mut sorted = fitted;
+    sorted.sort_by_key(|(command, fit)| standing(command, *fit));
+    sorted.into_iter().map(|(command, _)| command).collect()
 }
 
 pub(crate) fn is_confirm(keystroke: &Keystroke, system: System) -> bool {
