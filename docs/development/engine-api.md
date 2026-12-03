@@ -117,6 +117,7 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - Each peer keeps its packets received and sent in each second of capture time for its latest `charts::PEER_SECONDS`, and `Sniffer::peer_seconds` reads them as a `Timeline`.
 - A peer's seconds move only when it sends or receives, so a peer who left keeps them as they were, and a return adds the quiet seconds between, up to the limit.
 - `SessionSighting::stay_started` is the second of capture time when the peer's present stay began, or its last stay for a peer who left.
+- `TrafficSighting::first_packet` is the capture time of the earliest packet this capture holds for the peer, and `last_packet` is the latest.
   The session's clock runs on the same packet times and resumes as the capture's, so this second matches the peer's seconds.
 - `Timeline::since` drops the seconds before a stay, so a peer who returns starts a new chart.
 - `Sniffer::busiest_received` gives the most packets any of the given peers received in one second of the span its chart shows.

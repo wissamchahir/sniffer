@@ -86,6 +86,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             remote_players: 1,
             received_gaps: None,
             hops: None,
+            first_packet: before(now(), Duration::from_secs(120)),
             last_packet: before(now(), Duration::from_secs(120)),
         }),
         country: None,

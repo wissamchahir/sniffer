@@ -153,6 +153,7 @@ impl Flow {
 pub struct Peer {
     pub address: IpAddr,
     pub flow: Flow,
+    pub first_packet: SystemTime,
     pub last_packet: SystemTime,
     pub seconds: Series<Packets, PEER_SECONDS>,
 }
@@ -162,6 +163,7 @@ impl Peer {
         let mut peer = Self {
             address: datagram.remote,
             flow: Flow::starting(&datagram),
+            first_packet: datagram.time,
             last_packet: datagram.time,
             seconds: Series::default(),
         };
@@ -171,6 +173,7 @@ impl Peer {
 
     fn add(&mut self, datagram: Datagram) {
         self.flow.add(&datagram);
+        self.first_packet = self.first_packet.min(datagram.time);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }

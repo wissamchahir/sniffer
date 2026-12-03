@@ -64,6 +64,7 @@ pub struct TrafficSighting {
     pub remote_players: usize,
     pub received_gaps: Option<Spread>,
     pub hops: Option<HopTrail>,
+    pub first_packet: SystemTime,
     pub last_packet: SystemTime,
 }
 
@@ -79,6 +80,7 @@ impl TrafficSighting {
             remote_players: peer.flow.remote_players.count(),
             received_gaps: peer.flow.received_gaps.spread(),
             hops: peer.flow.hops,
+            first_packet: peer.first_packet,
             last_packet: peer.last_packet,
         }
     }

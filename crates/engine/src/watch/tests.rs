@@ -86,6 +86,7 @@ fn peer(packets: u64) -> Sighting {
             remote_players: 1,
             received_gaps: None,
             hops: None,
+            first_packet: clock(),
             last_packet: clock(),
         }),
         country: None,

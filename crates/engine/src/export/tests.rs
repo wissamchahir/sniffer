@@ -94,6 +94,7 @@ fn sighting(address: IpAddr) -> Sighting {
                 last: 50,
                 changes: 1,
             }),
+            first_packet: at(1_762_527_385),
             last_packet: at(1_762_527_385),
         }),
         country: Some(Country {
