@@ -54,6 +54,7 @@ Address is pinned when the window opens, and the other columns scroll sideways w
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
 Right-clicking a heading opens Pin up to that column, Unpin all and Choose columns, and a column past the third says that 3 is the limit.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
+IP type, Received, Sent and Note start hidden, as in the prototype, and Reset returns every column to that start, unpins them and clears the sort.
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
@@ -94,20 +95,26 @@ Import reads the file with `NotebookFile::read_limited` off the window's thread,
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
 The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, New list, every view and page, and each Settings category.
+It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every word typed must be in a command's name, the arrows move the choice, Enter runs it and Escape closes the palette.
-The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address.
+The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address, and with a slash to show or hide the sidebar, as in Rex.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows, and on a Mac the menu bar holds the same commands.
 Outside a text field, the up and down arrows move the selection through the chosen view's rows.
 Escape closes the palette, an import, a menu, a text field's focus, Settings and then the details, in that order.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
-Settings replaces the sidebar with Back, a search field and the categories Appearance, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
+Settings replaces the sidebar with Back, a search field and the categories Appearance, Layout, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
+Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
+The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
+Show sources in Table adds each fact's source under it in the details, and it starts off.
+Hide addresses in Table covers every peer address and hostname in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address` and `wording::hostname`.
+An exported file still holds the real addresses.
 A search looks through every category's names and descriptions, and every word must match.
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the color and the row height are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the color, the row height, the layout, Show sources and Hide addresses are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 The alert switches change what `sniffer watch` raises, because the window raises no notifications.
 
