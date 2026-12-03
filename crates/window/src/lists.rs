@@ -3,8 +3,7 @@ use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{AnyElement, Context, ElementId, Entity, Pixels, Point, Role, div, prelude::*, px};
-use gpui_component::input::{Input, InputState};
+use gpui::{AnyElement, Context, ElementId, Pixels, Point, Role, div, prelude::*, px};
 use sniffer_engine::storage::{ListColor, ListName, SavedList};
 use strum::VariantArray as _;
 
@@ -13,11 +12,6 @@ mod tests;
 
 const LAYER_WIDTH: f32 = 240.0;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Naming {
-    Rename(ListName),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrange {
     Rename,
@@ -25,44 +19,6 @@ pub(crate) enum Arrange {
     MoveUp,
     MoveDown,
     Delete,
-}
-
-pub(crate) fn naming_layer(
-    (naming, position): (&Naming, Point<Pixels>),
-    input: &Entity<InputState>,
-    tokens: Tokens,
-    context: &Context<'_, Shell>,
-) -> AnyElement {
-    let Naming::Rename(_) = naming;
-    let action = wording::RENAME_LIST;
-    let body = div()
-        .w(px(LAYER_WIDTH))
-        .flex()
-        .flex_col()
-        .gap(px(tokens::GAP))
-        .p(px(tokens::GAP))
-        .child(
-            div()
-                .debug_selector(|| format!("Field {}", wording::LIST_NAME))
-                .border_1()
-                .border_color(tokens.rule)
-                .child(
-                    Input::new(input)
-                        .aria_label(wording::LIST_NAME)
-                        .appearance(false),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .child(parts::button(action, tokens).on_click(context.listener(
-                    |shell, _, window, shell_context| {
-                        shell.finish_naming(window, shell_context);
-                    },
-                ))),
-        );
-    menu::popover(position, body, tokens, context)
 }
 
 pub(crate) fn arrange_layer(

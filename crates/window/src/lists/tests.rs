@@ -131,14 +131,52 @@ fn renaming_a_list_keeps_its_people_and_its_open_view(app: &mut TestAppContext) 
     click(window, "Friends");
     right_click(window, "Friends");
     click(window, "Menu Rename");
-    window.simulate_keystrokes("secondary-a backspace");
-    name_list(&shell, window, "Mates");
-    assert_eq!(list_names(&shell, window), ["Mates"]);
+    assert!(is_drawn(window, "Title Rename list"));
+    assert!(is_drawn(window, "Confirm Rename list"));
+    name_list(&shell, window, " 2");
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Friends 2"]);
     assert_eq!(
         shell.read_with(window, |view, _| view.place().clone()),
-        Place::List("Mates".into())
+        Place::List("Friends 2".into())
     );
     assert!(is_drawn(window, "Address of 203.0.113.7: 203.0.113.7"));
+}
+
+#[gpui::test]
+fn the_rename_question_refuses_a_taken_or_empty_name_and_escape_keeps_the_name(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![listed(FRIEND.into(), "Friends"), listed(CREW, "Crew")],
+    );
+    right_click(window, "Friends");
+    click(window, "Menu Rename");
+    window.simulate_keystrokes("secondary-a backspace");
+    name_list(&shell, window, "Crew");
+    assert!(is_drawn(
+        window,
+        "Refused A list with that name already exists."
+    ));
+    window.simulate_keystrokes("secondary-a backspace");
+    name_list(&shell, window, "  ");
+    assert!(is_drawn(
+        window,
+        "Refused A list name needs at least one letter or number."
+    ));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
+    right_click(window, "Friends");
+    click(window, "Menu Rename");
+    name_list(&shell, window, "");
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
 }
 
 #[gpui::test]

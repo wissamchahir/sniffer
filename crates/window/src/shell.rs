@@ -6,7 +6,7 @@ use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
-use crate::lists::{self, Arrange, Naming};
+use crate::lists::{self, Arrange};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
@@ -69,7 +69,6 @@ pub(crate) enum Overlay {
     Filter(Option<filters::Field>),
     Columns,
     Heading(Column, Point<Pixels>),
-    Naming(Naming, Point<Pixels>),
     Arrange(ListName, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
     Hide(Target, Vec<CompanyNetwork>, Point<Pixels>),
@@ -87,7 +86,6 @@ pub(crate) struct Shell {
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
     rows_scroll: UniformListScrollHandle,
-    list_name: Entity<InputState>,
     lists_area: Area,
     is_saved_heading_hovered: bool,
     selected: Option<Selection>,
@@ -237,19 +235,6 @@ impl Shell {
                 },
             )
             .detach();
-        let list_name =
-            context.new(|input| InputState::new(window, input).placeholder(wording::LIST_NAME));
-        context
-            .subscribe_in(
-                &list_name,
-                window,
-                |shell, _, event: &InputEvent, input_window, shell_context| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        shell.finish_naming(input_window, shell_context);
-                    }
-                },
-            )
-            .detach();
         let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
             Choices::read(&sniffer.window_choices())
         });
@@ -265,7 +250,6 @@ impl Shell {
             command_search,
             command_scroll: ScrollHandle::new(),
             rows_scroll: UniformListScrollHandle::new(),
-            list_name,
             lists_area: Area::default(),
             is_saved_heading_hovered: false,
             selected: None,
@@ -489,6 +473,40 @@ impl Shell {
             |shell, typed, _, shell_context| shell.make_list(&typed, shell_context),
         );
         self.ask(palette::Shown::Text(question), window, context);
+    }
+
+    fn ask_rename(&mut self, list: ListName, window: &mut Window, context: &mut Context<'_, Self>) {
+        let start = list.text().to_owned();
+        let question = Text::new(
+            Prompt::new(wording::RENAME_LIST, wording::LIST_NAME),
+            start,
+            wording::RENAME_LIST,
+            move |shell, typed, _, shell_context| shell.rename_list(&list, &typed, shell_context),
+        );
+        self.ask(palette::Shown::Text(question), window, context);
+    }
+
+    fn rename_list(
+        &mut self,
+        list: &ListName,
+        typed: &str,
+        context: &Context<'_, Self>,
+    ) -> Result<(), SharedString> {
+        let to = ListName::parse(typed).map_err(|error| wording::edit_error(&error))?;
+        if to != *list && self.engine.lists().iter().any(|saved| saved.name == to) {
+            return Err(wording::edit_error(&EditError::ListExists).into());
+        }
+        if self.place == Place::List(list.text().to_owned().into()) {
+            self.place = Place::List(to.text().to_owned().into());
+        }
+        self.submit(
+            Edit::RenameList {
+                list: list.clone(),
+                to,
+            },
+            context,
+        );
+        Ok(())
     }
 
     fn make_list(&self, typed: &str, context: &Context<'_, Self>) -> Result<(), SharedString> {
@@ -1485,50 +1503,6 @@ impl Shell {
         context.notify();
     }
 
-    pub(crate) fn open_naming(
-        &mut self,
-        naming: Naming,
-        position: Point<Pixels>,
-        window: &mut Window,
-        context: &mut Context<'_, Self>,
-    ) {
-        let Naming::Rename(list) = &naming;
-        let text = list.text().to_owned();
-        self.list_name.update(context, |input, input_context| {
-            input.set_value(text, window, input_context);
-            input.focus(window, input_context);
-        });
-        self.overlay = Some(Overlay::Naming(naming, position));
-        context.notify();
-    }
-
-    pub(crate) fn finish_naming(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(Overlay::Naming(naming, _)) = &self.overlay else {
-            return;
-        };
-        let typed = self.list_name.read(context).value();
-        let to = match ListName::parse(&typed) {
-            Ok(to) => to,
-            Err(error) => {
-                self.message = Some(wording::unsaved(&error.into()).into());
-                context.notify();
-                return;
-            }
-        };
-        let Naming::Rename(list) = naming;
-        if self.place == Place::List(list.text().to_owned().into()) {
-            self.place = Place::List(to.text().to_owned().into());
-        }
-        let edit = Edit::RenameList {
-            list: list.clone(),
-            to,
-        };
-        self.submit(edit, context);
-        self.overlay = None;
-        window.focus(&self.focus, context);
-        context.notify();
-    }
-
     pub(crate) fn open_arrange(
         &mut self,
         list: ListName,
@@ -1562,9 +1536,7 @@ impl Shell {
             to,
         };
         match arrange {
-            Arrange::Rename => {
-                self.open_naming(Naming::Rename(list.clone()), position, window, context);
-            }
+            Arrange::Rename => self.ask_rename(list.clone(), window, context),
             Arrange::Color(color) => self.submit(
                 Edit::ColorList {
                     list: list.clone(),
@@ -2528,9 +2500,6 @@ impl Render for Shell {
                 (tokens, icon_side),
                 context,
             ),
-            Overlay::Naming(naming, position) => {
-                lists::naming_layer((naming, *position), &self.list_name, tokens, context)
-            }
             Overlay::Arrange(list, position) => lists::arrange_layer(
                 (list, *position),
                 self.engine.lists(),

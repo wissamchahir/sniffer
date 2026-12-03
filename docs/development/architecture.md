@@ -108,6 +108,8 @@ The plus that shows while the pointer is over Saved, and the palette's New list,
 Enter on its Create list row makes an empty list.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
+Rename asks for the new name in the palette, and the field starts with the present name.
+Enter on its Rename list row renames the list, and the palette refuses a name as New list does.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
 Delete on an empty list deletes it at once.
 A Saved view lists its people under Here now, for an address the open capture holds as joined, and Not here for the rest, with labelled people first.
@@ -155,7 +157,7 @@ On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, i
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
-An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Rename field, the Delete question or the Hide anyway question.
+An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Delete question or the Hide anyway question.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
 The search field narrows History as it narrows the peer table, with the history's own sightings.
@@ -210,6 +212,7 @@ Its confirm row comes first and counts the ticked rows.
 The footer shows two key hints for the shown level.
 On the command list they are Return to run and Command and Return or Ctrl and Enter to change the shortcut, which does nothing yet.
 New list is the first command that asks, with a `Text` step whose confirm row says Create list.
+Rename in a list's menu asks with a `Text` step that starts with the list's name and whose confirm row says Rename list.
 
 ## The engine stays one crate
 
