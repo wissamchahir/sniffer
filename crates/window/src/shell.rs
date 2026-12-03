@@ -562,12 +562,18 @@ impl Shell {
             return;
         };
         let placeholder = palette::placeholder(palette.shown());
+        let is_recording = matches!(palette.shown(), palette::Shown::Shortcut(_));
         self.command_scroll.scroll_to_item(palette.chosen());
         self.command_search.update(context, |input, input_context| {
             input.set_placeholder(placeholder, window, input_context);
             input.set_value(typed, window, input_context);
-            input.focus(window, input_context);
+            if !is_recording {
+                input.focus(window, input_context);
+            }
         });
+        if is_recording {
+            window.focus(&self.recorder, context);
+        }
         context.notify();
     }
 
@@ -593,7 +599,8 @@ impl Shell {
                 .collect(),
             step @ (palette::Shown::Text(_)
             | palette::Shown::One(_)
-            | palette::Shown::Several(_)) => step.rows(&self.command_search.read(context).value()),
+            | palette::Shown::Several(_)
+            | palette::Shown::Shortcut(_)) => step.rows(&self.command_search.read(context).value()),
         }
     }
 
@@ -1234,6 +1241,7 @@ impl Shell {
                 }
                 _ if palette::is_confirm(keystroke, System::CURRENT) => {
                     self.confirm_ticked(window, context);
+                    self.ask_shortcut(window, context);
                 }
                 _ => return,
             }
@@ -1270,29 +1278,71 @@ impl Shell {
         context.stop_propagation();
     }
 
+    fn ask_shortcut(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(Overlay::Palette(palette)) = &self.overlay else {
+            return;
+        };
+        if !matches!(palette.shown(), palette::Shown::Commands(_)) {
+            return;
+        }
+        let Some(palette::Row::Command(command)) = self.highlighted(context) else {
+            return;
+        };
+        let Some(keys) = command.keys() else {
+            return;
+        };
+        let name = wording::shortcut(keys);
+        let prompt = Prompt::new(wording::changing_shortcut(&name), wording::PRESS_SHORTCUT);
+        let shortcut = palette::Shortcut { prompt, keys };
+        self.ask(palette::Shown::Shortcut(shortcut), window, context);
+    }
+
     fn record(
         &mut self,
         keystroke: &Keystroke,
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> bool {
-        let Some(keys) = self.spot.recording else {
+        let in_palette = match &self.overlay {
+            Some(Overlay::Palette(palette)) => match palette.shown() {
+                palette::Shown::Shortcut(shortcut) => Some(shortcut.keys),
+                palette::Shown::Commands(_)
+                | palette::Shown::Text(_)
+                | palette::Shown::One(_)
+                | palette::Shown::Several(_) => None,
+            },
+            Some(_) | None => None,
+        };
+        let Some(keys) = in_palette.or(self.spot.recording) else {
             return false;
         };
         if !self.recorder.is_focused(window) {
             self.spot.recording = None;
             return false;
         }
-        let is_escape = keystroke.key == "escape" && !keystroke.modifiers.modified();
-        let recorded = keymap::recorded(keystroke).filter(|_| !is_escape);
-        if recorded.is_none() && !is_escape {
+        let is_bare = !keystroke.modifiers.modified();
+        let is_escape = keystroke.key == "escape" && is_bare;
+        let is_removal = in_palette.is_some()
+            && is_bare
+            && matches!(keystroke.key.as_str(), "backspace" | "delete");
+        let choice = if is_removal {
+            Some(keymap::Choice::Removed)
+        } else {
+            keymap::recorded(keystroke)
+                .filter(|_| !is_escape)
+                .map(keymap::Choice::Changed)
+        };
+        if choice.is_none() && !is_escape {
             return true;
         }
-        self.spot.recording = None;
-        window.focus(&self.focus, context);
-        if let Some(combination) = recorded {
-            let chosen = Change::Shortcut(keys, Some(keymap::Choice::Changed(combination)));
-            self.change_setting(chosen, window, context);
+        if let Some(chosen) = choice {
+            self.change_setting(Change::Shortcut(keys, Some(chosen)), window, context);
+        }
+        if in_palette.is_some() {
+            self.back(window, context);
+        } else {
+            self.spot.recording = None;
+            window.focus(&self.focus, context);
         }
         true
     }
@@ -3630,7 +3680,7 @@ impl Render for Shell {
             Overlay::Palette(shown) => palette::layer(
                 shown,
                 &self.palette_rows(context),
-                (&self.command_search, &self.command_scroll),
+                (&self.command_search, &self.command_scroll, &self.recorder),
                 tokens,
                 icon_side,
                 context,

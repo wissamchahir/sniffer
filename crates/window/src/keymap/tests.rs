@@ -40,6 +40,37 @@ const GO_TO_WRITTEN: &str = if cfg!(target_os = "macos") {
     "Ctrl+K"
 };
 
+const CONFIRM_KEYS: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+const ZOOM_ROW_AT_FIRST: &str = if cfg!(target_os = "macos") {
+    "Keys Zoom table \u{21E7}\u{2318}\u{21A9}"
+} else {
+    "Keys Zoom table Ctrl+Shift+Enter"
+};
+const ZOOM_ROW_CHANGED: &str = if cfg!(target_os = "macos") {
+    "Keys Zoom table \u{2325}\u{2318}["
+} else {
+    "Keys Zoom table Alt+Left"
+};
+const ZOOM_KEY_AT_FIRST: &str = if cfg!(target_os = "macos") {
+    "Key \u{21E7}\u{2318}\u{21A9}"
+} else {
+    "Key Ctrl+Shift+Enter"
+};
+const ZOOM_SOURCE: &str = if cfg!(target_os = "macos") {
+    "\u{21E7}\u{2318}\u{21A9} Uses its default key."
+} else {
+    "Ctrl+Shift+Enter Uses its default key."
+};
+const REMOVE_HINT: &str = if cfg!(target_os = "macos") {
+    "Hint \u{232B} Remove"
+} else {
+    "Hint Delete Remove"
+};
+
 fn combination(text: &str) -> Combination {
     Combination::parse(text).expect("a key GPUI reads")
 }
@@ -261,4 +292,47 @@ fn the_shortcuts_filter_by_a_written_key(app: &mut TestAppContext) {
     type_into(window, "Field Search settings", GO_TO_WRITTEN);
     assert!(is_drawn(window, "Setting Go to"));
     assert!(!is_drawn(window, "Setting Find a peer"));
+}
+
+fn open_step(window: &mut VisualTestContext) {
+    window.simulate_keystrokes(CONFIRM_KEYS);
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Change shortcut for Zoom table"));
+    assert!(is_drawn(window, "Recording Zoom table"));
+}
+
+#[gpui::test]
+fn the_palette_records_or_removes_a_commands_key_from_its_row(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    window.simulate_keystrokes(PALETTE_KEYS);
+    window.simulate_input("zoom table");
+    window.run_until_parked();
+    assert!(is_drawn(window, ZOOM_ROW_AT_FIRST));
+    open_step(window);
+    assert!(is_drawn(window, ZOOM_KEY_AT_FIRST));
+    assert!(is_drawn(window, ZOOM_SOURCE));
+    assert!(is_drawn(window, REMOVE_HINT));
+    assert!(is_drawn(window, "Hint Esc Back"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(
+        is_drawn(window, ZOOM_ROW_AT_FIRST),
+        "escape changes nothing"
+    );
+    open_step(window);
+    window.simulate_keystrokes(BACK_KEYS);
+    window.run_until_parked();
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Everyone,
+        "the step takes the key instead of going back"
+    );
+    assert!(is_drawn(window, ZOOM_ROW_CHANGED));
+    open_step(window);
+    window.simulate_keystrokes("backspace");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Zoom table"));
+    assert!(!is_drawn(window, ZOOM_ROW_CHANGED));
+    assert!(!is_drawn(window, ZOOM_ROW_AT_FIRST));
 }

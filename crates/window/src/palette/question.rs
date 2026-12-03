@@ -1,4 +1,5 @@
 use super::{Command, Scope};
+use crate::keymap::Keys;
 use crate::shell::Shell;
 use gpui::{Context, SharedString, Window};
 use std::fmt;
@@ -275,12 +276,19 @@ impl Several {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shortcut {
+    pub(crate) prompt: Prompt,
+    pub(crate) keys: Keys,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Shown {
     Commands(Scope),
     Text(Text),
     One(One),
     Several(Several),
+    Shortcut(Shortcut),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -289,6 +297,7 @@ pub(crate) enum Row {
     Confirm,
     Item(usize),
     Offer(SharedString),
+    Key,
 }
 
 impl Shown {
@@ -298,6 +307,7 @@ impl Shown {
             Self::Text(text) => Some(&text.prompt),
             Self::One(one) => Some(&one.prompt),
             Self::Several(several) => Some(&several.prompt),
+            Self::Shortcut(shortcut) => Some(&shortcut.prompt),
         }
     }
 
@@ -307,20 +317,23 @@ impl Shown {
             Self::Text(text) => Some(&mut text.prompt),
             Self::One(one) => Some(&mut one.prompt),
             Self::Several(several) => Some(&mut several.prompt),
+            Self::Shortcut(shortcut) => Some(&mut shortcut.prompt),
         }
     }
 
     pub(crate) fn start(&self) -> SharedString {
         match self {
             Self::Text(text) => text.start.clone(),
-            Self::Commands(_) | Self::One(_) | Self::Several(_) => SharedString::default(),
+            Self::Commands(_) | Self::One(_) | Self::Several(_) | Self::Shortcut(_) => {
+                SharedString::default()
+            }
         }
     }
 
     pub(crate) fn first(&self) -> usize {
         match self {
             Self::Several(_) => 1,
-            Self::Commands(_) | Self::Text(_) | Self::One(_) => 0,
+            Self::Commands(_) | Self::Text(_) | Self::One(_) | Self::Shortcut(_) => 0,
         }
     }
 
@@ -335,6 +348,7 @@ impl Shown {
         match self {
             Self::Commands(_) => Vec::new(),
             Self::Text(_) => vec![Row::Confirm],
+            Self::Shortcut(_) => vec![Row::Key],
             Self::One(one) => items(&mut one.items.iter()),
             Self::Several(several) => [Row::Confirm]
                 .into_iter()

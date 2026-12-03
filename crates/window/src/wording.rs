@@ -1763,6 +1763,10 @@ pub(crate) fn sharing(names: &[String]) -> String {
     format!("Shares its key with {}.", names.join(", "))
 }
 
+pub(crate) fn changing_shortcut(name: &str) -> String {
+    format!("Change shortcut for {name}")
+}
+
 pub(crate) fn key_name(key: &str, system: System) -> Option<&'static str> {
     let (mac, windows) = match key {
         "enter" => ("\u{21A9}", "Enter"),

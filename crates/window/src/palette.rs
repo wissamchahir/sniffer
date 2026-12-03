@@ -4,7 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
-use crate::keymap::Keys;
+use crate::keymap::{self, Keys};
 use crate::menu;
 use crate::peers::Status;
 use crate::settings::{self, Category};
@@ -15,8 +15,9 @@ use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, KeyBinding, Keystroke, Modifiers, MouseButton,
-    Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, KeyBinding, Keystroke, Modifiers,
+    MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::storage::ListName;
@@ -27,7 +28,7 @@ pub(crate) use action::{
     ListFirst, ListLast, ListNext, ListPageDown, ListPageUp, ListPrevious, Press, Quit,
 };
 pub(crate) use question::{
-    Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text, matches,
+    Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shortcut, Shown, Text, matches,
 };
 
 #[cfg(test)]
@@ -454,6 +455,7 @@ pub(crate) enum Hint {
     Return,
     SecondaryReturn,
     Escape,
+    Delete,
 }
 
 impl Hint {
@@ -464,6 +466,8 @@ impl Hint {
             (Self::SecondaryReturn, System::Mac) => "\u{2318}\u{21A9}",
             (Self::SecondaryReturn, System::Windows) => "Ctrl+Enter",
             (Self::Escape, _) => "Esc",
+            (Self::Delete, System::Mac) => "\u{232B}",
+            (Self::Delete, System::Windows) => "Delete",
         }
     }
 }
@@ -482,7 +486,7 @@ pub(crate) fn placeholder(shown: &Shown) -> SharedString {
     match shown {
         Shown::Commands(Scope::Everything) => wording::SEARCH_COMMANDS.into(),
         Shown::Commands(Scope::GoTo) => wording::SEARCH_PLACES.into(),
-        Shown::Text(_) | Shown::One(_) | Shown::Several(_) => shown
+        Shown::Text(_) | Shown::One(_) | Shown::Several(_) | Shown::Shortcut(_) => shown
             .prompt()
             .map_or_else(SharedString::default, |asked| asked.placeholder.clone()),
     }
@@ -626,6 +630,10 @@ pub(crate) fn hints(palette: &Palette) -> [(Hint, SharedString); 2] {
             (Hint::Return, wording::TICK.into()),
             (Hint::SecondaryReturn, several.confirm.clone()),
         ],
+        Shown::Shortcut(_) => [
+            (Hint::Delete, wording::REMOVE.into()),
+            (Hint::Escape, leave),
+        ],
     }
 }
 
@@ -712,7 +720,21 @@ fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
                 .map_or_else(String::new, |offer| offer(typed))
                 .into(),
         ),
-        (Row::Confirm | Row::Item(_) | Row::Offer(_), _) => plain(SharedString::default()),
+        (Row::Key, Shown::Shortcut(shortcut)) => {
+            let title = shortcut
+                .keys
+                .shown(app)
+                .unwrap_or_else(|| wording::NO_SHORTCUT.to_owned());
+            let source = wording::source(keymap::keymap(app).source(shortcut.keys));
+            Drawn {
+                selector: format!("Key {title}"),
+                subtitle: Some(source.into()),
+                ..plain(title.into())
+            }
+        }
+        (Row::Confirm | Row::Item(_) | Row::Offer(_) | Row::Key, _) => {
+            plain(SharedString::default())
+        }
     }
 }
 
@@ -842,7 +864,7 @@ fn footer(palette: &Palette, tokens: Tokens) -> impl IntoElement {
 pub(crate) fn layer(
     palette: &Palette,
     rows: &[Row],
-    (search, scroll): (&Entity<InputState>, &ScrollHandle),
+    (search, scroll, recorder): (&Entity<InputState>, &ScrollHandle, &FocusHandle),
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
@@ -861,11 +883,11 @@ pub(crate) fn layer(
     });
     let prompt = shown.prompt();
     let placeholder = placeholder(shown);
-    let is_filtering = !matches!(shown, Shown::Text(_));
+    let is_filtering = !matches!(shown, Shown::Text(_) | Shown::Shortcut(_));
     let empty = match shown {
         Shown::Commands(Scope::Everything) => Some(wording::NO_COMMANDS_MATCH),
         Shown::Commands(Scope::GoTo) | Shown::One(_) => Some(wording::NOTHING_MATCHES),
-        Shown::Text(_) | Shown::Several(_) => None,
+        Shown::Text(_) | Shown::Several(_) | Shown::Shortcut(_) => None,
     };
     let field_selector = format!("Field {placeholder}");
     let panel = div()
@@ -905,14 +927,30 @@ pub(crate) fn layer(
                 .p(px(tokens::FACT_INSET))
                 .border_b_1()
                 .border_color(tokens.rule)
-                .child(
-                    Input::new(search)
-                        .aria_label(placeholder)
-                        .appearance(false)
-                        .when(is_filtering, |input| {
-                            input.prefix(Icon::Search.draw(tokens.faint, icon_side))
-                        }),
-                ),
+                .map(|field| match shown {
+                    Shown::Shortcut(shortcut) => {
+                        let name = wording::shortcut(shortcut.keys);
+                        field.child(
+                            div()
+                                .debug_selector(|| format!("Recording {name}"))
+                                .key_context(keymap::RECORDING_CONTEXT)
+                                .track_focus(recorder)
+                                .px(px(tokens::GAP))
+                                .text_color(tokens.muted)
+                                .child(placeholder.clone()),
+                        )
+                    }
+                    Shown::Commands(_) | Shown::Text(_) | Shown::One(_) | Shown::Several(_) => {
+                        field.child(
+                            Input::new(search)
+                                .aria_label(placeholder.clone())
+                                .appearance(false)
+                                .when(is_filtering, |input| {
+                                    input.prefix(Icon::Search.draw(tokens.faint, icon_side))
+                                }),
+                        )
+                    }
+                }),
         )
         .when_some(
             prompt.and_then(|asked| asked.refused.clone()),

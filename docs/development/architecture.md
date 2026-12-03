@@ -313,7 +313,9 @@ Escape on the first level closes the palette without an answer.
 In `Several`, Return ticks a row, and Command and Return or Ctrl and Enter confirms.
 Its confirm row comes first and counts the ticked rows.
 The footer shows two key hints for the shown level.
-On the command list they are Return to run and Command and Return or Ctrl and Enter to change the shortcut, which does nothing yet.
+On the command list they are Return to run and Command and Return or Ctrl and Enter to change the shortcut.
+That key on a command with a `Keys` opens a `Shortcut` step, which shows the command's key and where it came from and records the next key the way Settings does.
+In that step, Delete or Backspace removes the key, Escape goes back without a change, and any other key becomes the command's key and goes back to the row.
 New list is the first command that asks, with a `Text` step whose confirm row says Create list.
 Rename in a list's menu asks with a `Text` step that starts with the list's name and whose confirm row says Rename list.
 
