@@ -1,3 +1,4 @@
+use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::choices::Widths;
 use crate::filters::Filters;
@@ -11,12 +12,12 @@ use crate::sparkline::Sparkline;
 use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Hsla, MouseButton, MouseDownEvent,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, UniformListScrollHandle, Window, canvas,
     div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::sightings::Sighting;
-use sniffer_engine::storage::NotebookFile;
+use sniffer_engine::storage::{NotebookFile, SavedList};
 use sniffer_engine::watch::View;
 use std::net::IpAddr;
 use std::ops::Range;
@@ -251,6 +252,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) is_selected: bool,
     pub(crate) addresses: Addresses,
     pub(crate) sparkline: Option<Sparkline>,
+    pub(crate) lists: Vec<&'view SavedList>,
 }
 
 pub(crate) struct Shown {
@@ -673,6 +675,18 @@ pub(crate) fn row(
                     .as_ref()
                     .filter(|_| column == Column::Country)
                     .map(|country| flags::mark(Flag::of(&country.code), scale, tokens));
+                let marks = peer
+                    .lists
+                    .iter()
+                    .filter(|_| column == Column::Label)
+                    .map(|list| {
+                        let mark =
+                            format!("Mark {address} {} {}", list.name.text(), list.color.word());
+                        Icon::List
+                            .draw(tokens.list(list.color), tokens::small_icon_side(scale))
+                            .debug_selector(|| mark)
+                    })
+                    .collect::<Vec<_>>();
                 let strip = (layout.has_strip && column == Column::Address)
                     .then(|| peer.sparkline.clone())
                     .flatten()
@@ -688,6 +702,12 @@ pub(crate) fn row(
                     .when_some(flag, |marked, drawn| {
                         marked.gap(px(tokens::GAP)).child(drawn)
                     })
+                    .when(column == Column::Label, |label| {
+                        label
+                            .gap(px(tokens::FACT_INSET))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .children(marks)
                     .when(strip.is_some(), Styled::relative)
                     .child(div().min_w_0().truncate().child(text))
                     .children(strip)

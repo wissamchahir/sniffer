@@ -40,8 +40,8 @@ use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
-    Edit, ImportMode, ListName, NonEmptyText, PeerHistory, Pending, Policy, Problem, SavedFile,
-    SettingValue,
+    Edit, ImportMode, ListName, NonEmptyText, NotebookFile, PeerHistory, Pending, Policy, Problem,
+    SavedFile, SavedList, SettingValue,
 };
 use sniffer_engine::watch::View;
 use std::cell::Cell;
@@ -1975,6 +1975,7 @@ impl Shell {
         let across = self.pins.across(&layout);
         let scale = window.scale_factor();
         let sparkline_scale = self.engine.scale().filter(|_| layout.has_traffic());
+        let notebook = self.engine.notebook().ok();
         rows.get(range)
             .unwrap_or_default()
             .iter()
@@ -1994,6 +1995,7 @@ impl Shell {
                     is_selected,
                     addresses: self.choices.addresses,
                     sparkline,
+                    lists: lists_of(sighting.address, notebook, self.engine.lists()),
                 };
                 table::row(&peer, &layout, (across, scale), (tokens, inks), context)
             })
@@ -2539,4 +2541,18 @@ fn is_city_shown(engine: &Engine) -> bool {
     let places = engine.places();
     (places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
         && !engine.is_loading_cities()
+}
+
+fn lists_of<'shell>(
+    address: IpAddr,
+    notebook: Option<&NotebookFile>,
+    lists: &'shell [SavedList],
+) -> Vec<&'shell SavedList> {
+    let Some(names) = notebook.and_then(|known| known.lists.get(&address)) else {
+        return Vec::new();
+    };
+    lists
+        .iter()
+        .filter(|list| names.contains(list.name.text()))
+        .collect()
 }

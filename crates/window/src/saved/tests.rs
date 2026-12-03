@@ -93,11 +93,16 @@ fn a_list_color_marks_it_in_the_sidebar_the_lists_column_and_the_details(app: &m
         vec![
             listed(AWAY, "Friends"),
             listed(AWAY, "Crew"),
+            listed(HERE, "Crew"),
             Edit::ColorList {
                 list: ListName::parse("Crew").expect("a list name"),
                 color: ListColor::Green,
             },
         ],
+    );
+    assert!(
+        is_drawn(window, "Mark 8.8.8.8 Crew green"),
+        "a session row marks its lists before the label"
     );
     click(window, "All saved");
     for mark in [
