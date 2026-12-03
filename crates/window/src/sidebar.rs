@@ -54,6 +54,12 @@ impl Place {
         }
     }
 
+    pub(crate) fn in_session(sighting: &Sighting, status: Status) -> Option<Self> {
+        Self::SESSION
+            .into_iter()
+            .find(|place| place.holds(sighting, status))
+    }
+
     pub(crate) fn is_session(&self) -> bool {
         Self::SESSION.contains(self)
     }

@@ -8,7 +8,7 @@ use crate::filters::Field;
 use crate::first_run::{self, Check, Mark};
 use crate::lists::Arrange;
 use crate::menu::Choice;
-use crate::palette::Command;
+use crate::palette::{Command, Presence};
 use crate::peers::{Column, Status, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
@@ -56,6 +56,8 @@ pub(crate) const BROWSE: &str = "Browse";
 pub(crate) const EVERYONE: &str = "Everyone";
 pub(crate) const JOINED: &str = "Joined";
 pub(crate) const LEFT: &str = "Left";
+pub(crate) const HERE_NOW: &str = "Here now";
+pub(crate) const NOT_HERE: &str = "Not here";
 pub(crate) const NO_DIRECT_LINK: &str = "No direct link";
 pub(crate) const SERVICES: &str = "Services and relays";
 pub(crate) const HIDDEN: &str = "Hidden";
@@ -197,7 +199,7 @@ pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
     "Sets the adapter that the next capture opens and the device whose packets count.";
 
 pub(crate) const PALETTE: &str = "Command palette";
-pub(crate) const SEARCH_COMMANDS: &str = "Search commands, pages and lists";
+pub(crate) const SEARCH_COMMANDS: &str = "Search commands, settings, pages, lists and peers";
 pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
 pub(crate) const NOTHING_MATCHES: &str = "Nothing matches.";
 pub(crate) const RUN: &str = "Run";
@@ -451,8 +453,8 @@ pub(crate) fn no_match(query: &Query) -> String {
 
 pub(crate) fn group(group: Group) -> &'static str {
     match group {
-        Group::HereNow => "Here now",
-        Group::NotHere => "Not here",
+        Group::HereNow => HERE_NOW,
+        Group::NotHere => NOT_HERE,
     }
 }
 
@@ -959,8 +961,21 @@ pub(crate) fn searched(command: &Command) -> Vec<String> {
             .into_iter()
             .chain(synonyms(next.key).iter().map(|&synonym| synonym.to_owned()))
             .collect()
+    } else if let Command::Peer(person) = command {
+        person.searched()
     } else {
         vec![self::command(command)]
+    }
+}
+
+pub(crate) fn presence(presence: Presence) -> &'static str {
+    match presence {
+        Presence::Here(Status::Unmeasured) => HERE_NOW,
+        Presence::Here(Status::Joined) => JOINED,
+        Presence::Here(Status::Left) => LEFT,
+        Presence::Here(Status::NoDirectLink) => NO_DIRECT_LINK,
+        Presence::Here(Status::Service) => "Service or relay",
+        Presence::NotHere => NOT_HERE,
     }
 }
 
@@ -1645,6 +1660,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::OpenFirstRun => OPEN_FIRST_RUN.to_owned(),
         Command::CheckCaptureSetup => CHECK_CAPTURE_SETUP.to_owned(),
         Command::RevealTitleBar => REVEAL_TITLE_BAR.to_owned(),
+        Command::Peer(person) => person.title().to_string(),
     }
 }
 
@@ -1679,7 +1695,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::ChangeColorway
         | Command::OpenFirstRun
         | Command::CheckCaptureSetup
-        | Command::RevealTitleBar => self::command(command),
+        | Command::RevealTitleBar
+        | Command::Peer(_) => self::command(command),
     }
 }
 

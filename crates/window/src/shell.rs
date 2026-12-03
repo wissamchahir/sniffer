@@ -391,8 +391,81 @@ impl Shell {
                 .into_iter()
                 .filter(|&way| self.trail.can_go(way))
                 .collect(),
+            people: self.people(),
         };
         palette::commands(&offered, &self.command_search.read(context).value())
+    }
+
+    fn people(&self) -> Vec<palette::Person> {
+        let notebook = self.engine.notebook().ok();
+        let addresses = self.choices.addresses;
+        let person = |address: IpAddr, presence| palette::Person {
+            address,
+            shown: wording::address(address, addresses).into(),
+            label: notebook
+                .and_then(|known| known.labels.get(&address))
+                .map(|text| SharedString::from(text.clone())),
+            note: notebook
+                .and_then(|known| known.notes.get(&address))
+                .map(|text| SharedString::from(text.clone())),
+            presence,
+        };
+        let here: Vec<palette::Person> = self.engine.view().map_or_else(Vec::new, |view| {
+            view.sightings
+                .rows
+                .iter()
+                .map(|sighting| {
+                    let status = Status::of(sighting, &view.sightings);
+                    person(sighting.address, palette::Presence::Here(status))
+                })
+                .collect()
+        });
+        let saved: BTreeSet<IpAddr> = notebook
+            .into_iter()
+            .flat_map(|known| {
+                known
+                    .labels
+                    .keys()
+                    .chain(known.notes.keys())
+                    .chain(known.lists.keys())
+                    .copied()
+            })
+            .filter(|address| here.iter().all(|found| found.address != *address))
+            .collect();
+        here.into_iter()
+            .chain(
+                saved
+                    .into_iter()
+                    .map(|address| person(address, palette::Presence::NotHere)),
+            )
+            .collect()
+    }
+
+    fn go_to_peer(
+        &mut self,
+        address: IpAddr,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let place = self
+            .engine
+            .view()
+            .and_then(|view| {
+                let sighting = view
+                    .sightings
+                    .rows
+                    .iter()
+                    .find(|sighting| sighting.address == address)?;
+                let status = Status::of(sighting, &view.sightings);
+                if self.place.holds(sighting, status) {
+                    Some(self.place.clone())
+                } else {
+                    Place::in_session(sighting, status)
+                }
+            })
+            .unwrap_or(Place::AllSaved);
+        self.choose(place, context);
+        self.select(address, window, context);
     }
 
     pub(crate) fn open_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -820,6 +893,7 @@ impl Shell {
                     };
                 }
             }
+            Command::Peer(person) => self.go_to_peer(person.address, window, context),
         }
         context.notify();
     }

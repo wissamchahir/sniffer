@@ -4,6 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
+use crate::peers::Status;
 use crate::settings::{self, Category};
 use crate::shell::Shell;
 use crate::sidebar::Place;
@@ -16,6 +17,7 @@ use gpui::{
     MouseButton, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
+use std::net::IpAddr;
 use strum::VariantArray as _;
 
 pub(crate) use action::{
@@ -166,6 +168,7 @@ pub(crate) enum Command {
     OpenFirstRun,
     CheckCaptureSetup,
     RevealTitleBar,
+    Peer(Person),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -221,6 +224,40 @@ pub(crate) enum Group {
     Settings,
     Pages,
     Lists,
+    Peers,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Presence {
+    Here(Status),
+    NotHere,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Person {
+    pub(crate) address: IpAddr,
+    pub(crate) shown: SharedString,
+    pub(crate) label: Option<SharedString>,
+    pub(crate) note: Option<SharedString>,
+    pub(crate) presence: Presence,
+}
+
+impl Person {
+    pub(crate) fn title(&self) -> SharedString {
+        self.label.clone().unwrap_or_else(|| self.shown.clone())
+    }
+
+    fn subtitle(&self) -> Option<SharedString> {
+        self.label.as_ref().map(|_| self.shown.clone())
+    }
+
+    pub(crate) fn searched(&self) -> Vec<String> {
+        [Some(self.address.to_string())]
+            .into_iter()
+            .chain([&self.label, &self.note].map(|text| text.as_ref().map(ToString::to_string)))
+            .flatten()
+            .collect()
+    }
 }
 
 pub(crate) struct Offered<'shell> {
@@ -235,6 +272,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) lists: Vec<Place>,
     pub(crate) settings: Vec<settings::Next>,
     pub(crate) ways: Vec<Way>,
+    pub(crate) people: Vec<Person>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +301,7 @@ impl Command {
             Self::Setting(_) | Self::Category(_) => Group::Settings,
             Self::Show(Place::AllSaved | Place::List(_)) => Group::Lists,
             Self::Show(_) => Group::Pages,
+            Self::Peer(_) => Group::Peers,
             Self::Palette
             | Self::Capture(_)
             | Self::Find
@@ -341,7 +380,8 @@ impl Command {
             | Self::SwitchAppearance
             | Self::ChangeColorway
             | Self::OpenFirstRun
-            | Self::CheckCaptureSetup => None,
+            | Self::CheckCaptureSetup
+            | Self::Peer(_) => None,
         }
     }
 }
@@ -608,7 +648,15 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
-        .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar));
+        .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
+        .chain(
+            offered
+                .people
+                .iter()
+                .filter(|_| !query.trim().is_empty())
+                .cloned()
+                .map(Command::Peer),
+        );
     ranked(listed, query)
 }
 
@@ -689,6 +737,19 @@ fn drawn(row: &Row, shown: &Shown) -> Drawn {
         opens_step: false,
     };
     match (row, shown) {
+        (Row::Command(Command::Peer(person)), _) => {
+            let title = person.title();
+            let hint = wording::presence(person.presence);
+            Drawn {
+                selector: format!("Peer {title}"),
+                hint_selector: format!("Presence {title} {hint}"),
+                title,
+                subtitle: person.subtitle(),
+                hint: hint.into(),
+                tick: None,
+                opens_step: false,
+            }
+        }
         (Row::Command(command), _) => {
             let name = wording::command(command);
             let title = if command.asks() {

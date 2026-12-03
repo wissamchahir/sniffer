@@ -185,6 +185,11 @@ Every other setting is a command from `settings::commands`: a switch reads Turn 
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
 While something is typed, `palette::Fit` ranks each match as exact, the start of the name, the start of a word in it, inside it, or spread over several of its texts.
 The commands, settings, pages and lists form groups, and each group comes in the order of its best match, so the highlighted first row is the best match.
+Once something is typed, the palette also lists the peers whose address, label or note holds it, as the last group.
+These are the session's peers and the saved people who aren't in it, from `Shell::people`.
+A peer row shows the label, or the address when there's none, with the address below a label, covered while Hide addresses is on.
+Its right side shows where the peer is: Here now, Joined, Left, No direct link, Service or relay, or Not here.
+Enter on a peer row selects the peer, on the session page that holds it, or on All saved when the peer isn't in the session.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.

@@ -3,7 +3,9 @@ use crate::choices::{Addresses, Bar, Charts, Details, OwnAddresses, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
-use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, open_on};
+use crate::tests::{
+    capturing, click, engine, engine_keeping, hearing, is_drawn, label, note, open_on, save,
+};
 use crate::tokens::{Accent, Appearance};
 use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
@@ -14,6 +16,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const CLOUDFLARE: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 const START_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Start capture \u{2318}E"
 } else {
@@ -111,6 +114,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         lists: vec![Place::List("Friends".into())],
         settings: settings::commands(&Facts::default()),
         ways: Vec::new(),
+        people: Vec::new(),
     };
     assert_eq!(
         commands(&offered(false), "capture"),
@@ -203,6 +207,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         lists: vec![Place::List("Friends".into())],
         settings: settings::commands(&Facts::default()),
         ways: Vec::new(),
+        people: Vec::new(),
     };
     let named = |query: &str| -> Vec<String> {
         commands(&offered, query)
@@ -549,7 +554,10 @@ fn the_palette_key_closes_the_palette_again(app: &mut TestAppContext) {
     let (_, window) = open_on(app, engine(TestCapture::opened()));
     press(window, Keys::Palette);
     assert!(is_drawn(window, "Command Start capture"));
-    assert!(is_drawn(window, "Field Search commands, pages and lists"));
+    assert!(is_drawn(
+        window,
+        "Field Search commands, settings, pages, lists and peers"
+    ));
     press(window, Keys::Palette);
     assert!(!is_drawn(window, "Command Start capture"));
 }
@@ -596,7 +604,7 @@ fn the_highlighted_row_scrolls_into_view(app: &mut TestAppContext) {
     press(window, Keys::Palette);
     key(window, TO_THE_END);
     let field = window
-        .debug_bounds("Field Search commands, pages and lists")
+        .debug_bounds("Field Search commands, settings, pages, lists and peers")
         .expect("the field is drawn");
     let last = window
         .debug_bounds("Command Shortcuts settings")
@@ -629,4 +637,71 @@ fn the_view_menu_actions_change_the_layout(app: &mut TestAppContext) {
         layout(window),
         (Details::Below, Charts::Hidden, Addresses::Hidden)
     );
+}
+
+#[gpui::test]
+fn the_palette_finds_peers_by_address_label_and_note_with_their_status(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
+    save(
+        &shell,
+        window,
+        vec![
+            label(GOOGLE, "Alice"),
+            note(QUAD, "Met in the lobby"),
+            label(CLOUDFLARE, "Bob"),
+        ],
+    );
+    press(window, Keys::Palette);
+    assert!(
+        !is_drawn(window, "Peer Alice"),
+        "peers wait for something typed"
+    );
+    window.simulate_input("alice");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Peer Alice"));
+    assert!(is_drawn(window, "Alice 8.8.8.8"));
+    assert!(is_drawn(window, "Presence Alice Here now"));
+    key(window, "escape");
+    press(window, Keys::Palette);
+    window.simulate_input("lobby");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Peer 9.9.9.9"));
+    key(window, "escape");
+    press(window, Keys::Palette);
+    window.simulate_input("bob");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Presence Bob Not here"));
+    key(window, "enter");
+    assert_eq!(
+        shell.read_with(window, |view, _| (view.place().clone(), view.selected())),
+        (Place::AllSaved, Some(CLOUDFLARE))
+    );
+    press(window, Keys::Palette);
+    window.simulate_input("8.8.8");
+    window.run_until_parked();
+    key(window, "enter");
+    assert_eq!(
+        shell.read_with(window, |view, _| (view.place().clone(), view.selected())),
+        (Place::Everyone, Some(GOOGLE))
+    );
+}
+
+#[gpui::test]
+fn a_peer_row_covers_its_address_while_addresses_are_hidden(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    save(&shell, window, vec![label(GOOGLE, "Alice")]);
+    press(window, Keys::Palette);
+    window.simulate_input("hide addresses");
+    window.run_until_parked();
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("alice");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Alice \u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+    ));
+    assert!(!is_drawn(window, "Alice 8.8.8.8"));
 }
