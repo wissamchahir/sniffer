@@ -1,25 +1,68 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, label, open_on, refresh, save, search,
+    capturing, click, engine_keeping, is_drawn, label, open_on, refresh, save, search,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use sniffer_engine::capture::Observation;
 use sniffer_engine::capturing::CaptureState;
+use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
 use sniffer_engine::testing::{
-    CONSOLE, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine, hotspot,
+    CONSOLE, ManualClock, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine, hotspot,
+    wi_fi,
 };
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, SystemTime};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const NOVEMBER_NINTH_AT_NOON: Duration = Duration::from_secs(1_794_225_600);
+const TWO_DAYS: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 const CONSOLE_HARDWARE: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
+
+fn hearing_on_two_days(addresses: &[IpAddr], start: SystemTime) -> TestCapture {
+    let heard = |after: Duration| -> Vec<Observation> {
+        addresses
+            .iter()
+            .flat_map(|&address| {
+                [Direction::Sent, Direction::Received].map(|direction| {
+                    Observation::Datagram(Datagram {
+                        direction,
+                        time: start.checked_add(after).expect("the time fits"),
+                        ..Datagram::sample(address)
+                    })
+                })
+            })
+            .collect()
+    };
+    TestCapture::with(
+        vec![wi_fi()],
+        Opening::Replays {
+            first: heard(Duration::ZERO),
+            later: heard(TWO_DAYS),
+        },
+    )
+}
 
 fn met_twice<'app>(
     app: &'app mut TestAppContext,
     scratch: &Scratch,
 ) -> (Entity<Shell>, &'app mut VisualTestContext) {
-    let (shell, window) = capturing(app, engine_keeping(scratch, hearing(&[GOOGLE, QUAD])), 2);
+    let clock = ManualClock::starting_at(
+        SystemTime::UNIX_EPOCH
+            .checked_add(NOVEMBER_NINTH_AT_NOON)
+            .expect("the time fits"),
+    );
+    let engine = Engine::running(
+        TestEngine::default()
+            .on(&clock)
+            .keeping(scratch)
+            .capturing(hearing_on_two_days(&[GOOGLE, QUAD], clock.start()))
+            .build()
+            .expect("the engine starts"),
+    );
+    let (shell, window) = capturing(app, engine, 2);
     click(window, "History");
     assert!(is_drawn(window, "No one met twice"));
     assert!(is_drawn(
@@ -33,6 +76,7 @@ fn met_twice<'app>(
             .wait_for(|capture| capture.state == CaptureState::Stopped)
     });
     assert!(has_stopped, "the capture stopped");
+    clock.advance(TWO_DAYS);
     refresh(&shell, window);
     click(window, "Start");
     let has_heard = shell.update(window, |view, _| {
@@ -81,6 +125,27 @@ fn history_searches_its_peers_and_opens_one_after_the_capture_moved_on(app: &mut
     assert!(is_drawn(window, "Header 8.8.8.8"));
     assert!(is_drawn(window, "Details Network: Google LLC (AS15169)"));
     assert!(is_drawn(window, "Details Country: United States"));
+}
+
+#[gpui::test]
+fn a_peer_opened_from_history_shows_its_sniffs_over_time(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = met_twice(app, &scratch);
+    click(window, "History");
+    click(window, "History 9.9.9.9: Resolver, 2 sniffs");
+    assert!(is_drawn(window, "Header 9.9.9.9"));
+    for fact in [
+        "Section History",
+        "Details Sniffs: 2 sniffs",
+        "Details Past day: 1 sniff",
+        "Details Past week: 2 sniffs",
+        "Details Past month: 2 sniffs",
+        "Details Past year: 2 sniffs",
+        "Details First seen: 2026-11-09",
+        "Details Last seen: 2026-11-11",
+    ] {
+        assert!(is_drawn(window, fact), "{fact} is drawn");
+    }
 }
 
 #[gpui::test]

@@ -82,6 +82,8 @@ Hovering it names one second's capture time and its packets in and out, and a le
 While the details are open and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
+Under Your notes, the details' History section shows the peer's sniffs in all, in the past day, week, month and year, and the dates it was first and last seen, from `Sniffer::history` read when the details open.
+The periods are the engine's `SeenCounts` windows of 1, 7, 30 and 365 days, and the dates are in UTC.
 A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
 Saved lists All saved and each list from `Sniffer::saved_lists` in the user's order, each with its mark in the list's color and the number of people in it.
 The plus beside Saved and the palette's New list open a name field in `crates/window/src/lists.rs`, and Enter or Add list makes an empty list.

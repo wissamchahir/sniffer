@@ -36,7 +36,8 @@ use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
-    Edit, ImportMode, ListName, NonEmptyText, Pending, Policy, Problem, SavedFile, SettingValue,
+    Edit, ImportMode, ListName, NonEmptyText, PeerHistory, Pending, Policy, Problem, SavedFile,
+    SettingValue,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,6 +90,7 @@ pub(crate) struct Shell {
     columns_area: Area,
     width: f32,
     history: Option<History>,
+    remembered: Option<PeerHistory>,
     devices: Neighbourhood,
     search: Entity<InputState>,
     import: Option<Import>,
@@ -248,6 +250,7 @@ impl Shell {
             columns_area: Area::default(),
             width: f32::from(window.viewport_size().width),
             history: None,
+            remembered: None,
             devices: Neighbourhood::default(),
             search,
             import: None,
@@ -805,6 +808,18 @@ impl Shell {
         self.save_all(context);
         let address = selection.focus();
         self.selected = Some(selection);
+        self.remembered = match self
+            .engine
+            .sniffer()
+            .map(|sniffer| sniffer.history(address))
+        {
+            Some(Ok(found)) => found,
+            Some(Err(problem)) => {
+                self.message = Some(wording::notebook_problem(&problem).into());
+                None
+            }
+            None => None,
+        };
         let notebook = self.engine.notebook().ok();
         let text = |texts: Option<&BTreeMap<IpAddr, String>>| {
             texts
@@ -1781,6 +1796,10 @@ impl Render for Shell {
                     sighting: in_capture
                         .or(saved)
                         .or_else(|| self.history.as_ref()?.sighting(address)),
+                    history: self
+                        .remembered
+                        .as_ref()
+                        .filter(|history| history.summary.address == address),
                     is_in_capture: in_capture.is_some(),
                     now: current.map_or_else(SystemTime::now, |known| known.now),
                     has_city: is_city_shown(&self.engine),

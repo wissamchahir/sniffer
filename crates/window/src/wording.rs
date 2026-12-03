@@ -348,6 +348,7 @@ pub(crate) fn section(section: Section) -> &'static str {
         Section::Network => "Network",
         Section::Traffic => "Traffic",
         Section::Notes => "Your notes",
+        Section::History => "History",
     }
 }
 
@@ -364,6 +365,13 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
         Fact::LastPacket => "Last packet",
         Fact::Stayed => "Stayed",
         Fact::SeenBefore => "Seen before",
+        Fact::Sniffs => "Sniffs",
+        Fact::PastDay => "Past day",
+        Fact::PastWeek => "Past week",
+        Fact::PastMonth => "Past month",
+        Fact::PastYear => "Past year",
+        Fact::FirstSeen => "First seen",
+        Fact::LastSeen => "Last seen",
     }
 }
 

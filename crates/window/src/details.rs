@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
-use sniffer_engine::storage::{ListColor, NotebookFile, Problem, SavedList};
+use sniffer_engine::storage::{ListColor, NotebookFile, PeerHistory, Problem, SavedList};
 use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -31,6 +31,7 @@ pub(crate) enum Section {
     Network,
     Traffic,
     Notes,
+    History,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +47,13 @@ pub(crate) enum Fact {
     LastPacket,
     Stayed,
     SeenBefore,
+    Sniffs,
+    PastDay,
+    PastWeek,
+    PastMonth,
+    PastYear,
+    FirstSeen,
+    LastSeen,
 }
 
 impl Fact {
@@ -56,6 +64,13 @@ impl Fact {
             Self::Received | Self::Sent | Self::LastPacket | Self::Stayed | Self::SeenBefore => {
                 Section::Traffic
             }
+            Self::Sniffs
+            | Self::PastDay
+            | Self::PastWeek
+            | Self::PastMonth
+            | Self::PastYear
+            | Self::FirstSeen
+            | Self::LastSeen => Section::History,
         }
     }
 }
@@ -115,6 +130,7 @@ pub(crate) struct FactRow {
 pub(crate) struct Shown<'shell> {
     pub(crate) address: IpAddr,
     pub(crate) sighting: Option<&'shell Sighting>,
+    pub(crate) history: Option<&'shell PeerHistory>,
     pub(crate) is_in_capture: bool,
     pub(crate) now: SystemTime,
     pub(crate) has_city: bool,
@@ -215,6 +231,26 @@ pub(crate) fn facts(
     ]
     .into_iter()
     .flatten()
+    .collect()
+}
+
+pub(crate) fn remembered(history: &PeerHistory) -> Vec<FactRow> {
+    let summary = history.summary;
+    [
+        (Fact::Sniffs, wording::sniffs(summary.seen.all_time)),
+        (Fact::PastDay, wording::sniffs(summary.seen.day)),
+        (Fact::PastWeek, wording::sniffs(summary.seen.week)),
+        (Fact::PastMonth, wording::sniffs(summary.seen.month)),
+        (Fact::PastYear, wording::sniffs(summary.seen.year)),
+        (Fact::FirstSeen, text::date(summary.first_seen)),
+        (Fact::LastSeen, text::date(summary.last_seen)),
+    ]
+    .into_iter()
+    .map(|(fact, value)| FactRow {
+        fact,
+        value,
+        source: None,
+    })
     .collect()
 }
 
@@ -326,7 +362,14 @@ pub(crate) fn details(
                     )
                 })
                 .children(sections)
-                .child(block(Section::Notes, notes(shown, tokens, context), tokens)),
+                .child(block(Section::Notes, notes(shown, tokens, context), tokens))
+                .children(shown.history.map(|history| {
+                    let facts = remembered(history)
+                        .iter()
+                        .map(|row| fact(row, (None, shown.sources), tokens))
+                        .collect();
+                    block(Section::History, facts, tokens)
+                })),
         )
 }
 
