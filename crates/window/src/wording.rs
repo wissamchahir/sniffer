@@ -1547,6 +1547,13 @@ pub(crate) fn next_adapter(name: &str) -> String {
     format!("Sniffer opens {name} when the next capture starts.")
 }
 
+pub(crate) fn carried(people: usize) -> String {
+    match people {
+        1 => "1 person".to_owned(),
+        _ => format!("{people} people"),
+    }
+}
+
 pub(crate) fn new_list_named(typed: &str) -> String {
     format!("New list \u{201C}{}\u{201D}", text::shown(typed))
 }

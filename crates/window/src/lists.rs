@@ -3,14 +3,58 @@ use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{AnyElement, Context, ElementId, Pixels, Point, Role, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, Pixels, Point, Role, Window, div, prelude::*, px,
+};
 use sniffer_engine::storage::{ListColor, ListName, SavedList};
+use std::collections::BTreeSet;
+use std::net::IpAddr;
 use strum::VariantArray as _;
 
 #[cfg(test)]
 mod tests;
 
 const LAYER_WIDTH: f32 = 240.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Dragged {
+    peers: BTreeSet<IpAddr>,
+}
+
+impl Dragged {
+    pub(crate) const fn of(peers: BTreeSet<IpAddr>) -> Self {
+        Self { peers }
+    }
+
+    pub(crate) const fn peers(&self) -> &BTreeSet<IpAddr> {
+        &self.peers
+    }
+}
+
+pub(crate) struct Carried {
+    count: usize,
+    tokens: Tokens,
+}
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        let text = wording::carried(self.count);
+        let selector = format!("Dragging {text}");
+        div()
+            .debug_selector(|| selector)
+            .flex()
+            .items_center()
+            .h(px(tokens::ITEM_HEIGHT))
+            .px(px(tokens::GAP))
+            .bg(tokens.selected)
+            .border_1()
+            .border_color(tokens.rule)
+            .text_size(px(tokens::TEXT_SIZE))
+            .text_color(tokens.text)
+            .child(text)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrange {
@@ -19,6 +63,17 @@ pub(crate) enum Arrange {
     MoveUp,
     MoveDown,
     Delete,
+}
+
+pub(crate) fn carry(
+    tokens: Tokens,
+) -> impl Fn(&Dragged, Point<Pixels>, &mut Window, &mut App) -> Entity<Carried> + 'static {
+    move |dragged, _, _, application| {
+        application.new(|_| Carried {
+            count: dragged.peers.len(),
+            tokens,
+        })
+    }
 }
 
 pub(crate) fn arrange_layer(

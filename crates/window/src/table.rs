@@ -3,6 +3,7 @@ use crate::choices::{Addresses, TextSize};
 use crate::choices::{Scrollbars, Widths};
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
+use crate::lists::{self, Dragged};
 use crate::peers::{self, Column, Sort, Status};
 use crate::search::Query;
 use crate::selection::Click;
@@ -19,6 +20,7 @@ use gpui::{
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::{NotebookFile, SavedList};
 use sniffer_engine::watch::View;
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::ops::Range;
 
@@ -255,6 +257,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) addresses: Addresses,
     pub(crate) sparkline: Option<Sparkline>,
     pub(crate) lists: Vec<&'view SavedList>,
+    pub(crate) carried: BTreeSet<IpAddr>,
 }
 
 pub(crate) struct Shown {
@@ -790,6 +793,7 @@ pub(crate) fn row(
                 other.hover(move |style| style.bg(tokens.hover))
             })
             .children(band(layout, across, [left, middle]))
+            .on_drag(Dragged::of(peer.carried.clone()), lists::carry(tokens))
             .on_click(
                 context.listener(move |shell, event: &ClickEvent, window, shell_context| {
                     let click = Click::of(event.modifiers(), shell_context);

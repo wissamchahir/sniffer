@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::lists::Dragged;
 use crate::parts;
 use crate::peers::{self, Status};
 use crate::saved;
@@ -299,12 +300,19 @@ fn item(
                 .child(text)
         }))
         .when_some(list, |item, arranged| {
+            let target = arranged.clone();
             item.on_mouse_down(
                 MouseButton::Right,
                 context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
                     shell.open_arrange(arranged.clone(), event.position, shell_context);
                 }),
             )
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
+            .on_drop(context.listener(
+                move |shell, dragged: &Dragged, _, shell_context| {
+                    shell.drop_on_list(target.clone(), dragged, shell_context);
+                },
+            ))
         })
         .on_click(context.listener(move |shell, _, _, shell_context| {
             shell.choose(place.clone(), shell_context);

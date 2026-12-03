@@ -119,6 +119,8 @@ Add to list, in the row menu and in the palette while a peer is selected, asks i
 Return ticks or unticks a list, and typing a name no list has offers a new list with that name.
 Command Return or Ctrl Enter adds the selected peers to each ticked list and removes them from each list that started ticked and is now unticked.
 A list that holds only some of the selected peers starts unticked and stays as it is unless you tick it.
+Dragging a row from the table or a saved list onto a list in the sidebar adds the selected peers when the row is selected, and only that row's peer otherwise.
+The dragged rows show how many people they carry, and Escape cancels the drag so that letting go adds nobody.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
 Rename asks for the new name in the palette, and the field starts with the present name.

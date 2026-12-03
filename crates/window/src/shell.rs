@@ -10,7 +10,7 @@ use crate::details::{self, Fact, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::first_run;
-use crate::lists::{self, Arrange};
+use crate::lists::{self, Arrange, Dragged};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
@@ -921,6 +921,12 @@ impl Shell {
     ) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
+        if key == "escape" && context.has_active_drag() {
+            context.stop_active_drag(window);
+            context.stop_propagation();
+            context.notify();
+            return;
+        }
         if let Some(Overlay::Palette(palette)) = &self.overlay {
             let is_bare = !keystroke.modifiers.modified();
             let is_empty = self.command_search.read(context).value().is_empty();
@@ -2506,8 +2512,17 @@ impl Shell {
             .iter()
             .zip(range)
             .map(|(&row, place)| {
-                let is_selected = matches!(row, Row::Person(address) if self.is_selected(address));
-                saved::row(&saved, (row, place), is_selected, (tokens, scale), context)
+                let (is_selected, carried) = match row {
+                    Row::Person(address) => (self.is_selected(address), self.carried(address)),
+                    Row::Heading(..) => (false, BTreeSet::new()),
+                };
+                saved::row(
+                    &saved,
+                    (row, place),
+                    (is_selected, carried),
+                    (tokens, scale),
+                    context,
+                )
             })
             .collect()
     }
@@ -2549,6 +2564,7 @@ impl Shell {
                     addresses: self.choices.addresses,
                     sparkline,
                     lists: lists_of(sighting.address, notebook, self.engine.lists()),
+                    carried: self.carried(sighting.address),
                 };
                 table::row(&peer, &layout, (across, scale), (tokens, inks), context)
             })
@@ -2810,6 +2826,28 @@ impl Shell {
 
     fn details_shown(&self) -> Option<&Selection> {
         self.shown().filter(|_| !self.is_zoomed)
+    }
+
+    fn carried(&self, address: IpAddr) -> BTreeSet<IpAddr> {
+        self.selected
+            .as_ref()
+            .filter(|selection| selection.contains(address))
+            .map_or_else(|| BTreeSet::from([address]), Selection::peers)
+    }
+
+    pub(crate) fn drop_on_list(
+        &self,
+        list: ListName,
+        dragged: &Dragged,
+        context: &Context<'_, Self>,
+    ) {
+        self.submit(
+            Edit::AddToList {
+                list,
+                peers: dragged.peers().clone(),
+            },
+            context,
+        );
     }
 
     fn is_selected(&self, address: IpAddr) -> bool {

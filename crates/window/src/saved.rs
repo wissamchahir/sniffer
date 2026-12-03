@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{Addresses, TextSize};
 use crate::flags::{self, Flag};
+use crate::lists::{self, Dragged};
 use crate::peers::Status;
 use crate::search::Query;
 use crate::selection::Click;
@@ -312,7 +313,7 @@ fn cell() -> Div {
 pub(crate) fn row(
     saved: &Saved<'_>,
     (row, place): (Row, usize),
-    is_selected: bool,
+    (is_selected, carried): (bool, BTreeSet<IpAddr>),
     (tokens, scale): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
@@ -413,6 +414,7 @@ pub(crate) fn row(
                     other.hover(move |style| style.bg(tokens.hover))
                 })
                 .children(cells)
+                .on_drag(Dragged::of(carried), lists::carry(tokens))
                 .on_click(context.listener(
                     move |shell, event: &ClickEvent, window, shell_context| {
                         let click = Click::of(event.modifiers(), shell_context);

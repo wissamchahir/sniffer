@@ -399,3 +399,96 @@ fn add_to_list_makes_a_typed_list_and_refuses_a_name_too_long(app: &mut TestAppC
     assert_eq!(list_names(&shell, window), ["Crew"]);
     assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::from([RESOLVER]));
 }
+
+fn centre(window: &mut VisualTestContext, text: &'static str) -> gpui::Point<gpui::Pixels> {
+    window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center()
+}
+
+fn lift(window: &mut VisualTestContext, row: &'static str, list: &'static str) {
+    let start = centre(window, row);
+    let end = centre(window, list);
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+fn drop_on(window: &mut VisualTestContext, list: &'static str) {
+    let end = centre(window, list);
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn dragging_the_selected_rows_onto_a_list_adds_every_one(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER, QUAD])), 2);
+    save(&shell, window, vec![listed(CREW, "Friends")]);
+    click(window, RESOLVER_ROW);
+    let secondary = window.update(|_, application| Modifiers::secondary_key(application));
+    let middle = centre(window, QUAD_ROW);
+    window.simulate_click(middle, secondary);
+    window.run_until_parked();
+    lift(window, QUAD_ROW, "Friends");
+    assert!(is_drawn(window, "Dragging 2 people"));
+    drop_on(window, "Friends");
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Dragging 2 people"));
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([CREW, RESOLVER, QUAD])
+    );
+}
+
+#[gpui::test]
+fn dragging_a_row_outside_the_selection_adds_only_that_row(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER, QUAD])), 2);
+    save(&shell, window, vec![listed(CREW, "Friends")]);
+    click(window, RESOLVER_ROW);
+    lift(window, QUAD_ROW, "Friends");
+    assert!(is_drawn(window, "Dragging 1 person"));
+    drop_on(window, "Friends");
+    refresh(&shell, window);
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([CREW, QUAD])
+    );
+}
+
+#[gpui::test]
+fn escape_cancels_a_drag_so_the_drop_adds_nobody(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(&shell, window, vec![listed(CREW, "Friends")]);
+    lift(window, RESOLVER_ROW, "Friends");
+    assert!(is_drawn(window, "Dragging 1 person"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Dragging 1 person"));
+    drop_on(window, "Friends");
+    refresh(&shell, window);
+    assert_eq!(on_list(&shell, window, "Friends"), BTreeSet::from([CREW]));
+}
+
+#[gpui::test]
+fn dragging_a_saved_person_onto_another_list_adds_them(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![listed(CREW, "Friends"), listed(FRIEND.into(), "Avoid")],
+    );
+    click(window, "Friends");
+    let row = "Address of 203.0.113.8: 203.0.113.8";
+    lift(window, row, "Avoid");
+    drop_on(window, "Avoid");
+    refresh(&shell, window);
+    assert_eq!(
+        on_list(&shell, window, "Avoid"),
+        BTreeSet::from([FRIEND.into(), CREW])
+    );
+}
