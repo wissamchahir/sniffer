@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::flags::{self, Flag};
+use crate::menu::Room;
 use crate::parts;
 use crate::peers::Status;
 use crate::picker;
@@ -9,7 +10,8 @@ use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    Context, Div, ElementId, Entity, FontWeight, Role, Stateful, Toggled, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, Role, Stateful, Toggled, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -252,6 +254,7 @@ fn number(text: String, tokens: Tokens) -> Div {
 pub(crate) fn panel(
     (menu, offered): (FilterMenu, Listed),
     (filters, typed): (&Filters, &Entity<InputState>),
+    room: Room<'_>,
     tokens: Tokens,
     scale: f32,
     context: &Context<'_, Shell>,
@@ -260,6 +263,7 @@ pub(crate) fn panel(
     let highlighted = menu.highlighted.min(offered.len().saturating_sub(1));
     let search = div()
         .debug_selector(|| format!("Field {}", wording::SEARCH_FILTERS))
+        .flex_none()
         .p(px(tokens::FACT_INSET))
         .border_b_1()
         .border_color(tokens.rule)
@@ -270,20 +274,26 @@ pub(crate) fn panel(
                 .prefix(Icon::Search.draw(tokens.faint, tokens::icon_side(scale))),
         );
     let body = match offered {
-        Listed::Fields(fields) => {
-            self::fields(&fields, filters, highlighted, tokens, scale, context)
-        }
-        Listed::Values(field, values) => self::values(
-            field,
-            values,
+        Listed::Fields(fields) => self::fields(
+            &fields,
             (filters, highlighted),
-            tokens,
-            scale,
+            room,
+            (tokens, scale),
+            context,
+        ),
+        Listed::Values(field, values) => self::values(
+            (field, values),
+            (filters, highlighted),
+            room,
+            (tokens, scale),
             context,
         ),
     };
     div()
         .key_context(picker::CONTEXT)
+        .max_h(room.height)
+        .flex()
+        .flex_col()
         .child(search)
         .child(body)
         .when(is_empty, |panel| {
@@ -310,14 +320,13 @@ fn named(name: &str, is_highlighted: bool) -> Div {
 
 fn fields(
     fields: &[Field],
-    filters: &Filters,
-    highlighted: usize,
-    tokens: Tokens,
-    scale: f32,
+    (filters, highlighted): (&Filters, usize),
+    room: Room<'_>,
+    (tokens, scale): (Tokens, f32),
     context: &Context<'_, Shell>,
-) -> Div {
+) -> AnyElement {
     let icon_side = tokens::small_icon_side(scale);
-    div()
+    room.list()
         .w(px(FIELDS_WIDTH))
         .py(px(tokens::FACT_INSET))
         .children(
@@ -348,16 +357,16 @@ fn fields(
                     ))
                 }),
         )
+        .into_any_element()
 }
 
 fn values(
-    field: Field,
-    counted: Vec<(String, usize)>,
+    (field, counted): (Field, Vec<(String, usize)>),
     (filters, highlighted): (&Filters, usize),
-    tokens: Tokens,
-    scale: f32,
+    room: Room<'_>,
+    (tokens, scale): (Tokens, f32),
     context: &Context<'_, Shell>,
-) -> Div {
+) -> AnyElement {
     let icon_side = tokens::icon_side(scale);
     let chevron_side = tokens::small_icon_side(scale);
     let name = wording::field(field);
@@ -419,8 +428,12 @@ fn values(
             });
     div()
         .w(px(VALUES_WIDTH))
-        .child(back)
-        .child(div().py(px(tokens::FACT_INSET)).children(rows))
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(back.flex_none())
+        .child(room.list().py(px(tokens::FACT_INSET)).children(rows))
+        .into_any_element()
 }
 
 pub(crate) fn chips(

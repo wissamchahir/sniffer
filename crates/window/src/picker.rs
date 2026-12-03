@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
+use crate::menu::Room;
 use crate::palette::matches;
 use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
@@ -199,6 +200,22 @@ struct Entry {
     act: Option<Act>,
 }
 
+pub(crate) fn row_of(sections: &[Section], highlighted: usize) -> usize {
+    sections
+        .iter()
+        .flat_map(|section| {
+            section
+                .heading
+                .map(|_| false)
+                .into_iter()
+                .chain(section.entries.iter().map(|entry| entry.act.is_some()))
+        })
+        .enumerate()
+        .filter(|(_, is_ready)| *is_ready)
+        .nth(highlighted)
+        .map_or(0, |(row, _)| row)
+}
+
 pub(crate) fn acts(sections: &[Section]) -> Vec<Act> {
     sections
         .iter()
@@ -283,6 +300,7 @@ pub(crate) fn button(
 pub(crate) fn panel(
     (source, sections, highlighted): (&Source, &[Section], usize),
     field: &Entity<InputState>,
+    room: Room<'_>,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
@@ -330,9 +348,13 @@ pub(crate) fn panel(
     div()
         .key_context(CONTEXT)
         .w(px(PANEL_WIDTH))
+        .max_h(room.height)
+        .flex()
+        .flex_col()
         .child(
             div()
                 .debug_selector(|| format!("Field {}", wording::SEARCH_SOURCES))
+                .flex_none()
                 .p(px(tokens::FACT_INSET))
                 .border_b_1()
                 .border_color(tokens.rule)
@@ -343,7 +365,7 @@ pub(crate) fn panel(
                         .prefix(Icon::Search.draw(tokens.faint, icon_side)),
                 ),
         )
-        .children(rows)
+        .child(room.list().children(rows))
         .when(sections.is_empty(), |panel| {
             panel.child(
                 div()

@@ -14,7 +14,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
-use crate::menu::{self, Choice, Effect, Listing, Menu};
+use crate::menu::{self, Choice, Effect, Listing, Menu, Room};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
 use crate::palette::{
@@ -120,6 +120,7 @@ pub(crate) struct Shell {
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
+    menu_scroll: ScrollHandle,
     source_search: Entity<InputState>,
     filter_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
@@ -321,6 +322,7 @@ impl Shell {
                         && let Some(Overlay::Picker(picker)) = &mut shell.overlay
                     {
                         picker.highlighted = 0;
+                        shell.menu_scroll.scroll_to_item(0);
                         shell_context.notify();
                     }
                 },
@@ -339,6 +341,7 @@ impl Shell {
                         && let Some(Overlay::Filter(menu)) = &mut shell.overlay
                     {
                         menu.highlighted = 0;
+                        shell.menu_scroll.scroll_to_item(0);
                         shell_context.notify();
                     }
                 },
@@ -373,6 +376,7 @@ impl Shell {
             line_target,
             command_search,
             command_scroll: ScrollHandle::new(),
+            menu_scroll: ScrollHandle::new(),
             source_search,
             filter_search,
             rows_scroll: UniformListScrollHandle::new(),
@@ -1627,13 +1631,20 @@ impl Shell {
             let count = self.filter_offered(*menu, context).len();
             if let Some(Overlay::Filter(moved)) = &mut self.overlay {
                 moved.highlighted = step.moved(moved.highlighted, count, palette::page());
+                self.menu_scroll.scroll_to_item(moved.highlighted);
             }
             context.notify();
             return;
         }
         if let Some(Overlay::Picker(picker)) = &self.overlay {
-            let count = picker::acts(&self.picker_sections(picker, context)).len();
-            let next = step.moved(picker.highlighted, count, palette::page());
+            let sections = self.picker_sections(picker, context);
+            let next = step.moved(
+                picker.highlighted,
+                picker::acts(&sections).len(),
+                palette::page(),
+            );
+            self.menu_scroll
+                .scroll_to_item(picker::row_of(&sections, next));
             if let Some(Overlay::Picker(moved)) = &mut self.overlay {
                 moved.highlighted = next;
             }
@@ -2416,13 +2427,13 @@ impl Shell {
         {
             self.select(address, window, context);
         }
-        self.overlay = Some(Overlay::Row(Menu { address, position }));
+        self.open_popup(Overlay::Row(Menu { address, position }));
         context.notify();
     }
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let neighbourhood = self.neighbourhood();
-        self.overlay = Some(Overlay::Picker(Picker {
+        self.open_popup(Overlay::Picker(Picker {
             neighbourhood,
             highlighted: 0,
         }));
@@ -2502,7 +2513,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Filter(FilterMenu::at(field)));
+        self.open_popup(Overlay::Filter(FilterMenu::at(field)));
         self.filter_search.update(context, |input, input_context| {
             input.set_value("", window, input_context);
             input.focus(window, input_context);
@@ -2579,7 +2590,7 @@ impl Shell {
     }
 
     pub(crate) fn open_columns(&mut self, context: &mut Context<'_, Self>) {
-        self.overlay = Some(Overlay::Columns);
+        self.open_popup(Overlay::Columns);
         context.notify();
     }
 
@@ -2589,7 +2600,7 @@ impl Shell {
         position: Point<Pixels>,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Heading(column, position));
+        self.open_popup(Overlay::Heading(column, position));
         context.notify();
     }
 
@@ -2670,7 +2681,7 @@ impl Shell {
         position: Point<Pixels>,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Arrange(list, position));
+        self.open_popup(Overlay::Arrange(list, position));
         context.notify();
     }
 
@@ -2680,7 +2691,7 @@ impl Shell {
         position: Point<Pixels>,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Place(place, position));
+        self.open_popup(Overlay::Place(place, position));
         context.notify();
     }
 
@@ -2753,6 +2764,11 @@ impl Shell {
         }
         self.overlay = None;
         context.notify();
+    }
+
+    fn open_popup(&mut self, overlay: Overlay) {
+        self.menu_scroll = ScrollHandle::new();
+        self.overlay = Some(overlay);
     }
 
     pub(crate) fn close_overlay(&mut self, context: &mut Context<'_, Self>) {
@@ -3799,7 +3815,7 @@ impl Shell {
         position: Point<Pixels>,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Fact(fact, position));
+        self.open_popup(Overlay::Fact(fact, position));
         context.notify();
     }
 
@@ -4200,6 +4216,7 @@ impl Render for Shell {
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
         let listing = self.listing(window);
+        let room = Room::of(window, &self.menu_scroll);
         let menu_layer = self.overlay.as_ref().and_then(|overlay| {
             Some(match overlay {
                 Overlay::Row(_)
@@ -4207,7 +4224,7 @@ impl Render for Shell {
                 | Overlay::Place(..)
                 | Overlay::Arrange(..)
                 | Overlay::Heading(..) => {
-                    menu::layer(listing.as_ref()?, (tokens, icon_side), context)
+                    menu::layer(listing.as_ref()?, room, (tokens, icon_side), context)
                 }
                 Overlay::Hide(target, networks, position) => menu::hide_layer(
                     (target, networks, *position),
@@ -4237,6 +4254,7 @@ impl Render for Shell {
                     filters::panel(
                         (*menu, self.filter_offered(*menu, context)),
                         (&self.filters, &self.filter_search),
+                        room,
                         tokens,
                         window.scale_factor(),
                         context,
@@ -4254,6 +4272,7 @@ impl Render for Shell {
                             &self.choices.hidden,
                             self.choices.order.columns(),
                         ),
+                        room,
                         tokens,
                         icon_side,
                         context,
@@ -4272,6 +4291,7 @@ impl Render for Shell {
                             shown.highlighted,
                         ),
                         &self.source_search,
+                        room,
                         tokens,
                         icon_side,
                         context,

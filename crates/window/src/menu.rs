@@ -10,8 +10,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
-    anchored, deferred, div, prelude::*, px,
+    AnyElement, Context, Div, Edges, ElementId, IntoElement, MouseButton, Pixels, Point, Role,
+    ScrollHandle, Stateful, Window, anchored, deferred, div, prelude::*, px,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::lists::ip_types::CompanyNetwork;
@@ -40,6 +40,29 @@ pub(crate) enum Choice {
 pub(crate) struct Menu {
     pub(crate) address: IpAddr,
     pub(crate) position: Point<Pixels>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Room<'shell> {
+    pub(crate) scroll: &'shell ScrollHandle,
+    pub(crate) height: Pixels,
+}
+
+impl<'shell> Room<'shell> {
+    pub(crate) fn of(window: &Window, scroll: &'shell ScrollHandle) -> Self {
+        Self {
+            scroll,
+            height: px(f32::from(window.viewport_size().height) - 2.0 * tokens::GAP),
+        }
+    }
+
+    pub(crate) fn list(self) -> Stateful<Div> {
+        div()
+            .id("popup-list")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(self.scroll)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +168,7 @@ pub(crate) fn fact(fact: Fact, position: Point<Pixels>) -> Listing {
 
 pub(crate) fn layer(
     listing: &Listing,
+    room: Room<'_>,
     (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
@@ -184,8 +208,9 @@ pub(crate) fn layer(
         .collect();
     popover(
         listing.position,
-        div()
+        room.list()
             .w(px(listing.width))
+            .max_h(room.height)
             .py(px(tokens::FACT_INSET))
             .children(parts),
         tokens,
@@ -301,7 +326,7 @@ pub(crate) fn hide_layer(
 
 pub(crate) fn popover(
     position: Point<Pixels>,
-    body: Div,
+    body: impl IntoElement,
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> AnyElement {

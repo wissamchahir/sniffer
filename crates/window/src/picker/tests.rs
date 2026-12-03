@@ -1,6 +1,6 @@
 use crate::engine::{Engine, Launch};
 use crate::tests::{click, is_drawn, open_on, refresh};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext, px, size};
 use sniffer_engine::adapter::{Adapter, AdapterId, Choice, Medium};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
 use sniffer_engine::testing::{
@@ -375,4 +375,27 @@ fn each_row_carries_the_mark_of_its_device_or_its_adapters_medium(app: &mut Test
     ] {
         assert!(is_drawn(window, shown), "{shown} is drawn");
     }
+}
+
+#[gpui::test]
+fn a_picker_taller_than_the_window_scrolls_to_the_highlighted_row(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine(&scratch));
+    window.simulate_resize(size(px(900.0), px(220.0)));
+    click(window, SOURCE);
+    let field = "Field Search devices and adapters";
+    assert!(is_drawn(window, "Highlighted All devices"));
+    let top_of_field = top(window, field);
+    window.simulate_keystrokes(&["down"; 4].join(" "));
+    window.run_until_parked();
+    let popup = window.debug_bounds("Popup").expect("the picker is open");
+    let highlighted = window
+        .debug_bounds("Highlighted Microsoft Wi-Fi Direct Virtual Adapter #2")
+        .expect("the row is drawn");
+    assert!(popup.bottom() <= px(220.0));
+    assert!(highlighted.bottom() <= popup.bottom());
+    assert!(
+        (top(window, field) - top_of_field).abs() < 0.5,
+        "the field stays"
+    );
 }

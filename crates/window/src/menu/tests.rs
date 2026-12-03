@@ -2,7 +2,10 @@ use crate::tests::{
     capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, label, listed,
     refresh, save,
 };
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::location::AsNumber;
 use sniffer_engine::testing::Scratch;
@@ -530,4 +533,71 @@ fn a_values_menu_shows_the_copy_key_and_the_key_copies_the_value(app: &mut TestA
         window.read_from_clipboard().and_then(|item| item.text()),
         Some("UDP 3074".to_owned())
     );
+}
+
+fn is_inside_popup(window: &mut VisualTestContext, text: &'static str) -> bool {
+    let list = window.debug_bounds("Popup").expect("a popup is open");
+    let row = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"));
+    row.top() >= list.top() && row.bottom() <= list.bottom()
+}
+
+fn scroll_popup(window: &mut VisualTestContext, lines: f32) {
+    let middle = window
+        .debug_bounds("Popup")
+        .expect("a popup is open")
+        .center();
+    window.simulate_event(ScrollEvent {
+        position: middle,
+        delta: ScrollDelta::Lines(point(0.0, lines)),
+        ..ScrollEvent::default()
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn a_menu_taller_than_the_window_scrolls(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    window.simulate_resize(size(px(900.0), px(160.0)));
+    shell.update_in(window, |view, drawn, view_context| {
+        view.open_menu(RESOLVER, point(px(300.0), px(60.0)), drawn, view_context);
+    });
+    window.run_until_parked();
+    let popup = window.debug_bounds("Popup").expect("the menu is open");
+    assert!(popup.top() >= px(0.0) && popup.bottom() <= px(160.0));
+    assert!(is_inside_popup(window, "Menu Copy address"));
+    assert!(!is_inside_popup(window, "Menu Hide this network"));
+    scroll_popup(window, -40.0);
+    assert!(is_inside_popup(window, "Menu Hide this network"));
+    assert!(!is_inside_popup(window, "Menu Copy address"));
+}
+
+#[gpui::test]
+fn a_long_filter_list_scrolls_the_highlighted_field_into_view(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    window.simulate_resize(size(px(900.0), px(160.0)));
+    shell.update_in(window, |view, drawn, view_context| {
+        view.open_filter(None, drawn, view_context);
+    });
+    window.run_until_parked();
+    assert!(!is_inside_popup(window, "Filter Seen before"));
+    window.simulate_keystrokes(&["down"; 6].join(" "));
+    window.run_until_parked();
+    assert!(is_inside_popup(window, "Highlighted Seen before"));
+    assert!(
+        is_inside_popup(window, "Field Search filters"),
+        "the field stays"
+    );
+}
+
+#[gpui::test]
+fn the_column_chooser_scrolls_under_its_buttons(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    window.simulate_resize(size(px(900.0), px(300.0)));
+    shell.update(window, Shell::open_columns);
+    window.run_until_parked();
+    assert!(!is_inside_popup(window, "Column Note Off"));
+    scroll_popup(window, -80.0);
+    assert!(is_inside_popup(window, "Column Note Off"));
 }

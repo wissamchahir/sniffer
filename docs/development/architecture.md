@@ -260,6 +260,7 @@ Every menu closes when the window loses focus, the picker, Filter and Columns am
 Each right-click menu is a `menu::Listing` that `Shell::listing` builds from the open layer, so the keys answer exactly the entries it draws.
 Every entry with a shortcut shows it, as the palette writes it, and pressing that shortcut while the menu is open picks the entry.
 In a sidebar row's menu, the entry that shows the row also takes that row's Go to page shortcut.
+A menu, the picker, Filter or Columns that is taller than the window scrolls its rows, while the field or the buttons above them stay, and the arrows keep the highlighted row of the picker and Filter in view.
 An open menu, a row's hover card and a button's tooltip follow a change between light and dark, because each reads the tokens that `Tokens::apply` last applied.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.

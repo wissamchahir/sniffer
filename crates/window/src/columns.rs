@@ -1,6 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::{Resize, Toward};
-use crate::menu::{Effect, Entry, Listing, Part};
+use crate::menu::{Effect, Entry, Listing, Part, Room};
 use crate::palette::Command;
 use crate::parts;
 use crate::peers::Column;
@@ -27,6 +27,7 @@ pub(crate) enum Pin {
 
 pub(crate) fn chooser(
     (places, hidden, columns): (PlaceColumns, &BTreeSet<Column>, &[Column]),
+    room: Room<'_>,
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
@@ -128,9 +129,13 @@ pub(crate) fn chooser(
         });
     div()
         .w(px(CHOOSER_WIDTH))
+        .max_h(room.height)
+        .flex()
+        .flex_col()
         .child(
             div()
                 .flex()
+                .flex_none()
                 .gap(px(tokens::GAP))
                 .p(px(tokens::GAP))
                 .border_b_1()
@@ -150,7 +155,7 @@ pub(crate) fn chooser(
                     ),
                 ),
         )
-        .child(div().py(px(tokens::FACT_INSET)).children(rows))
+        .child(room.list().py(px(tokens::FACT_INSET)).children(rows))
 }
 
 pub(crate) fn heading_menu(
