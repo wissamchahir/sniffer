@@ -80,6 +80,13 @@ fn each_system_writes_a_shortcut_its_own_way() {
         ]
     );
     assert_eq!(
+        [Keys::Back, Keys::Forward].map(shown),
+        [
+            ("\u{2325}\u{2318}[".to_owned(), "Alt+Left".to_owned()),
+            ("\u{2325}\u{2318}]".to_owned(), "Alt+Right".to_owned()),
+        ]
+    );
+    assert_eq!(
         (
             Keys::Pause.binding(System::Mac),
             Keys::Pause.binding(System::Windows)
@@ -100,6 +107,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         addresses: Addresses::Shown,
         lists: vec![Place::List("Friends".into())],
         settings: settings::commands(&Facts::default()),
+        ways: Vec::new(),
     };
     assert_eq!(
         commands(&offered(false), "capture"),
@@ -331,6 +339,9 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
                 "Increase Text Size",
                 "Decrease Text Size",
                 "Reset Text Size",
+                "-",
+                "Navigate Back",
+                "Navigate Forward",
             ],
         ),
     ]

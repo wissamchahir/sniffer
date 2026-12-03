@@ -33,6 +33,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod tokens;
+mod trail;
 mod transfer;
 mod wording;
 

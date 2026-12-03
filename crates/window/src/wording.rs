@@ -12,6 +12,7 @@ use crate::search::Query;
 use crate::settings::{Category, Key, Level, Lookup};
 use crate::sidebar::Place;
 use crate::tokens::Accent;
+use crate::trail::Way;
 use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind};
@@ -199,6 +200,8 @@ pub(crate) const MENU_ZOOM: &str = "Zoom Table";
 pub(crate) const MENU_LARGER: &str = "Increase Text Size";
 pub(crate) const MENU_SMALLER: &str = "Decrease Text Size";
 pub(crate) const MENU_RESET_TEXT: &str = "Reset Text Size";
+pub(crate) const MENU_BACK: &str = "Navigate Back";
+pub(crate) const MENU_FORWARD: &str = "Navigate Forward";
 
 pub(crate) const UNKNOWN: &str = "Unknown";
 pub(crate) const NO_LIST: &str = "No list";
@@ -1400,6 +1403,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::TextSize(Resize::Increase) => "Increase text size".to_owned(),
         Command::TextSize(Resize::Decrease) => "Decrease text size".to_owned(),
         Command::TextSize(Resize::Reset) => "Reset text size".to_owned(),
+        Command::Navigate(Way::Back) => "Navigate back".to_owned(),
+        Command::Navigate(Way::Forward) => "Navigate forward".to_owned(),
     }
 }
 
@@ -1427,7 +1432,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Addresses(_)
         | Command::Setting(_)
         | Command::Zoom
-        | Command::TextSize(_) => self::command(command),
+        | Command::TextSize(_)
+        | Command::Navigate(_) => self::command(command),
     }
 }
 

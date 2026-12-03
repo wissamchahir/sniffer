@@ -32,6 +32,8 @@ gpui::actions!(
         ZoomTable,
         IncreaseTextSize,
         DecreaseTextSize,
-        ResetTextSize
+        ResetTextSize,
+        NavigateBack,
+        NavigateForward
     ]
 );

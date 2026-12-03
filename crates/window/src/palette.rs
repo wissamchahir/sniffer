@@ -8,6 +8,7 @@ use crate::settings::{self, Category};
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
+use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
@@ -20,9 +21,9 @@ use strum::VariantArray as _;
 pub(crate) use action::{
     CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
     FilterPeers, FindPeer, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
-    ListPageDown, ListPageUp, ListPrevious, MoveDetails, PauseCapture, Quit, ResetTextSize,
-    ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture, ToggleCharts, ToggleSidebar,
-    ZoomTable,
+    ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
+    PauseCapture, Quit, ResetTextSize, ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture,
+    ToggleCharts, ToggleSidebar, ZoomTable,
 };
 pub(crate) use question::{Palette, Prompt, Row, Shown, Text};
 
@@ -157,6 +158,7 @@ pub(crate) enum Command {
     Setting(settings::Next),
     Zoom,
     TextSize(Resize),
+    Navigate(Way),
 }
 
 pub(crate) struct Offered<'shell> {
@@ -169,6 +171,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) addresses: Addresses,
     pub(crate) lists: Vec<Place>,
     pub(crate) settings: Vec<settings::Next>,
+    pub(crate) ways: Vec<Way>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +189,8 @@ pub(crate) enum Keys {
     Larger,
     Smaller,
     ResetText,
+    Back,
+    Forward,
 }
 
 impl Command {
@@ -207,6 +212,8 @@ impl Command {
             Self::TextSize(Resize::Increase) => Some(Keys::Larger),
             Self::TextSize(Resize::Decrease) => Some(Keys::Smaller),
             Self::TextSize(Resize::Reset) => Some(Keys::ResetText),
+            Self::Navigate(Way::Back) => Some(Keys::Back),
+            Self::Navigate(Way::Forward) => Some(Keys::Forward),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
             | Self::Columns
@@ -254,6 +261,10 @@ impl Keys {
             (Self::Smaller, System::Windows) => "ctrl--",
             (Self::ResetText, System::Mac) => "cmd-0",
             (Self::ResetText, System::Windows) => "ctrl-0",
+            (Self::Back, System::Mac) => "cmd-alt-[",
+            (Self::Back, System::Windows) => "alt-left",
+            (Self::Forward, System::Mac) => "cmd-alt-]",
+            (Self::Forward, System::Windows) => "alt-right",
         }
     }
 
@@ -347,6 +358,8 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(LARGER_AS_PLUS, IncreaseTextSize, None),
         KeyBinding::new(binding(Keys::Smaller), DecreaseTextSize, None),
         KeyBinding::new(binding(Keys::ResetText), ResetTextSize, None),
+        KeyBinding::new(binding(Keys::Back), NavigateBack, None),
+        KeyBinding::new(binding(Keys::Forward), NavigateForward, None),
     ]);
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
@@ -389,6 +402,9 @@ pub(crate) fn bind(app: &mut App) {
                 MenuItem::action(wording::MENU_LARGER, IncreaseTextSize),
                 MenuItem::action(wording::MENU_SMALLER, DecreaseTextSize),
                 MenuItem::action(wording::MENU_RESET_TEXT, ResetTextSize),
+                MenuItem::separator(),
+                MenuItem::action(wording::MENU_BACK, NavigateBack),
+                MenuItem::action(wording::MENU_FORWARD, NavigateForward),
             ]),
         ]);
     }
@@ -409,6 +425,8 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::TextSize(Resize::Increase),
         Command::TextSize(Resize::Decrease),
         Command::TextSize(Resize::Reset),
+        Command::Navigate(Way::Back),
+        Command::Navigate(Way::Forward),
     ]
     .iter()
     .filter_map(|command| {
@@ -450,6 +468,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::TextSize(Resize::Reset),
         ])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
+        .chain(offered.ways.iter().copied().map(Command::Navigate))
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([
             Command::DismissNotice,

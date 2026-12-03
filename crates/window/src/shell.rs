@@ -25,6 +25,7 @@ use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Appearance, Inks, Tokens};
+use crate::trail::{Trail, Visit, Way};
 use crate::transfer::{self, Format, Import, Preview};
 use crate::wording;
 use gpui::{
@@ -113,6 +114,7 @@ pub(crate) struct Shell {
     peer_chart_hover: Option<f32>,
     is_zoomed: bool,
     wheel_pixels: f32,
+    trail: Trail,
 }
 
 impl Shell {
@@ -279,6 +281,7 @@ impl Shell {
             peer_chart_hover: None,
             is_zoomed: false,
             wheel_pixels: 0.0,
+            trail: Trail::default(),
         };
         shell.tokens().apply(shell.appearance(), context);
         window.focus(&shell.focus, context);
@@ -315,6 +318,10 @@ impl Shell {
             addresses: self.choices.addresses,
             lists,
             settings: settings::commands(&self.facts()),
+            ways: [Way::Back, Way::Forward]
+                .into_iter()
+                .filter(|&way| self.trail.can_go(way))
+                .collect(),
         };
         palette::commands(&offered, &self.command_search.read(context).value())
     }
@@ -595,12 +602,34 @@ impl Shell {
             }
             Command::Setting(next) => self.change_setting(next.change, window, context),
             Command::Zoom => self.is_zoomed = !self.is_zoomed,
+            Command::Navigate(way) => self.navigate(way, window, context),
             Command::TextSize(resize) => {
                 let text = self.choices.text.after(resize);
                 self.change_setting(Change::TextSize(text), window, context);
             }
         }
         context.notify();
+    }
+
+    fn visit(&self) -> Visit {
+        Visit {
+            place: self.place.clone(),
+            peer: self.selected(),
+            filters: self.filters.clone(),
+        }
+    }
+
+    fn navigate(&mut self, way: Way, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(visit) = self.trail.go(way) else {
+            return;
+        };
+        self.overlay = None;
+        self.choose(visit.place, context);
+        self.filters = visit.filters;
+        match visit.peer {
+            Some(peer) => self.select(peer, window, context),
+            None => self.close_details(window, context),
+        }
     }
 
     fn run_first(
@@ -2367,6 +2396,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.width = f32::from(window.viewport_size().width);
+        self.trail.see(self.visit());
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
         let current = self.engine.view();
@@ -2756,6 +2786,20 @@ impl Render for Shell {
                 |shell, _: &palette::ResetTextSize, action_window, shell_context| {
                     let command = Command::TextSize(Resize::Reset);
                     shell.run(command, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::NavigateBack, action_window, shell_context| {
+                    shell.run(Command::Navigate(Way::Back), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::NavigateForward, action_window, shell_context| {
+                    shell.run(
+                        Command::Navigate(Way::Forward),
+                        action_window,
+                        shell_context,
+                    );
                 },
             ))
             .on_action(context.listener(

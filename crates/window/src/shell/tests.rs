@@ -18,6 +18,12 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+const FORWARD_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Navigate forward \u{2325}\u{2318}]"
+} else {
+    "Keys Navigate forward Alt+Right"
+};
+
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     open_on(app, engine_on(TestCapture::opened()))
 }
@@ -517,4 +523,49 @@ fn the_wheel_with_the_shortcut_key_changes_the_text_size_until_settings_turn_it_
     click(window, "Back");
     turn_wheel(window, held, 1.0);
     assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
+}
+
+#[gpui::test]
+fn back_and_forward_step_through_the_peers_and_pages_looked_at(app: &mut TestAppContext) {
+    let google = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let quad = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+    let (shell, window) = capturing(app, engine_on(hearing(&[google, quad])), 2);
+    let at = |shown: &mut VisualTestContext| {
+        shell.read_with(shown, |view, _| (view.place.clone(), view.selected()))
+    };
+    let press = |pressed: &mut VisualTestContext, keys: Keys| {
+        pressed.simulate_keystrokes(keys.binding(System::CURRENT));
+        pressed.run_until_parked();
+    };
+    click(window, "Address of 8.8.8.8: 8.8.8.8");
+    click(window, "Address of 9.9.9.9: 9.9.9.9");
+    click(window, "No direct link");
+    assert_eq!(at(window), (Place::NoDirectLink, Some(quad)));
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("navigate");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Navigate back"));
+    assert!(!is_drawn(window, "Command Navigate forward"));
+    window.simulate_keystrokes("escape");
+    press(window, Keys::Back);
+    assert_eq!(at(window), (Place::Everyone, Some(quad)));
+    assert!(is_drawn(window, "Close details"));
+    press(window, Keys::Back);
+    assert_eq!(at(window), (Place::Everyone, Some(google)));
+    press(window, Keys::Back);
+    assert_eq!(at(window), (Place::Everyone, None));
+    assert!(!is_drawn(window, "Close details"));
+    press(window, Keys::Back);
+    assert_eq!(at(window), (Place::Everyone, None));
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("navigate");
+    window.run_until_parked();
+    assert!(is_drawn(window, FORWARD_KEYS));
+    window.simulate_keystrokes("escape");
+    press(window, Keys::Forward);
+    press(window, Keys::Forward);
+    assert_eq!(at(window), (Place::Everyone, Some(quad)));
+    click(window, "Address of 8.8.8.8: 8.8.8.8");
+    press(window, Keys::Forward);
+    assert_eq!(at(window), (Place::Everyone, Some(google)));
 }
