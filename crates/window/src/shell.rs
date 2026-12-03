@@ -2185,6 +2185,7 @@ impl Render for Shell {
             facts: &facts,
             line_target: &self.line_target,
             appearance: self.appearance(),
+            icon_side,
         };
         let main_panel = div()
             .flex()

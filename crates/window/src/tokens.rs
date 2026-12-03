@@ -20,6 +20,7 @@ pub(crate) const BAR_HEIGHT: f32 = 44.0;
 pub(crate) const GAP: f32 = 8.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;
 pub(crate) const ITEM_HEIGHT: f32 = 28.0;
+pub(crate) const SWITCH_WIDTH: f32 = 72.0;
 pub(crate) const HEADING_HEIGHT: f32 = 26.0;
 pub(crate) const HEADING_INSET: f32 = 16.0;
 pub(crate) const HEADER_HEIGHT: f32 = 40.0;

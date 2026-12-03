@@ -505,3 +505,16 @@ fn find_in_settings_searches_the_settings(app: &mut TestAppContext) {
         Place::Settings
     );
 }
+
+#[gpui::test]
+fn a_switch_ticks_its_box_when_it_turns_on(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Table");
+    assert!(is_drawn(window, "Mark Show sources Off"));
+    assert!(!is_drawn(window, "Mark Show sources On"));
+    click(window, "Show sources Off");
+    assert!(is_drawn(window, "Mark Show sources On"));
+    assert!(!is_drawn(window, "Mark Show sources Off"));
+}

@@ -122,6 +122,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) facts: &'shell Facts,
     pub(crate) line_target: &'shell Entity<InputState>,
     pub(crate) appearance: Appearance,
+    pub(crate) icon_side: f32,
 }
 
 pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
@@ -687,7 +688,7 @@ fn control(
                 ElementId::NamedInteger("switch".into(), order),
                 &name,
                 *is_on,
-                tokens,
+                (tokens, shown.icon_side),
             )
             .on_click(context.listener(move |shell, _, window, shell_context| {
                 shell.change_setting(chosen.clone(), window, shell_context);
@@ -737,7 +738,7 @@ fn control(
                         ElementId::NamedInteger("rule".into(), id.0),
                         &name,
                         is_on,
-                        tokens,
+                        (tokens, shown.icon_side),
                     )
                     .on_click(context.listener(
                         move |shell, _, window, shell_context| {
@@ -772,9 +773,15 @@ fn value(name: &SharedString, text: &str, tokens: Tokens) -> Div {
         .child(text.to_owned())
 }
 
-fn switch(id: ElementId, name: &SharedString, is_on: bool, tokens: Tokens) -> Stateful<Div> {
+fn switch(
+    id: ElementId,
+    name: &SharedString,
+    is_on: bool,
+    (tokens, icon_side): (Tokens, f32),
+) -> Stateful<Div> {
     let state = wording::switch(is_on);
     let selector = format!("{name} {state}");
+    let mark = format!("Mark {name} {state}");
     div()
         .id(id)
         .debug_selector(|| selector)
@@ -785,14 +792,23 @@ fn switch(id: ElementId, name: &SharedString, is_on: bool, tokens: Tokens) -> St
         .flex()
         .flex_none()
         .items_center()
-        .justify_center()
-        .w(px(SWATCH_WIDTH))
+        .justify_end()
+        .gap(px(tokens::GAP))
+        .w(px(tokens::SWITCH_WIDTH))
         .h(px(tokens::ITEM_HEIGHT))
-        .border_1()
-        .border_color(if is_on { tokens.accent } else { tokens.rule })
         .cursor_pointer()
         .text_color(if is_on { tokens.text } else { tokens.muted })
-        .hover(move |style| style.bg(tokens.hover))
+        .hover(move |style| style.text_color(tokens.text))
         .focus_visible(move |style| style.bg(tokens.selected))
         .child(state)
+        .child(
+            div().debug_selector(|| mark).child(
+                (if is_on {
+                    Icon::Checked
+                } else {
+                    Icon::Unchecked
+                })
+                .draw(if is_on { tokens.accent } else { tokens.faint }, icon_side),
+            ),
+        )
 }
