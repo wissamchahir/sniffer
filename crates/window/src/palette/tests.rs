@@ -14,7 +14,7 @@ use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
-use sniffer_engine::storage::{Attention, Edit, ListName};
+use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::env::consts;
 use std::net::{IpAddr, Ipv4Addr};
@@ -143,8 +143,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         ways: Vec::new(),
         people: Vec::new(),
         row: Vec::new(),
-        list: None,
-        attention: Attention::default(),
+        arranging: Vec::new(),
     };
     assert_eq!(
         commands(&offered(false), Scope::Everything, "capture"),
@@ -259,8 +258,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         ways: Vec::new(),
         people: Vec::new(),
         row: Vec::new(),
-        list: None,
-        attention: Attention::default(),
+        arranging: Vec::new(),
     };
     let named = |query: &str| -> Vec<String> {
         commands(&offered, Scope::Everything, query)

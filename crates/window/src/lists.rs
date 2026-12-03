@@ -99,6 +99,42 @@ pub(crate) fn carry(
     }
 }
 
+pub(crate) fn rearranging(
+    list: &ListName,
+    (lists, held): (&[SavedList], Attention),
+) -> Vec<Arrange> {
+    let place = lists.iter().position(|saved| saved.name == *list);
+    let is_first = place == Some(0);
+    let is_last = place.is_some_and(|found| found.saturating_add(1) == lists.len());
+    [Arrange::Rename]
+        .into_iter()
+        .chain((!is_first).then_some(Arrange::MoveUp))
+        .chain((!is_last).then_some(Arrange::MoveDown))
+        .chain(Attend::offered(held).map(Arrange::Attend))
+        .chain([Arrange::Delete])
+        .collect()
+}
+
+pub(crate) fn arrangements(
+    list: &ListName,
+    (lists, held): (&[SavedList], Attention),
+) -> Vec<(ListName, Arrange)> {
+    let color = lists
+        .iter()
+        .find(|saved| saved.name == *list)
+        .map(|saved| saved.color);
+    rearranging(list, (lists, held))
+        .into_iter()
+        .chain(
+            ListColor::VARIANTS
+                .iter()
+                .filter(|&&swatch| color != Some(swatch))
+                .map(|&swatch| Arrange::Color(swatch)),
+        )
+        .map(|arrange| (list.clone(), arrange))
+        .collect()
+}
+
 pub(crate) fn arrange_menu(
     (list, position): (&ListName, Point<Pixels>),
     (lists, held): (&[SavedList], Attention),
@@ -107,10 +143,8 @@ pub(crate) fn arrange_menu(
     let color = place
         .and_then(|found| lists.get(found))
         .map(|saved| saved.color);
-    let is_first = place == Some(0);
-    let is_last = place.is_some_and(|found| found.saturating_add(1) == lists.len());
     let arranging = |choice: Arrange| Entry {
-        text: wording::arrange(choice).to_owned(),
+        text: wording::arrange(choice),
         keys: None,
         effect: Effect::Arrange(list.clone(), choice),
     };
@@ -122,12 +156,8 @@ pub(crate) fn arrange_menu(
             entry: arranging(Arrange::Color(swatch)),
         })
         .collect();
-    let parts = [Arrange::Rename]
+    let parts = rearranging(list, (lists, held))
         .into_iter()
-        .chain((!is_first).then_some(Arrange::MoveUp))
-        .chain((!is_last).then_some(Arrange::MoveDown))
-        .chain(Attend::offered(held).map(Arrange::Attend))
-        .chain([Arrange::Delete])
         .map(|choice| Part::Entry(arranging(choice)))
         .chain([Part::Swatches(swatches)])
         .collect();

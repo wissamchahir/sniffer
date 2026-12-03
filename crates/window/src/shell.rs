@@ -534,16 +534,15 @@ impl Shell {
             row: self
                 .selected()
                 .map_or_else(Vec::new, |address| self.choices(address)),
-            list: self
+            arranging: self
                 .engine
                 .lists()
                 .iter()
                 .find(|saved| self.place == Place::List(saved.name.text().to_owned().into()))
-                .map(|saved| saved.name.clone()),
-            attention: self
-                .place
-                .list_name()
-                .map_or_else(Default::default, |name| self.engine.attention_of(name)),
+                .map_or_default(|saved| {
+                    let held = self.engine.attention_of(saved.name.text());
+                    lists::arrangements(&saved.name, (self.engine.lists(), held))
+                }),
         };
         palette::commands(&offered, scope, &self.command_search.read(context).value())
     }
@@ -1092,10 +1091,7 @@ impl Shell {
                     self.choose_from_menu(Menu { address, position }, &choice, window, context);
                 }
             }
-            Command::DeleteList(list) => {
-                self.ask_delete(&list, palette::spot(self.width), window, context);
-            }
-            Command::Attend(list, attend) => self.attend(&list, attend, context),
+            Command::Arrange(list, arrange) => self.arrange(&list, arrange, window, context),
             Command::ChangeShortcut => self.ask_which_shortcut(window, context),
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
@@ -2094,7 +2090,7 @@ impl Shell {
         }
     }
 
-    pub(crate) fn attend(&self, list: &ListName, attend: Attend, context: &Context<'_, Self>) {
+    fn attend(&self, list: &ListName, attend: Attend, context: &Context<'_, Self>) {
         let edit = match attend {
             Attend::MarkSeen => Edit::MarkList {
                 list: list.clone(),
@@ -2742,8 +2738,11 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         let position = match &self.overlay {
-            Some(Overlay::Arrange(_, shown)) => *shown,
-            _ => Point::default(),
+            &Some(Overlay::Arrange(_, shown)) => {
+                self.overlay = None;
+                shown
+            }
+            _ => palette::spot(self.width),
         };
         let place = self
             .engine
@@ -2751,7 +2750,6 @@ impl Shell {
             .iter()
             .position(|saved| saved.name == *list)
             .unwrap_or_default();
-        self.overlay = None;
         let moved = |to: usize| Edit::MoveList {
             list: list.clone(),
             to,
@@ -4396,6 +4394,11 @@ impl Render for Shell {
                 ),
             })
         });
+        let context_of_window = if stops.is_empty() {
+            keymap::WINDOW_CONTEXT.to_owned()
+        } else {
+            format!("{} {}", keymap::WINDOW_CONTEXT, menu::CONTEXT)
+        };
         let (top, floating) = bar::placed(
             bar::bar(
                 &self.engine,
@@ -4419,14 +4422,7 @@ impl Render for Shell {
             }
         }
         div()
-            .key_context(
-                if self.stops(window).is_empty() {
-                    keymap::WINDOW_CONTEXT.to_owned()
-                } else {
-                    format!("{} {}", keymap::WINDOW_CONTEXT, menu::CONTEXT)
-                }
-                .as_str(),
-            )
+            .key_context(context_of_window.as_str())
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
             .on_action(context.listener(

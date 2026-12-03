@@ -138,7 +138,7 @@ fn renaming_a_list_keeps_its_people_and_its_open_view(app: &mut TestAppContext) 
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
     click(window, "Friends");
     right_click(window, "Friends");
-    click(window, "Menu Rename");
+    click(window, "Menu Rename list");
     assert!(is_drawn(window, "Title Rename list"));
     assert!(is_drawn(window, "Confirm Rename list"));
     name_list(&shell, window, " 2");
@@ -163,7 +163,7 @@ fn the_rename_question_refuses_a_taken_or_empty_name_and_escape_keeps_the_name(
         vec![listed(FRIEND.into(), "Friends"), listed(CREW, "Crew")],
     );
     right_click(window, "Friends");
-    click(window, "Menu Rename");
+    click(window, "Menu Rename list");
     window.simulate_keystrokes("secondary-a backspace");
     name_list(&shell, window, "Crew");
     assert!(is_drawn(
@@ -181,7 +181,7 @@ fn the_rename_question_refuses_a_taken_or_empty_name_and_escape_keeps_the_name(
     assert!(!is_drawn(window, "Field List name"));
     assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
     right_click(window, "Friends");
-    click(window, "Menu Rename");
+    click(window, "Menu Rename list");
     name_list(&shell, window, "");
     assert!(!is_drawn(window, "Field List name"));
     assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
@@ -197,18 +197,18 @@ fn a_list_menu_colors_and_moves_the_list(app: &mut TestAppContext) {
         vec![listed(FRIEND.into(), "Friends"), listed(CREW, "Crew")],
     );
     right_click(window, "Crew");
-    assert!(!is_drawn(window, "Menu Move down"));
+    assert!(!is_drawn(window, "Menu Move list down"));
     click(window, "Color Green");
     refresh(&shell, window);
     assert!(is_drawn(window, "Sidebar Crew green"));
     right_click(window, "Crew");
-    click(window, "Menu Move up");
+    click(window, "Menu Move list up");
     refresh(&shell, window);
     assert_eq!(list_names(&shell, window), ["Crew", "Friends"]);
     assert!(top(window, "Crew") < top(window, "Friends"));
     right_click(window, "Crew");
-    assert!(!is_drawn(window, "Menu Move up"));
-    click(window, "Menu Move down");
+    assert!(!is_drawn(window, "Menu Move list up"));
+    click(window, "Menu Move list down");
     refresh(&shell, window);
     assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
 }
@@ -545,6 +545,50 @@ fn an_empty_list_offers_no_add_from_session_without_a_session(app: &mut TestAppC
     assert!(!is_drawn(window, "Add from session"));
 }
 
+fn run_command(shell: &Entity<Shell>, window: &mut VisualTestContext, typed: &str) {
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    window.simulate_input(typed);
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(shell, window);
+}
+
+#[gpui::test]
+fn the_palette_moves_colors_and_renames_the_list_on_screen(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![listed(FRIEND.into(), "Crew"), listed(CREW, "Pals")],
+    );
+    click(window, "Crew");
+    run_command(&shell, window, "Move list down");
+    assert_eq!(list_names(&shell, window), ["Pals", "Crew"]);
+    run_command(&shell, window, "Move list up");
+    assert_eq!(list_names(&shell, window), ["Crew", "Pals"]);
+    run_command(&shell, window, "Set list color to Red");
+    assert!(is_drawn(window, "Sidebar Crew red"));
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    window.simulate_input("list up");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Command Move list up"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    run_command(&shell, window, "Rename list");
+    assert!(is_drawn(window, "Title Rename list"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Rename list\u{2026}"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    name_list(&shell, window, " 2");
+    assert_eq!(list_names(&shell, window), ["Crew 2", "Pals"]);
+}
+
 fn undo(shell: &Entity<Shell>, window: &mut VisualTestContext) {
     window.simulate_keystrokes(Keys::Undo.binding(System::CURRENT));
     window.run_until_parked();
@@ -659,7 +703,7 @@ fn undo_renames_a_list_back_then_does_nothing_once_no_step_is_left(app: &mut Tes
     click(window, "New list");
     name_list(&shell, window, "Crew");
     right_click(window, "Crew");
-    click(window, "Menu Rename");
+    click(window, "Menu Rename list");
     window.simulate_keystrokes("secondary-a backspace");
     name_list(&shell, window, "Mates");
     assert_eq!(list_names(&shell, window), ["Mates"]);

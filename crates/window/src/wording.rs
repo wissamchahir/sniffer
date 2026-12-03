@@ -714,14 +714,14 @@ pub(crate) fn empty_list(name: &str) -> String {
     format!("{name} is empty")
 }
 
-pub(crate) fn arrange(arrange: Arrange) -> &'static str {
+pub(crate) fn arrange(arrange: Arrange) -> String {
     match arrange {
-        Arrange::Rename => "Rename",
-        Arrange::Color(color) => list_color(color),
-        Arrange::MoveUp => "Move up",
-        Arrange::MoveDown => "Move down",
-        Arrange::Attend(attend) => self::attend(attend),
-        Arrange::Delete => DELETE_LIST,
+        Arrange::Rename => RENAME_LIST.to_owned(),
+        Arrange::Color(color) => list_color(color).to_owned(),
+        Arrange::MoveUp => "Move list up".to_owned(),
+        Arrange::MoveDown => "Move list down".to_owned(),
+        Arrange::Attend(attend) => self::attend(attend).to_owned(),
+        Arrange::Delete => DELETE_LIST.to_owned(),
     }
 }
 
@@ -1792,8 +1792,10 @@ pub(crate) fn command(command: &Command) -> String {
         Command::CopyDebug => "Copy debug info".to_owned(),
         Command::ChangeShortcut => CHANGE_SHORTCUT.to_owned(),
         Command::Row(chosen) => choice(chosen),
-        Command::DeleteList(_) => DELETE_LIST.to_owned(),
-        Command::Attend(_, attend) => self::attend(*attend).to_owned(),
+        Command::Arrange(_, Arrange::Color(color)) => {
+            format!("Set list color to {}", list_color(*color))
+        }
+        Command::Arrange(_, chosen) => arrange(*chosen),
         Command::Undo => MENU_UNDO.to_owned(),
     }
 }

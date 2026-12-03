@@ -259,8 +259,8 @@ fn dragging_a_list_onto_another_moves_it_there_and_escape_cancels(app: &mut Test
     refresh(&shell, window);
     assert_eq!(list_names(&shell, window), ["Avoid", "Crew", "Friends"]);
     right_click(window, "Crew");
-    assert!(is_drawn(window, "Menu Move up"));
-    assert!(is_drawn(window, "Menu Move down"));
+    assert!(is_drawn(window, "Menu Move list up"));
+    assert!(is_drawn(window, "Menu Move list down"));
 }
 
 fn double_click(window: &mut VisualTestContext, text: &'static str) {
