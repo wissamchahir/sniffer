@@ -41,7 +41,10 @@ pub(crate) enum Fact {
     Network,
     Organization,
     Type,
+    Version,
     Hostname,
+    Port,
+    Hops,
     Received,
     Sent,
     LastPacket,
@@ -60,7 +63,13 @@ impl Fact {
     fn section(self) -> Section {
         match self {
             Self::Country | Self::City => Section::Location,
-            Self::Network | Self::Organization | Self::Type | Self::Hostname => Section::Network,
+            Self::Network
+            | Self::Organization
+            | Self::Type
+            | Self::Version
+            | Self::Hostname
+            | Self::Port
+            | Self::Hops => Section::Network,
             Self::Received | Self::Sent | Self::LastPacket | Self::Stayed | Self::SeenBefore => {
                 Section::Traffic
             }
@@ -77,7 +86,13 @@ impl Fact {
     pub(crate) fn is_figures(self) -> bool {
         matches!(
             self,
-            Self::Hostname | Self::Received | Self::Sent | Self::LastPacket | Self::Stayed
+            Self::Hostname
+                | Self::Port
+                | Self::Hops
+                | Self::Received
+                | Self::Sent
+                | Self::LastPacket
+                | Self::Stayed
         )
     }
 }
@@ -128,10 +143,18 @@ impl Fields {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Evidence {
+    Looked(Source),
+    IpHeader,
+    UdpHeader,
+    HopLimit,
+}
+
 pub(crate) struct FactRow {
     pub(crate) fact: Fact,
     pub(crate) value: String,
-    pub(crate) source: Option<Source>,
+    pub(crate) source: Option<Evidence>,
 }
 
 pub(crate) struct Shown<'shell> {
@@ -156,13 +179,14 @@ pub(crate) fn facts(
     now: SystemTime,
     (has_city, addresses): (bool, Addresses),
 ) -> Vec<FactRow> {
-    let row = |fact: Fact, value: Option<String>, source: Option<Source>| {
+    let row = |fact: Fact, value: Option<String>, source: Option<Evidence>| {
         value.map(|known| FactRow {
             fact,
             value: known,
             source,
         })
     };
+    let looked = |source: Option<Source>| source.map(Evidence::Looked);
     let traffic = sighting.traffic;
     let city = sighting
         .place
@@ -177,23 +201,28 @@ pub(crate) fn facts(
                 .country
                 .as_ref()
                 .map(|country| country.name().unwrap_or(&country.code).to_owned()),
-            sighting.country_source,
+            looked(sighting.country_source),
         ),
-        row(Fact::City, city, sighting.place_source),
+        row(Fact::City, city, looked(sighting.place_source)),
         row(
             Fact::Network,
             sighting.network.as_ref().map(wording::network),
-            sighting.network_source,
+            looked(sighting.network_source),
         ),
         row(
             Fact::Organization,
             sighting.organization.as_deref().map(text::shown),
-            sighting.organization_source,
+            looked(sighting.organization_source),
         ),
         row(
             Fact::Type,
             Some(wording::ip_type(sighting.classification.ip_type()).to_owned()),
-            sighting.classification_source,
+            looked(sighting.classification_source),
+        ),
+        row(
+            Fact::Version,
+            Some(wording::version(sighting.address).to_owned()),
+            Some(Evidence::IpHeader),
         ),
         row(
             Fact::Hostname,
@@ -201,7 +230,17 @@ pub(crate) fn facts(
                 .hostname
                 .as_ref()
                 .map(|hostname| wording::hostname(hostname.name(), addresses)),
-            sighting.hostname_source,
+            looked(sighting.hostname_source),
+        ),
+        row(
+            Fact::Port,
+            traffic.map(|known| wording::port(known.remote_ports)),
+            Some(Evidence::UdpHeader),
+        ),
+        row(
+            Fact::Hops,
+            traffic.and_then(|known| known.hops).map(wording::hops),
+            Some(Evidence::HopLimit),
         ),
         row(
             Fact::Received,
@@ -412,7 +451,7 @@ fn fact(
     let source = row
         .source
         .filter(|_| sources == SourceLines::Shown)
-        .map(wording::source);
+        .map(wording::evidence);
     div()
         .flex()
         .gap(px(tokens::HEADER_INSET))

@@ -2,7 +2,7 @@ use crate::charts::Metric;
 use crate::choices::{
     Addresses, Animation, Charts, Details, FontRole, Resize, Rows, Sidebar, Theme, Toward,
 };
-use crate::details::{Fact, Section};
+use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
 use crate::first_run::{self, Check, Mark};
@@ -25,13 +25,14 @@ use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusa
 use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
+use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::{CompanyNetwork, IpType};
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
+use sniffer_engine::ports::PortTrail;
 use sniffer_engine::setting::PlaceColumn;
-use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
     Contents, Counts, EditError, EntryProblem, ExportFailure, ImportFailure, ImportMode,
     ImportReport, ListColor, Problem, SaveFailure, SavedListProblem, Section as Part, TextKind,
@@ -470,7 +471,10 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
         Fact::Network => "Network",
         Fact::Organization => "Organization",
         Fact::Type => "IP type",
+        Fact::Version => "IP version",
         Fact::Hostname => "Hostname",
+        Fact::Port => "Port",
+        Fact::Hops => "Hops",
         Fact::Received => "Received",
         Fact::Sent => "Sent",
         Fact::LastPacket => "Last packet",
@@ -486,8 +490,37 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
     }
 }
 
-pub(crate) fn source(source: Source) -> String {
-    format!("From {}, {}", source.origin, text::date(source.as_of))
+pub(crate) fn evidence(evidence: Evidence) -> String {
+    match evidence {
+        Evidence::Looked(source) => {
+            format!("From {}, {}", source.origin, text::date(source.as_of))
+        }
+        Evidence::IpHeader => "From the IP header".to_owned(),
+        Evidence::UdpHeader => "From the UDP header of the newest packet".to_owned(),
+        Evidence::HopLimit => "From the hop limit of received packets, against the nearest start value of 64, 128 or 255".to_owned(),
+    }
+}
+
+pub(crate) fn port(trail: PortTrail) -> String {
+    match trail.changes {
+        0 => format!("UDP {}", trail.last),
+        changes => format!("UDP {}, {}", trail.last, changed(changes)),
+    }
+}
+
+fn changed(changes: u32) -> String {
+    counted(
+        usize::try_from(changes).unwrap_or(usize::MAX),
+        "change",
+        "changes",
+    )
+}
+
+pub(crate) fn hops(trail: HopTrail) -> String {
+    match trail.changes {
+        0 => trail.hops().to_string(),
+        changes => format!("{}, {}", trail.hops(), changed(changes)),
+    }
 }
 
 pub(crate) fn network(network: &NetworkName) -> String {

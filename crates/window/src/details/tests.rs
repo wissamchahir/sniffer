@@ -1,9 +1,11 @@
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, refresh};
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use sniffer_engine::capture::Observation;
+use sniffer_engine::datagram::{Datagram, Direction, Header};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::source::built_at;
 use sniffer_engine::storage::PeerNotes;
-use sniffer_engine::testing::{Scratch, TestEngine};
+use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
 use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -44,6 +46,8 @@ fn selecting_a_row_shows_the_engines_facts_with_their_sources(app: &mut TestAppC
         "Section Network",
         "Details Network: Google LLC (AS15169)",
         "Details IP type: Hosting",
+        "Details IP version: IPv4",
+        "Details Port: UDP 3074",
         "Section Traffic",
         "Details Received: 100 B",
         "Details Sent: 100 B",
@@ -80,6 +84,11 @@ fn a_fact_shows_its_source_only_while_show_sources_is_on(app: &mut TestAppContex
     assert!(is_drawn(window, "Show sources On"));
     click(window, "Back");
     assert!(is_drawn(window, source), "{source} is drawn");
+    assert!(is_drawn(window, "Source IP version: From the IP header"));
+    assert!(is_drawn(
+        window,
+        "Source Port: From the UDP header of the newest packet"
+    ));
     let saved = shell.update(window, |view, _| {
         let choices = view
             .engine()
@@ -94,6 +103,38 @@ fn a_fact_shows_its_source_only_while_show_sources_is_on(app: &mut TestAppContex
     let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
     click(again, ROW);
     assert!(is_drawn(again, source), "{source} is drawn after a restart");
+}
+
+fn received_with_hop_limits(limits: &[u8]) -> TestCapture {
+    let sent = Observation::Datagram(Datagram::sample(RESOLVER));
+    let received = limits.iter().map(|&hop_limit| {
+        Observation::Datagram(Datagram {
+            direction: Direction::Received,
+            header: Some(Header {
+                hop_limit,
+                differentiated_services: 0,
+                congestion: 0,
+                fragmentation: None,
+            }),
+            ..Datagram::sample(RESOLVER)
+        })
+    });
+    let packets = [sent].into_iter().chain(received).collect();
+    TestCapture::with(vec![wi_fi()], Opening::Delivers(packets))
+}
+
+#[gpui::test]
+fn the_hops_come_from_the_hop_limit_of_received_packets(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(received_with_hop_limits(&[52])), 1);
+    click(window, ROW);
+    assert!(is_drawn(window, "Details Hops: 12"));
+}
+
+#[gpui::test]
+fn the_hops_count_each_change_of_route(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(received_with_hop_limits(&[52, 51])), 1);
+    click(window, ROW);
+    assert!(is_drawn(window, "Details Hops: 13, 1 change"));
 }
 
 #[gpui::test]
@@ -183,7 +224,10 @@ fn traffic_figures_and_the_hostname_read_in_figures_while_words_do_not() {
         Fact::Network,
         Fact::Organization,
         Fact::Type,
+        Fact::Version,
         Fact::Hostname,
+        Fact::Port,
+        Fact::Hops,
         Fact::Received,
         Fact::Sent,
         Fact::LastPacket,
@@ -202,6 +246,8 @@ fn traffic_figures_and_the_hostname_read_in_figures_while_words_do_not() {
         figures,
         [
             Fact::Hostname,
+            Fact::Port,
+            Fact::Hops,
             Fact::Received,
             Fact::Sent,
             Fact::LastPacket,
