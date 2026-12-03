@@ -666,7 +666,15 @@ fn control(
                             .cursor_pointer()
                             .hover(move |style| style.border_color(tokens.muted))
                             .focus_visible(move |style| style.border_color(tokens.accent))
-                            .child(div().size(px(SWATCH_DOT)).bg(sample.accent))
+                            .children([("solid", sample.solid), ("accent", sample.accent)].map(
+                                |(part, color)| {
+                                    let selector = format!("{accent_name} {part}");
+                                    div()
+                                        .debug_selector(|| selector)
+                                        .size(px(SWATCH_DOT))
+                                        .bg(color)
+                                },
+                            ))
                             .on_click(context.listener(move |shell, _, window, shell_context| {
                                 shell.change_setting(Change::Accent(accent), window, shell_context);
                             }))

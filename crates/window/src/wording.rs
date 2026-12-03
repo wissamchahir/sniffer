@@ -108,7 +108,8 @@ pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
     "Sets a light or dark theme. System matches the system\u{2019}s theme.";
 pub(crate) const COLOR: &str = "Color";
-pub(crate) const COLOR_DOES: &str = "Sets the color that marks the selected row and joined peers.";
+pub(crate) const COLOR_DOES: &str =
+    "Sets the color of selected items, joined peers and the Start button.";
 pub(crate) const SIDEBAR: &str = "Sidebar";
 pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages beside the table.";
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";

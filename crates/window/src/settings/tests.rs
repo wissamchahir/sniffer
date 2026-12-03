@@ -83,6 +83,10 @@ fn settings_open_on_appearance_and_go_back_to_the_peers(app: &mut TestAppContext
         "Sets a light or dark theme. System matches the system\u{2019}s theme."
     ));
     assert!(is_drawn(window, "Color Ultramarine"));
+    assert!(
+        is_drawn(window, "Ultramarine solid") && is_drawn(window, "Ultramarine accent"),
+        "a swatch shows its solid and accent colors"
+    );
     assert!(!is_drawn(window, "Everyone"));
     click(window, "Capture");
     assert!(is_drawn(window, "Title Capture"));
