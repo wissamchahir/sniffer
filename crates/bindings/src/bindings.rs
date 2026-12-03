@@ -607,6 +607,16 @@ pub unsafe fn SizeofResource(hmodule: Option<HMODULE>, hresinfo: HRSRC) -> u32 {
     unsafe { SizeofResource(hmodule.unwrap_or(core::mem::zeroed()) as _, hresinfo) }
 }
 #[inline]
+pub unsafe fn SystemParametersInfoW(
+    uiaction: u32,
+    uiparam: u32,
+    pvparam: *mut core::ffi::c_void,
+    fwinini: u32,
+) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn SystemParametersInfoW(uiaction : u32, uiparam : u32, pvparam : *mut core::ffi::c_void, fwinini : u32) -> windows_core::BOOL);
+    unsafe { SystemParametersInfoW(uiaction, uiparam, pvparam as _, fwinini) }
+}
+#[inline]
 pub unsafe fn Thread32First(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn Thread32First(hsnapshot : HANDLE, lpte : *mut THREADENTRY32) -> windows_core::BOOL);
     unsafe { Thread32First(hsnapshot, lpte as _) }
@@ -4249,6 +4259,7 @@ pub struct SOCKET_ADDRESS {
     pub lpSockaddr: LPSOCKADDR,
     pub iSockaddrLength: i32,
 }
+pub const SPI_GETCLIENTAREAANIMATION: i32 = 4162;
 pub const STD_OUTPUT_HANDLE: u32 = 4294967285;
 pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub const TH32CS_SNAPTHREAD: i32 = 4;

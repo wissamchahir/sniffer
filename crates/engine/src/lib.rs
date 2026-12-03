@@ -14,6 +14,7 @@ mod clock;
 mod connectivity;
 pub mod datagram;
 pub mod devices;
+pub mod effects;
 pub mod export;
 pub mod folders;
 #[cfg(feature = "fuzzing")]
