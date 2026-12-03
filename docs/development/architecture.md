@@ -183,7 +183,8 @@ Developer holds the Developer mode switch, and Port mirroring, the setting that 
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
-Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address`.
+Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy row copies, through `wording::address`.
+Copy address still copies the real address, because its text goes only to the clipboard.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
 A search looks through each category's name and each setting's name, description and synonyms, and every word must match.

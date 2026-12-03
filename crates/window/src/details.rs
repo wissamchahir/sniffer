@@ -269,7 +269,7 @@ pub(crate) fn details(
 ) -> Div {
     let address = wording::address(shown.address, shown.addresses);
     let copied = address.clone();
-    let copy_text = address.clone();
+    let copy_text = shown.address.to_string();
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
         facts(sighting, shown.now, (shown.has_city, shown.addresses))
     });

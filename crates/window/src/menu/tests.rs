@@ -253,6 +253,25 @@ fn copy_row_copies_the_cells_of_each_selected_row_in_table_order(app: &mut TestA
 }
 
 #[gpui::test]
+fn copy_address_in_the_menu_copies_the_real_address_while_hide_addresses_is_on(
+    app: &mut TestAppContext,
+) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let row: &'static str = format!("Address of 8.8.8.8: {covered}").leak();
+    right_click(window, row);
+    click(window, "Menu Copy address");
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("8.8.8.8".to_owned())
+    );
+    assert!(is_drawn(window, row));
+}
+
+#[gpui::test]
 fn copy_row_covers_the_address_while_hide_addresses_is_on(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     click(window, "Settings");

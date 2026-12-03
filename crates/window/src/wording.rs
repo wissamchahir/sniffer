@@ -129,8 +129,7 @@ pub(crate) const RESET_LAYOUT_DOES: &str =
 pub(crate) const SHOW_SOURCES: &str = "Show sources";
 pub(crate) const SHOW_SOURCES_DOES: &str = "Shows where each value in the details came from.";
 pub(crate) const HIDE_ADDRESSES: &str = "Hide addresses";
-pub(crate) const HIDE_ADDRESSES_DOES: &str =
-    "Covers every peer address and hostname, such as while you share your screen.";
+pub(crate) const HIDE_ADDRESSES_DOES: &str = "Covers every peer address and hostname on screen, such as while you share your screen. Copy address still copies the real address.";
 const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
 const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";

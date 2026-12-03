@@ -289,7 +289,9 @@ fn reset_layout_returns_the_sidebar_details_and_charts_to_their_defaults(app: &m
 }
 
 #[gpui::test]
-fn hide_addresses_covers_the_table_the_details_saved_people_and_copies(app: &mut TestAppContext) {
+fn hide_addresses_covers_the_table_the_details_and_saved_people_but_copies_the_real_address(
+    app: &mut TestAppContext,
+) {
     const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
@@ -307,7 +309,7 @@ fn hide_addresses_covers_the_table_the_details_saved_people_and_copies(app: &mut
     click(window, "Copy address");
     assert_eq!(
         window.read_from_clipboard().and_then(|item| item.text()),
-        Some(COVERED.to_owned())
+        Some("8.8.8.8".to_owned())
     );
     click(window, "All saved");
     assert!(is_drawn(window, covered_row));

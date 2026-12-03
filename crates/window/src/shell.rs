@@ -569,8 +569,7 @@ impl Shell {
             }
             Command::Copy => {
                 if let Some(address) = self.selected() {
-                    let shown = wording::address(address, self.choices.addresses);
-                    context.write_to_clipboard(ClipboardItem::new_string(shown));
+                    context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
                 }
             }
             Command::DismissNotice => {
@@ -1689,8 +1688,7 @@ impl Shell {
         window.focus(&self.focus, context);
         match choice {
             Choice::Copy => {
-                let shown = wording::address(address, self.choices.addresses);
-                context.write_to_clipboard(ClipboardItem::new_string(shown));
+                context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
             }
             Choice::Label => self.fields.label.update(context, |input, input_context| {
                 input.focus(window, input_context);
