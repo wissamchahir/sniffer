@@ -13,8 +13,9 @@ use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem, Modifiers,
-    MouseButton, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem,
+    Modifiers, MouseButton, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*,
+    px,
 };
 use gpui_component::input::{Input, InputState};
 use std::net::IpAddr;
@@ -22,8 +23,9 @@ use strum::VariantArray as _;
 
 pub(crate) use action::{
     CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
-    FilterPeers, FindPeer, GoTo, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
-    ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
+    FilterPeers, FindPeer, GoTo, GoToPage1, GoToPage2, GoToPage3, GoToPage4, GoToPage5, GoToPage6,
+    GoToPage7, GoToPage8, GoToPage9, ImportNotebook, IncreaseTextSize, ListFirst, ListLast,
+    ListNext, ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
     PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
     ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
 };
@@ -170,6 +172,69 @@ pub(crate) enum Command {
     RevealTitleBar,
     Peer(Person),
     GoTo,
+    GoToPage(PageNumber),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
+pub(crate) enum PageNumber {
+    One,
+    Two,
+    Three,
+    Four,
+    Five,
+    Six,
+    Seven,
+    Eight,
+    Nine,
+}
+
+impl PageNumber {
+    pub(crate) fn number(self) -> u8 {
+        match self {
+            Self::One => 1,
+            Self::Two => 2,
+            Self::Three => 3,
+            Self::Four => 4,
+            Self::Five => 5,
+            Self::Six => 6,
+            Self::Seven => 7,
+            Self::Eight => 8,
+            Self::Nine => 9,
+        }
+    }
+
+    pub(crate) fn place(self, lists: impl IntoIterator<Item = Place>) -> Option<Place> {
+        Place::in_order(lists).nth(usize::from(self.number().saturating_sub(1)))
+    }
+
+    fn keys(self) -> (&'static str, &'static str) {
+        match self {
+            Self::One => ("cmd-1", "ctrl-1"),
+            Self::Two => ("cmd-2", "ctrl-2"),
+            Self::Three => ("cmd-3", "ctrl-3"),
+            Self::Four => ("cmd-4", "ctrl-4"),
+            Self::Five => ("cmd-5", "ctrl-5"),
+            Self::Six => ("cmd-6", "ctrl-6"),
+            Self::Seven => ("cmd-7", "ctrl-7"),
+            Self::Eight => ("cmd-8", "ctrl-8"),
+            Self::Nine => ("cmd-9", "ctrl-9"),
+        }
+    }
+
+    fn binding(self) -> KeyBinding {
+        let keys = Keys::Page(self).binding(System::CURRENT);
+        match self {
+            Self::One => KeyBinding::new(keys, GoToPage1, None),
+            Self::Two => KeyBinding::new(keys, GoToPage2, None),
+            Self::Three => KeyBinding::new(keys, GoToPage3, None),
+            Self::Four => KeyBinding::new(keys, GoToPage4, None),
+            Self::Five => KeyBinding::new(keys, GoToPage5, None),
+            Self::Six => KeyBinding::new(keys, GoToPage6, None),
+            Self::Seven => KeyBinding::new(keys, GoToPage7, None),
+            Self::Eight => KeyBinding::new(keys, GoToPage8, None),
+            Self::Nine => KeyBinding::new(keys, GoToPage9, None),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +366,7 @@ pub(crate) enum Keys {
     Forward,
     Reveal,
     GoTo,
+    Page(PageNumber),
 }
 
 impl Command {
@@ -336,7 +402,8 @@ impl Command {
             | Self::OpenFirstRun
             | Self::CheckCaptureSetup
             | Self::RevealTitleBar
-            | Self::GoTo => Group::Commands,
+            | Self::GoTo
+            | Self::GoToPage(_) => Group::Commands,
         }
     }
 
@@ -374,6 +441,7 @@ impl Command {
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::RevealTitleBar => Some(Keys::Reveal),
             Self::GoTo => Some(Keys::GoTo),
+            Self::GoToPage(page) => Some(Keys::Page(*page)),
             Self::ClearFilters
             | Self::Columns
             | Self::Source
@@ -434,6 +502,8 @@ impl Keys {
             (Self::Reveal, System::Windows) => "ctrl-shift-t",
             (Self::GoTo, System::Mac) => "cmd-k",
             (Self::GoTo, System::Windows) => "ctrl-k",
+            (Self::Page(page), System::Mac) => page.keys().0,
+            (Self::Page(page), System::Windows) => page.keys().1,
         }
     }
 
@@ -501,6 +571,32 @@ fn written(binding: &str, system: System) -> String {
     modifiers.chain([key.as_str()]).collect()
 }
 
+pub(crate) fn listen_for_pages(root: Div, context: &Context<'_, Shell>) -> Div {
+    fn heard<A>(root: Div, page: PageNumber, context: &Context<'_, Shell>) -> Div
+    where
+        A: gpui::Action,
+    {
+        root.on_action(
+            context.listener(move |shell, _: &A, window, shell_context| {
+                shell.run(Command::GoToPage(page), window, shell_context);
+            }),
+        )
+    }
+    PageNumber::VARIANTS
+        .iter()
+        .fold(root, |heard_so_far, &page| match page {
+            PageNumber::One => heard::<GoToPage1>(heard_so_far, page, context),
+            PageNumber::Two => heard::<GoToPage2>(heard_so_far, page, context),
+            PageNumber::Three => heard::<GoToPage3>(heard_so_far, page, context),
+            PageNumber::Four => heard::<GoToPage4>(heard_so_far, page, context),
+            PageNumber::Five => heard::<GoToPage5>(heard_so_far, page, context),
+            PageNumber::Six => heard::<GoToPage6>(heard_so_far, page, context),
+            PageNumber::Seven => heard::<GoToPage7>(heard_so_far, page, context),
+            PageNumber::Eight => heard::<GoToPage8>(heard_so_far, page, context),
+            PageNumber::Nine => heard::<GoToPage9>(heard_so_far, page, context),
+        })
+}
+
 pub(crate) fn placeholder(shown: &Shown) -> SharedString {
     match shown {
         Shown::Commands(Scope::Everything) => wording::SEARCH_COMMANDS.into(),
@@ -542,6 +638,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Forward), NavigateForward, None),
         KeyBinding::new(binding(Keys::Reveal), RevealTitleBar, None),
     ]);
+    app.bind_keys(PageNumber::VARIANTS.iter().map(|page| page.binding()));
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
             .iter()
@@ -613,6 +710,9 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Navigate(Way::Forward),
         Command::RevealTitleBar,
     ]
+    .into_iter()
+    .chain(PageNumber::VARIANTS.iter().copied().map(Command::GoToPage))
+    .collect::<Vec<_>>()
     .iter()
     .filter_map(|command| {
         let keys = command.keys()?;
@@ -622,18 +722,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
 }
 
 pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<Command> {
-    let places = [
-        Place::Everyone,
-        Place::Joined,
-        Place::Left,
-        Place::NoDirectLink,
-        Place::Services,
-        Place::Hidden,
-        Place::AllSaved,
-    ]
-    .into_iter()
-    .chain(offered.lists.iter().cloned())
-    .chain([Place::History, Place::Devices, Place::Settings]);
+    let places = Place::in_order(offered.lists.iter().cloned());
     let people = offered.people.iter().cloned().map(Command::Peer);
     if scope == Scope::GoTo {
         return ranked(places.map(Command::Show).chain(people), query);
@@ -676,6 +765,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
             Command::NewList,
         ])
         .chain(places.map(Command::Show))
+        .chain(PageNumber::VARIANTS.iter().copied().map(Command::GoToPage))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
         .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))

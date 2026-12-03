@@ -36,6 +36,15 @@ gpui::actions!(
         NavigateBack,
         NavigateForward,
         RevealTitleBar,
-        GoTo
+        GoTo,
+        GoToPage1,
+        GoToPage2,
+        GoToPage3,
+        GoToPage4,
+        GoToPage5,
+        GoToPage6,
+        GoToPage7,
+        GoToPage8,
+        GoToPage9
     ]
 );

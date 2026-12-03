@@ -54,6 +54,15 @@ impl Place {
         }
     }
 
+    pub(crate) fn in_order(lists: impl IntoIterator<Item = Self>) -> impl Iterator<Item = Self> {
+        Self::SESSION
+            .into_iter()
+            .chain([Self::AllSaved])
+            .chain(lists)
+            .chain(Self::BROWSE)
+            .chain([Self::Settings])
+    }
+
     pub(crate) fn in_session(sighting: &Sighting, status: Status) -> Option<Self> {
         Self::SESSION
             .into_iter()

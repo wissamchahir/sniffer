@@ -1,4 +1,4 @@
-use super::{Command, Keys, Offered, Scope, Step, System, commands, rows_height};
+use super::{Command, Keys, Offered, PageNumber, Scope, Step, System, commands, rows_height};
 use crate::choices::{Addresses, Bar, Charts, Details, OwnAddresses, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
@@ -11,6 +11,7 @@ use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -37,6 +38,12 @@ const GO_TO_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Go to\u{2026} \u{2318}K"
 } else {
     "Keys Go to\u{2026} Ctrl+K"
+};
+
+const PAGE_ONE_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Go to page 1 \u{2318}1"
+} else {
+    "Keys Go to page 1 Ctrl+1"
 };
 
 const TO_THE_END: &str = if cfg!(target_os = "macos") {
@@ -760,4 +767,48 @@ fn go_to_in_the_palette_is_a_step_that_escape_leaves(app: &mut TestAppContext) {
         window,
         "Field Search commands, settings, pages, lists and peers"
     ));
+}
+
+#[gpui::test]
+fn the_number_keys_go_to_the_pages_in_sidebar_order(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let place =
+        |shown: &mut VisualTestContext| shell.read_with(shown, |view, _| view.place().clone());
+    press(window, Keys::Page(PageNumber::Three));
+    assert_eq!(place(window), Place::Left);
+    press(window, Keys::Page(PageNumber::Eight));
+    assert_eq!(place(window), Place::History);
+    save(
+        &shell,
+        window,
+        vec![Edit::MakeList(
+            ListName::parse("Friends").expect("a list name"),
+        )],
+    );
+    press(window, Keys::Page(PageNumber::Eight));
+    assert_eq!(place(window), Place::List("Friends".into()));
+    press(window, Keys::Page(PageNumber::Nine));
+    assert_eq!(place(window), Place::History);
+    press(window, Keys::Palette);
+    window.simulate_input("page 1");
+    window.run_until_parked();
+    assert!(is_drawn(window, PAGE_ONE_KEYS));
+    key(window, "enter");
+    assert_eq!(place(window), Place::Everyone);
+}
+
+#[test]
+fn each_system_writes_the_page_keys_its_own_way() {
+    let shown = |page| {
+        let keys = Keys::Page(page);
+        (keys.shown(System::Mac), keys.shown(System::Windows))
+    };
+    assert_eq!(
+        [PageNumber::One, PageNumber::Nine].map(shown),
+        [
+            ("\u{2318}1".to_owned(), "Ctrl+1".to_owned()),
+            ("\u{2318}9".to_owned(), "Ctrl+9".to_owned()),
+        ]
+    );
 }

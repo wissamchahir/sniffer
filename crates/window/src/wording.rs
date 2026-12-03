@@ -1664,6 +1664,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::RevealTitleBar => REVEAL_TITLE_BAR.to_owned(),
         Command::Peer(person) => person.title().to_string(),
         Command::GoTo => "Go to".to_owned(),
+        Command::GoToPage(page) => format!("Go to page {}", page.number()),
     }
 }
 
@@ -1700,7 +1701,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::CheckCaptureSetup
         | Command::RevealTitleBar
         | Command::Peer(_)
-        | Command::GoTo => self::command(command),
+        | Command::GoTo
+        | Command::GoToPage(_) => self::command(command),
     }
 }
 

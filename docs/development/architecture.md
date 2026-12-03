@@ -192,6 +192,7 @@ Its right side shows where the peer is: Here now, Joined, Left, No direct link, 
 Enter on a peer row selects the peer, on the session page that holds it, or on All saved when the peer isn't in the session.
 Go to…, on Command or Ctrl with K and in the palette, shows the palette as `Scope::GoTo`: the pages and lists in sidebar order, then every peer, with "Search peers, lists and pages" in the field.
 The same key closes it, and from the palette it's a step that Escape leaves.
+Go to page 1 to Go to page 9, on Command or Ctrl with 1 to 9, open the page at that place in the sidebar, counted from Everyone through the lists to History, Devices and Settings by `Place::in_order`.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.

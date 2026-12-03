@@ -370,14 +370,17 @@ impl Shell {
         })
     }
 
-    pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
-        let controls = self.offered();
-        let lists = self
-            .engine
+    fn list_places(&self) -> Vec<Place> {
+        self.engine
             .lists()
             .iter()
             .map(|list| Place::List(SharedString::from(list.name.text().to_owned())))
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
+        let controls = self.offered();
+        let lists = self.list_places();
         let offered = Offered {
             controls: &controls,
             has_selection: self.selected.is_some(),
@@ -842,6 +845,11 @@ impl Shell {
         match command {
             Command::Palette => self.open_palette(Scope::Everything, window, context),
             Command::GoTo => self.ask(palette::Shown::Commands(Scope::GoTo), window, context),
+            Command::GoToPage(page) => {
+                if let Some(place) = page.place(self.list_places()) {
+                    self.choose(place, context);
+                }
+            }
             Command::Capture(control) => self.act(control, context),
             Command::Find => self.find(window, context),
             Command::Filter => {
@@ -3479,7 +3487,7 @@ impl Render for Shell {
                 self.is_native_bar_shown = Some(is_shown);
             }
         }
-        div()
+        palette::listen_for_pages(div(), context)
             .key_context(palette::WINDOW_CONTEXT)
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
