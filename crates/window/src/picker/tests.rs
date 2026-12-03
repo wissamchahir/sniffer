@@ -73,6 +73,24 @@ fn the_picker_lists_the_devices_and_the_adapters_with_the_automatic_one_chosen(
 }
 
 #[gpui::test]
+fn change_adapter_in_the_palette_opens_the_picker(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine(&scratch));
+    window.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-p"
+    } else {
+        "ctrl-shift-p"
+    });
+    window.simulate_input("change adapter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Change adapter\u{2026}"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Heading Adapter"));
+    assert!(is_drawn(window, "Automatic Chosen"));
+}
+
+#[gpui::test]
 fn choosing_an_adapter_and_a_device_tells_the_capture_and_saves_both(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine(&scratch));

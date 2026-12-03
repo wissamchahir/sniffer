@@ -196,6 +196,8 @@ pub(crate) const COUNTS_EVERY_DEVICE: &str = "Counts every device";
 pub(crate) const NO_ADAPTER: &str = "No adapter";
 pub(crate) const AUTOMATIC: &str = "Automatic";
 pub(crate) const NO_AUTOMATIC_ADAPTER: &str = "Finds no adapter to pick";
+pub(crate) const CHANGE_ADAPTER: &str = "Change adapter\u{2026}";
+const CHANGE_ADAPTER_SYNONYMS: &str = "choose adapter and device source";
 pub(crate) const ADAPTER_AND_DEVICE: &str = "Adapter and device";
 pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
     "Sets the adapter that the next capture opens and the device whose packets count.";
@@ -967,6 +969,11 @@ pub(crate) fn searched(command: &Command) -> Vec<String> {
             .collect()
     } else if let Command::Peer(person) = command {
         person.searched()
+    } else if *command == Command::Source {
+        vec![
+            CHANGE_ADAPTER.to_owned(),
+            CHANGE_ADAPTER_SYNONYMS.to_owned(),
+        ]
     } else {
         vec![self::command(command)]
     }
@@ -1682,7 +1689,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Columns => CHOOSE_COLUMNS.to_owned(),
         Command::Copy => COPY_ADDRESS.to_owned(),
         Command::DismissNotice => "Dismiss notice".to_owned(),
-        Command::Source => "Choose adapter and device".to_owned(),
+        Command::Source => CHANGE_ADAPTER.to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
         Command::Export => EXPORT_TITLE.to_owned(),
         Command::ExportTable(format) => export_table(*format).to_owned(),

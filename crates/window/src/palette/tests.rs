@@ -201,6 +201,8 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         ["Developer settings", "Turn on Developer mode"]
     );
     assert_eq!(named("reset layout"), ["Reset layout"]);
+    assert_eq!(named("change adapter"), ["Change adapter\u{2026}"]);
+    assert_eq!(named("adapter and device"), ["Change adapter\u{2026}"]);
     assert_eq!(named("title bar"), ["Set Title bar to Show on hover"]);
     assert_eq!(named("toolbar"), ["Set Title bar to Show on hover"]);
     let hidden = Offered {
