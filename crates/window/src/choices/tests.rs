@@ -1,6 +1,7 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Details, Developer, Order, Resize, Rows, Sidebar,
-    SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
+    Addresses, Charts, Choice as _, Choices, Details, Developer, Order, OwnAddresses, Resize, Rows,
+    Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
+    hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -35,6 +36,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         charts: Charts::Shown,
         sources: SourceLines::Hidden,
         addresses: Addresses::Shown,
+        own_addresses: OwnAddresses::Shown,
         developer: Developer::Off,
         hidden: hidden_at_first(),
         widths: Widths::default(),
@@ -52,6 +54,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("charts", "hidden"),
             ("sources", "shown"),
             ("addresses", "hidden"),
+            ("own-addresses", "hidden"),
             ("developer", "on"),
             ("wheel-text-size", "off")
         ])),
@@ -64,6 +67,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             charts: Charts::Hidden,
             sources: SourceLines::Shown,
             addresses: Addresses::Hidden,
+            own_addresses: OwnAddresses::Hidden,
             developer: Developer::On,
             wheel: WheelText::Off,
             ..first.clone()
@@ -242,4 +246,22 @@ fn nudging_swaps_a_column_with_its_neighbour_and_stops_at_either_end() {
     assert_eq!(order.columns().get(1), Some(&start));
     order.nudge(start, Toward::Start);
     assert_eq!(order.columns(), first.as_slice());
+}
+
+#[test]
+fn own_addresses_are_covered_only_while_hide_addresses_is_on_too() {
+    let cases = [
+        (Addresses::Shown, OwnAddresses::Shown, Addresses::Shown),
+        (Addresses::Shown, OwnAddresses::Hidden, Addresses::Shown),
+        (Addresses::Hidden, OwnAddresses::Shown, Addresses::Shown),
+        (Addresses::Hidden, OwnAddresses::Hidden, Addresses::Hidden),
+    ];
+    for (addresses, own_addresses, own) in cases {
+        let choices = Choices {
+            addresses,
+            own_addresses,
+            ..Choices::default()
+        };
+        assert_eq!(choices.own(), own, "{addresses:?} {own_addresses:?}");
+    }
 }

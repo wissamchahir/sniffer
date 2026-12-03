@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Charts, Choices, Details, Developer, Rows, Sidebar, SourceLines, TextSize, Theme,
-    WheelText,
+    Addresses, Charts, Choices, Details, Developer, OwnAddresses, Rows, Sidebar, SourceLines,
+    TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -101,6 +101,7 @@ pub(crate) enum Key {
     Columns,
     Sources,
     Addresses,
+    OwnAddresses,
     Place(PlaceColumn),
     Source,
     Lookups,
@@ -133,6 +134,7 @@ impl Key {
             | Self::WheelText
             | Self::Columns
             | Self::Addresses
+            | Self::OwnAddresses
             | Self::Place(_)
             | Self::Source
             | Self::Lookups
@@ -151,7 +153,9 @@ impl Key {
 
     pub(crate) fn category(self) -> Category {
         match self {
-            Self::Source | Self::Lookups | Self::Addresses => Category::General,
+            Self::Source | Self::Lookups | Self::Addresses | Self::OwnAddresses => {
+                Category::General
+            }
             Self::Theme | Self::Color => Category::Appearance,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
@@ -196,6 +200,7 @@ pub(crate) enum Change {
     LineTarget(IpAddr),
     Sources(SourceLines),
     Addresses(Addresses),
+    OwnAddresses(OwnAddresses),
     Developer(Developer),
     Lookups(bool),
     Place(PlaceColumn, bool),
@@ -349,6 +354,19 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 Change::Addresses(choices.addresses.other()),
             ),
         ),
+    ];
+    if choices.addresses == Addresses::Hidden {
+        all.push(entry(
+            Key::OwnAddresses,
+            wording::HIDE_OWN_ADDRESSES,
+            wording::HIDE_OWN_ADDRESSES_DOES,
+            Control::Switch(
+                choices.own_addresses == OwnAddresses::Hidden,
+                Change::OwnAddresses(choices.own_addresses.other()),
+            ),
+        ));
+    }
+    all.extend([
         entry(
             Key::Theme,
             wording::THEME,
@@ -415,7 +433,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 Change::Sources(choices.sources.other()),
             ),
         ),
-    ];
+    ]);
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {
         let is_shown = facts.places.is_shown(column);
         entry(
@@ -607,6 +625,10 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Addresses => differs(
             choices.addresses != first.addresses,
             Change::Addresses(first.addresses),
+        ),
+        Key::OwnAddresses => differs(
+            choices.own_addresses != first.own_addresses,
+            Change::OwnAddresses(first.own_addresses),
         ),
         Key::Place(column) => {
             let is_shown = PlaceColumns::default().is_shown(column);

@@ -1,5 +1,5 @@
 use super::{Command, Keys, Offered, Step, System, commands, rows_height};
-use crate::choices::{Addresses, Charts, Details, Sidebar};
+use crate::choices::{Addresses, Charts, Details, OwnAddresses, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
@@ -188,6 +188,38 @@ fn every_setting_is_a_command_where_a_switch_flips_and_a_choice_steps(app: &mut 
         assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
         assert!(!sniffer.is_lookups_enabled());
     });
+}
+
+#[gpui::test]
+fn hide_my_own_addresses_too_is_a_command_only_while_hide_addresses_is_on(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    press(window, Keys::Palette);
+    window.simulate_input("my own");
+    window.run_until_parked();
+    assert!(!is_drawn(
+        window,
+        "Command Turn on Hide my own addresses too"
+    ));
+    key(window, "escape");
+    press(window, Keys::Palette);
+    window.simulate_input("hide addresses");
+    window.run_until_parked();
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("my own");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Command Turn on Hide my own addresses too"
+    ));
+    key(window, "enter");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.window_choices().own_addresses),
+        OwnAddresses::Hidden
+    );
 }
 
 #[gpui::test]

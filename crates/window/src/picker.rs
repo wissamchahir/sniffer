@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::choices::Addresses;
 use crate::settings::Change;
 use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
@@ -174,7 +175,7 @@ pub(crate) fn button(
 
 pub(crate) fn panel(
     source: &Source,
-    tokens: Tokens,
+    (tokens, own): (Tokens, Addresses),
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
@@ -212,7 +213,7 @@ pub(crate) fn panel(
                 choice(
                     id,
                     device_name(&neighbour).into(),
-                    device_detail(&neighbour).into(),
+                    device_detail(&neighbour, own).into(),
                     source.device == device,
                     true,
                     tokens,
@@ -248,7 +249,7 @@ pub(crate) fn panel(
                 let addresses = adapter
                     .addresses
                     .iter()
-                    .map(ToString::to_string)
+                    .map(|interface| wording::interface_address(interface, own))
                     .collect::<Vec<_>>()
                     .join(", ");
                 let origin = source
@@ -320,14 +321,19 @@ pub(crate) fn device_name(neighbour: &Neighbour) -> String {
     )
 }
 
-pub(crate) fn device_detail(neighbour: &Neighbour) -> String {
+pub(crate) fn device_detail(neighbour: &Neighbour, own: Addresses) -> String {
     let hardware = neighbour
         .maker
         .as_ref()
         .map(|_| HardwareAddress(neighbour.hardware).to_string());
     hardware
         .into_iter()
-        .chain(neighbour.addresses.iter().map(ToString::to_string))
+        .chain(
+            neighbour
+                .addresses
+                .iter()
+                .map(|&address| wording::address(address, own)),
+        )
         .collect::<Vec<_>>()
         .join(", ")
 }

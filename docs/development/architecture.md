@@ -185,6 +185,8 @@ The title bar's sidebar button and the shortcut change the same choice, and Sett
 Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
 Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages, what Copy row copies and the exported tables, through `wording::address`.
 Copy address still copies the real address, because its text goes only to the clipboard.
+While Hide addresses is on, General also shows Hide my own addresses too, which covers the addresses on the Devices page and in the adapter picker.
+`Choices::own` is `Addresses::Hidden` only while both are on, so a local address reaches `wording::address` the same way a peer's does, and the second choice is kept while Hide addresses is off.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
 A search looks through each category's name and each setting's name, description and synonyms, and every word must match.
@@ -194,7 +196,7 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the color, the row height, the layout, Show sources, Hide addresses, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the color, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.

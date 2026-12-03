@@ -14,7 +14,7 @@ use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::trail::Way;
 use crate::transfer::{Entries, Format, Outcome, Unread};
-use sniffer_engine::adapter::{Origin, Sharing};
+use sniffer_engine::adapter::{InterfaceAddress, Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::Fault;
@@ -130,6 +130,8 @@ pub(crate) const SHOW_SOURCES: &str = "Show sources";
 pub(crate) const SHOW_SOURCES_DOES: &str = "Shows where each value in the details came from.";
 pub(crate) const HIDE_ADDRESSES: &str = "Hide addresses";
 pub(crate) const HIDE_ADDRESSES_DOES: &str = "Covers every peer address and hostname on screen and in exported tables, such as while you share your screen. Copy address still copies the real address.";
+pub(crate) const HIDE_OWN_ADDRESSES: &str = "Hide my own addresses too";
+pub(crate) const HIDE_OWN_ADDRESSES_DOES: &str = "Also covers the addresses of your adapters and devices on the Devices page and in the adapter picker.";
 const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
 const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
@@ -937,6 +939,7 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Columns => &["fields", "reorder", "width", "show columns", "hide columns"],
         Key::Sources => &["provenance", "origin", "attribution", "where from"],
         Key::Addresses => &["ip", "mask", "blur", "privacy", "streaming", "screen share"],
+        Key::OwnAddresses => &["local", "lan", "my ip", "this pc", "console", "adapter"],
         Key::Place(PlaceColumn::City) => &["location", "geolocation", "town", "db-ip"],
         Key::Place(PlaceColumn::Region) => &["location", "state", "province", "db-ip"],
         Key::Place(PlaceColumn::Zone) => &["timezone", "local time", "clock", "db-ip"],
@@ -1035,6 +1038,14 @@ pub(crate) fn address(address: IpAddr, addresses: Addresses) -> String {
         (Addresses::Hidden, IpAddr::V4(_)) => COVERED_IPV4.to_owned(),
         (Addresses::Hidden, IpAddr::V6(_)) => COVERED_IPV6.to_owned(),
     }
+}
+
+pub(crate) fn interface_address(interface: &InterfaceAddress, addresses: Addresses) -> String {
+    format!(
+        "{}/{}",
+        address(IpAddr::V4(interface.address), addresses),
+        interface.network.prefix_length()
+    )
 }
 
 pub(crate) fn hostname(name: &str, addresses: Addresses) -> String {

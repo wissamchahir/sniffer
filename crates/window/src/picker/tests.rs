@@ -144,3 +144,36 @@ fn a_replay_offers_its_one_adapter(app: &mut TestAppContext) {
     assert!(is_drawn(window, "Pick All devices"));
     assert!(!is_drawn(window, "Pick Intel(R) Wi-Fi 6 AX201 160MHz"));
 }
+
+#[gpui::test]
+fn hide_my_own_addresses_too_covers_the_devices_and_adapters_in_the_picker(
+    app: &mut TestAppContext,
+) {
+    const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    const SOURCE: &str = "Source All devices, Microsoft Wi-Fi Direct Virtual Adapter #2";
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine(&scratch));
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    click(window, SOURCE);
+    assert!(is_drawn(
+        window,
+        "detail of 00:00:5E:00:53:01: 192.168.137.23"
+    ));
+    assert!(is_drawn(
+        window,
+        "detail of Intel(R) Wi-Fi 6 AX201 160MHz: 192.168.1.17/24"
+    ));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    click(window, "Settings");
+    click(window, "Hide my own addresses too Off");
+    click(window, "Back");
+    click(window, SOURCE);
+    let device: &'static str = format!("detail of 00:00:5E:00:53:01: {COVERED}").leak();
+    let adapter: &'static str =
+        format!("detail of Intel(R) Wi-Fi 6 AX201 160MHz: {COVERED}/24").leak();
+    assert!(is_drawn(window, device));
+    assert!(is_drawn(window, adapter));
+}

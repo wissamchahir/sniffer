@@ -183,6 +183,38 @@ fn devices_lists_each_device_and_watching_one_counts_only_it(app: &mut TestAppCo
 }
 
 #[gpui::test]
+fn devices_covers_each_device_address_while_hide_my_own_addresses_too_is_on(
+    app: &mut TestAppContext,
+) {
+    const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let scratch = Scratch::new();
+    let engine = Engine::running(
+        TestEngine::default()
+            .keeping(&scratch)
+            .capturing(TestCapture::with(vec![hotspot()], Opening::Holds))
+            .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
+                hardware: CONSOLE_HARDWARE,
+                addresses: vec![CONSOLE.into()],
+                state: NeighbourState::Usable,
+            }]))
+            .build()
+            .expect("the engine starts"),
+    );
+    let (_, window) = open_on(app, engine);
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    click(window, "Devices");
+    assert!(is_drawn(window, "192.168.137.23"));
+    click(window, "Settings");
+    click(window, "Hide my own addresses too Off");
+    click(window, "Back");
+    click(window, "Devices");
+    assert!(is_drawn(window, COVERED));
+    assert!(!is_drawn(window, "192.168.137.23"));
+}
+
+#[gpui::test]
 fn devices_keeps_all_devices_and_says_when_it_finds_none(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));

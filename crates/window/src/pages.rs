@@ -232,7 +232,7 @@ pub(crate) fn history(
 }
 
 pub(crate) fn devices(
-    neighbourhood: &Neighbourhood,
+    (neighbourhood, own): (&Neighbourhood, Addresses),
     chosen: DeviceChoice,
     (tokens, inks): (Tokens, Inks),
     icon_side: f32,
@@ -249,7 +249,7 @@ pub(crate) fn devices(
             (
                 DeviceChoice::Device(neighbour.hardware),
                 SharedString::from(picker::device_name(neighbour)),
-                SharedString::from(picker::device_detail(neighbour)),
+                SharedString::from(picker::device_detail(neighbour, own)),
             )
         }))
         .zip(0_u64..)

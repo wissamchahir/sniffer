@@ -322,6 +322,30 @@ fn hide_addresses_covers_the_table_the_details_and_saved_people_but_copies_the_r
 }
 
 #[gpui::test]
+fn hide_my_own_addresses_too_shows_only_while_hide_addresses_is_on_and_is_kept(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    assert!(!is_drawn(window, "Hide my own addresses too Off"));
+    click(window, "Hide addresses Off");
+    click(window, "Hide my own addresses too Off");
+    assert!(is_drawn(window, "Hide my own addresses too On"));
+    assert_eq!(
+        window_words(&shell, window).get(&word("own-addresses")),
+        Some(&word("hidden"))
+    );
+    click(window, "Hide addresses On");
+    assert!(!is_drawn(window, "Hide my own addresses too On"));
+    click(window, "Hide addresses Off");
+    assert!(is_drawn(window, "Hide my own addresses too On"));
+    let (_, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(again, "Settings");
+    assert!(is_drawn(again, "Hide my own addresses too On"));
+}
+
+#[gpui::test]
 fn searching_settings_shows_matches_from_every_category_or_says_none_match(
     app: &mut TestAppContext,
 ) {

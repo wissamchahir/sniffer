@@ -988,6 +988,10 @@ impl Shell {
                 self.choices.addresses = addresses;
                 addresses.saved()
             }
+            Change::OwnAddresses(own_addresses) => {
+                self.choices.own_addresses = own_addresses;
+                own_addresses.saved()
+            }
             Change::Developer(developer) => {
                 self.choices.developer = developer;
                 developer.saved()
@@ -2241,7 +2245,7 @@ impl Shell {
                 let chosen = self.engine.view()?.capture.device_choice;
                 let icon_side = tokens::icon_side(window.scale_factor());
                 return Some(pages::devices(
-                    &self.devices,
+                    (&self.devices, self.choices.own()),
                     chosen,
                     (tokens, Inks::of(self.appearance())),
                     icon_side,
@@ -2715,7 +2719,7 @@ impl Render for Shell {
                     .map_or_else(Point::default, |area| area.bottom_left()),
                 picker::panel(
                     &self.source(neighbourhood.clone()),
-                    tokens,
+                    (tokens, self.choices.own()),
                     icon_side,
                     context,
                 ),

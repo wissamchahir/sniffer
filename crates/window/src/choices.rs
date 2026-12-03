@@ -323,6 +323,33 @@ impl Choice for Addresses {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum OwnAddresses {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+impl OwnAddresses {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Shown => Self::Hidden,
+            Self::Hidden => Self::Shown,
+        }
+    }
+}
+
+impl Choice for OwnAddresses {
+    const NAME: &'static str = "own-addresses";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Shown => SHOWN,
+            Self::Hidden => HIDDEN,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Developer {
     #[default]
     Off,
@@ -361,6 +388,7 @@ pub(crate) struct Choices {
     pub(crate) charts: Charts,
     pub(crate) sources: SourceLines,
     pub(crate) addresses: Addresses,
+    pub(crate) own_addresses: OwnAddresses,
     pub(crate) developer: Developer,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) widths: Widths,
@@ -368,6 +396,13 @@ pub(crate) struct Choices {
 }
 
 impl Choices {
+    pub(crate) fn own(&self) -> Addresses {
+        match (self.addresses, self.own_addresses) {
+            (Addresses::Hidden, OwnAddresses::Hidden) => Addresses::Hidden,
+            (Addresses::Shown, _) | (_, OwnAddresses::Shown) => Addresses::Shown,
+        }
+    }
+
     pub(crate) fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
         let hidden = Column::VARIANTS
             .iter()
@@ -393,6 +428,7 @@ impl Choices {
             charts: Charts::read(saved),
             sources: SourceLines::read(saved),
             addresses: Addresses::read(saved),
+            own_addresses: OwnAddresses::read(saved),
             developer: Developer::read(saved),
             hidden,
             widths: Widths::read(saved),
