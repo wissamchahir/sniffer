@@ -1004,6 +1004,13 @@ pub(crate) fn rows(rows: Rows) -> &'static str {
     }
 }
 
+pub(crate) fn appearance(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::Light => "Light",
+        Appearance::Dark => "Dark",
+    }
+}
+
 pub(crate) fn colorway(appearance: Appearance) -> &'static str {
     match appearance {
         Appearance::Light => "Light colorway",

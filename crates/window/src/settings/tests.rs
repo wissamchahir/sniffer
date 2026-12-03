@@ -114,9 +114,17 @@ fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
     assert!(is_drawn(window, "Light colorway Ultramarine"));
     assert!(is_drawn(window, "Dark colorway Ultramarine"));
     assert!(
-        is_drawn(window, "Ultramarine solid") && is_drawn(window, "Ultramarine accent"),
-        "a swatch shows its solid and accent colors"
+        is_drawn(window, "Light colorway Ultramarine solid")
+            && is_drawn(window, "Light colorway Ultramarine accent"),
+        "a colorway is a preview drawn with its solid and accent colors"
     );
+    assert!(is_drawn(window, "Label Dark colorway Ember"));
+    assert!(
+        is_drawn(window, "System Light accent") && is_drawn(window, "System Dark accent"),
+        "System previews the light and the dark theme side by side"
+    );
+    assert!(is_drawn(window, "Light Light solid") && !is_drawn(window, "Light Dark solid"));
+    assert!(is_drawn(window, "Label Theme Dark"));
     assert!(!is_drawn(window, "Everyone"));
     click(window, "Capture");
     assert!(is_drawn(window, "Title Capture"));

@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Charts, Choices, Details, Developer, OwnAddresses, Rows, Sidebar, SourceLines,
-    TextSize, Theme, WheelText,
+    Addresses, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows, Sidebar,
+    SourceLines, TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -35,8 +35,13 @@ const ROW_GAP: f32 = 24.0;
 const ROW_HEIGHT: f32 = 48.0;
 const TEXT_SIZE: f32 = 12.0;
 const SEGMENT_INSET: f32 = 12.0;
-const SWATCH_WIDTH: f32 = 44.0;
-const SWATCH_DOT: f32 = 14.0;
+const PREVIEW_WIDTH: f32 = 80.0;
+const PREVIEW_HEIGHT: f32 = 52.0;
+const PREVIEW_BAR: f32 = 10.0;
+const PREVIEW_BUTTON: f32 = 12.0;
+const PREVIEW_LINE: f32 = 3.0;
+const PREVIEW_INSET: f32 = 4.0;
+const PREVIEW_SIDEBAR_SHARE: f32 = 0.25;
 const FIELD_WIDTH: f32 = 220.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
@@ -219,6 +224,7 @@ pub(crate) enum Change {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     Segments(Vec<(SharedString, bool, Change)>),
+    Themes(Colorways, Vec<(Theme, bool)>),
     Swatches(Appearance, Vec<(Accent, bool)>),
     Switch(bool, Change),
     Button(&'static str, Change),
@@ -274,16 +280,6 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         )
     };
     let choices = &facts.choices;
-    let theme = Theme::VARIANTS
-        .iter()
-        .map(|&theme| {
-            (
-                wording::theme(theme),
-                theme == choices.theme,
-                Change::Theme(theme),
-            )
-        })
-        .collect::<Vec<_>>();
     let rows = Rows::VARIANTS
         .iter()
         .map(|&rows| {
@@ -365,7 +361,13 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         Key::Theme,
         wording::THEME,
         wording::THEME_DOES,
-        segments(&theme),
+        Control::Themes(
+            choices.colorways,
+            Theme::VARIANTS
+                .iter()
+                .map(|&theme| (theme, theme == choices.theme))
+                .collect(),
+        ),
     )]);
     all.extend(Appearance::VARIANTS.iter().map(|&mode| {
         let chosen = choices.colorways.of(mode);
@@ -566,6 +568,13 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                 Control::Segments(choices) => {
                     let (text, _, change) = following(&choices, |(_, is_on, _)| *is_on)?;
                     (wording::set_to(&entry.name, &text), change)
+                }
+                Control::Themes(_, themes) => {
+                    let (theme, _) = following(&themes, |(_, is_on)| *is_on)?;
+                    (
+                        wording::set_to(&entry.name, wording::theme(theme)),
+                        Change::Theme(theme),
+                    )
                 }
                 Control::Swatches(mode, accents) => {
                     let (accent, _) = following(&accents, |(_, is_on)| *is_on)?;
@@ -1047,6 +1056,42 @@ fn control(
                     }),
             )
             .into_any_element(),
+        Control::Themes(colorways, themes) => div()
+            .flex()
+            .flex_none()
+            .gap(px(tokens::FACT_INSET))
+            .children(themes.iter().zip(0_u64..).map(|(&(theme, is_on), place)| {
+                let theme_name = wording::theme(theme);
+                let modes = match theme {
+                    Theme::System => [Some(Appearance::Light), Some(Appearance::Dark)],
+                    Theme::Light => [Some(Appearance::Light), None],
+                    Theme::Dark => [Some(Appearance::Dark), None],
+                };
+                let parts = modes.iter().flatten().count();
+                let width = PREVIEW_WIDTH / f32::from(u8::try_from(parts).unwrap_or(1));
+                let drawn = div()
+                    .flex()
+                    .children(modes.into_iter().flatten().map(|mode| {
+                        preview(
+                            &format!("{theme_name} {}", wording::appearance(mode)),
+                            Tokens::of(mode, colorways.of(mode)),
+                            width,
+                        )
+                    }));
+                card(
+                    ElementId::NamedInteger("theme".into(), place),
+                    (format!("{name} {theme_name}"), theme_name),
+                    is_on,
+                    tokens,
+                    drawn,
+                )
+                .on_click(context.listener(
+                    move |shell, _, window, shell_context| {
+                        shell.change_setting(Change::Theme(theme), window, shell_context);
+                    },
+                ))
+            }))
+            .into_any_element(),
         Control::Swatches(drawn, accents) => div()
             .flex()
             .flex_none()
@@ -1058,40 +1103,26 @@ fn control(
                     .map(|(&(accent, is_on), place)| {
                         let accent_name = wording::accent(accent);
                         let mode = *drawn;
-                        let sample = Tokens::of(mode, accent);
-                        div()
-                            .id(ElementId::NamedInteger("swatch".into(), place))
-                            .debug_selector(|| format!("{name} {accent_name}"))
-                            .role(Role::RadioButton)
-                            .aria_label(accent_name)
-                            .aria_selected(is_on)
-                            .tab_index(0)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(SWATCH_WIDTH))
-                            .h(px(tokens::ITEM_HEIGHT))
-                            .border_1()
-                            .border_color(if is_on { tokens.text } else { tokens.rule })
-                            .cursor_pointer()
-                            .hover(move |style| style.border_color(tokens.muted))
-                            .focus_visible(move |style| style.border_color(tokens.accent))
-                            .children([("solid", sample.solid), ("accent", sample.accent)].map(
-                                |(part, color)| {
-                                    let selector = format!("{accent_name} {part}");
-                                    div()
-                                        .debug_selector(|| selector)
-                                        .size(px(SWATCH_DOT))
-                                        .bg(color)
-                                },
-                            ))
-                            .on_click(context.listener(move |shell, _, window, shell_context| {
+                        card(
+                            ElementId::NamedInteger(format!("swatch {order}").into(), place),
+                            (format!("{name} {accent_name}"), accent_name),
+                            is_on,
+                            tokens,
+                            preview(
+                                &format!("{name} {accent_name}"),
+                                Tokens::of(mode, accent),
+                                PREVIEW_WIDTH,
+                            ),
+                        )
+                        .on_click(context.listener(
+                            move |shell, _, window, shell_context| {
                                 shell.change_setting(
                                     Change::Colorway(mode, accent),
                                     window,
                                     shell_context,
                                 );
-                            }))
+                            },
+                        ))
                     }),
             )
             .into_any_element(),
@@ -1175,6 +1206,110 @@ fn control(
                 .into_any_element()
         }
     }
+}
+
+fn card(
+    id: ElementId,
+    (selector, label): (String, &'static str),
+    is_on: bool,
+    tokens: Tokens,
+    drawn: impl IntoElement,
+) -> Stateful<Div> {
+    let label_selector = format!("Label {selector}");
+    div()
+        .id(id)
+        .debug_selector(|| selector)
+        .role(Role::RadioButton)
+        .aria_label(label)
+        .aria_selected(is_on)
+        .tab_index(0)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(tokens::FACT_INSET))
+        .p(px(tokens::FACT_INSET))
+        .border_1()
+        .border_color(if is_on { tokens.text } else { tokens.rule })
+        .cursor_pointer()
+        .hover(move |style| style.border_color(tokens.muted))
+        .focus_visible(move |style| style.border_color(tokens.accent))
+        .child(drawn)
+        .child(
+            div()
+                .debug_selector(|| label_selector)
+                .text_size(px(TEXT_SIZE))
+                .text_color(if is_on { tokens.text } else { tokens.muted })
+                .child(label),
+        )
+}
+
+fn preview(name: &str, look: Tokens, width: f32) -> Div {
+    let sidebar = width * PREVIEW_SIDEBAR_SHARE;
+    let content = width - sidebar - 2.0 * PREVIEW_INSET;
+    let line = |color, share: f32| {
+        div()
+            .flex_none()
+            .w(px(content * share))
+            .h(px(PREVIEW_LINE))
+            .bg(color)
+    };
+    let solid = format!("{name} solid");
+    let accent = format!("{name} accent");
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .h(px(PREVIEW_HEIGHT))
+        .overflow_hidden()
+        .bg(look.background)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .h(px(PREVIEW_BAR))
+                .px(px(PREVIEW_INSET))
+                .bg(look.panel)
+                .border_b_1()
+                .border_color(look.rule)
+                .child(
+                    div()
+                        .debug_selector(|| solid)
+                        .w(px(PREVIEW_BUTTON))
+                        .h(px(PREVIEW_LINE))
+                        .bg(look.solid),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(sidebar))
+                        .h_full()
+                        .p(px(PREVIEW_INSET))
+                        .bg(look.panel)
+                        .border_r_1()
+                        .border_color(look.rule)
+                        .child(div().h(px(PREVIEW_LINE)).bg(look.selected)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .gap(px(PREVIEW_INSET))
+                        .p(px(PREVIEW_INSET))
+                        .child(line(look.text, 0.7))
+                        .child(line(look.accent, 0.45).debug_selector(|| accent))
+                        .child(line(look.muted, 0.6))
+                        .child(line(look.faint, 0.5)),
+                ),
+        )
 }
 
 fn value(name: &SharedString, text: &str, tokens: Tokens) -> Div {
