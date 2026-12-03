@@ -21,16 +21,15 @@ pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     fn word(self) -> &'static str;
 
     fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
-        saved
+        Self::read_as(saved, Self::NAME).unwrap_or_default()
+    }
+
+    fn read_as(saved: &BTreeMap<WindowWord, WindowWord>, wanted: &str) -> Option<Self> {
+        let (_, value) = saved.iter().find(|(name, _)| name.text() == wanted)?;
+        Self::VARIANTS
             .iter()
-            .find(|(name, _)| name.text() == Self::NAME)
-            .and_then(|(_, value)| {
-                Self::VARIANTS
-                    .iter()
-                    .copied()
-                    .find(|choice| choice.word() == value.text())
-            })
-            .unwrap_or_default()
+            .copied()
+            .find(|choice| choice.word() == value.text())
     }
 
     fn saved(self) -> Option<SettingValue> {
@@ -81,6 +80,43 @@ impl Choice for Accent {
             Self::Acid => "acid",
             Self::Marble => "marble",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Colorways {
+    light: Accent,
+    dark: Accent,
+}
+
+impl Colorways {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        let both = Accent::read(saved);
+        Self {
+            light: Accent::read_as(saved, &colorway_name(Appearance::Light)).unwrap_or(both),
+            dark: Accent::read_as(saved, &colorway_name(Appearance::Dark)).unwrap_or(both),
+        }
+    }
+
+    pub(crate) fn of(self, appearance: Appearance) -> Accent {
+        match appearance {
+            Appearance::Light => self.light,
+            Appearance::Dark => self.dark,
+        }
+    }
+
+    pub(crate) fn set(&mut self, appearance: Appearance, accent: Accent) {
+        match appearance {
+            Appearance::Light => self.light = accent,
+            Appearance::Dark => self.dark = accent,
+        }
+    }
+
+    pub(crate) fn saved(self, appearance: Appearance) -> Option<SettingValue> {
+        Some(SettingValue::Window {
+            name: WindowWord::parse(&colorway_name(appearance))?,
+            value: WindowWord::parse(self.of(appearance).word())?,
+        })
     }
 }
 
@@ -379,7 +415,7 @@ impl Choice for Developer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
-    pub(crate) accent: Accent,
+    pub(crate) colorways: Colorways,
     pub(crate) rows: Rows,
     pub(crate) text: TextSize,
     pub(crate) wheel: WheelText,
@@ -419,7 +455,7 @@ impl Choices {
             .collect();
         Self {
             theme: Theme::read(saved),
-            accent: Accent::read(saved),
+            colorways: Colorways::read(saved),
             rows: Rows::read(saved),
             text: TextSize::read(saved),
             wheel: WheelText::read(saved),
@@ -567,6 +603,14 @@ impl Widths {
 )]
 fn whole(width: f32) -> u16 {
     width.clamp(NARROWEST, WIDEST).round() as u16
+}
+
+fn colorway_name(appearance: Appearance) -> String {
+    let mode = match appearance {
+        Appearance::Light => "light",
+        Appearance::Dark => "dark",
+    };
+    format!("colorway-{mode}")
 }
 
 fn width_name(column: Column) -> String {

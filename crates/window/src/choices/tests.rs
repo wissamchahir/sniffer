@@ -1,6 +1,6 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Details, Developer, Order, OwnAddresses, Resize, Rows,
-    Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
+    Addresses, Charts, Choice as _, Choices, Colorways, Details, Developer, Order, OwnAddresses,
+    Resize, Rows, Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
     hidden_at_first,
 };
 use crate::peers::Column;
@@ -27,7 +27,10 @@ fn saved(pairs: &[(&str, &str)]) -> BTreeMap<WindowWord, WindowWord> {
 fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
     let first = Choices {
         theme: Theme::System,
-        accent: Accent::Ultramarine,
+        colorways: Colorways {
+            light: Accent::Ultramarine,
+            dark: Accent::Ultramarine,
+        },
         rows: Rows::Compact,
         text: TextSize::default(),
         wheel: WheelText::On,
@@ -60,7 +63,10 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         ])),
         Choices {
             theme: Theme::Dark,
-            accent: Accent::Ember,
+            colorways: Colorways {
+                light: Accent::Ember,
+                dark: Accent::Ember,
+            },
             rows: Rows::Comfortable,
             sidebar: Sidebar::Hidden,
             details: Details::Below,
@@ -80,10 +86,28 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("sidebar", "folded")
         ])),
         Choices {
-            accent: Accent::Acid,
+            colorways: Colorways {
+                light: Accent::Acid,
+                dark: Accent::Acid,
+            },
             ..first
         }
     );
+}
+
+#[test]
+fn keeps_a_colorway_for_each_mode_and_seeds_both_from_an_older_accent() {
+    let read = Colorways::read(&saved(&[("accent", "acid"), ("colorway-dark", "ember")]));
+    assert_eq!(read.of(Appearance::Light), Accent::Acid);
+    assert_eq!(read.of(Appearance::Dark), Accent::Ember);
+    let mut changed = read;
+    changed.set(Appearance::Light, Accent::Marble);
+    assert_eq!(changed.of(Appearance::Light), Accent::Marble);
+    assert_eq!(changed.of(Appearance::Dark), Accent::Ember);
+    let Some(SettingValue::Window { name, value }) = changed.saved(Appearance::Light) else {
+        panic!("a window choice");
+    };
+    assert_eq!((name.text(), value.text()), ("colorway-light", "marble"));
 }
 
 #[test]

@@ -91,7 +91,7 @@ pub(crate) enum Level {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
     Theme,
-    Color,
+    Colorway(Appearance),
     Sidebar,
     Details,
     Charts,
@@ -125,7 +125,7 @@ impl Key {
             Self::Sources | Self::LineTarget => Level::Advanced,
             Self::Mirroring => Level::Developer,
             Self::Theme
-            | Self::Color
+            | Self::Colorway(_)
             | Self::Sidebar
             | Self::Details
             | Self::Charts
@@ -156,7 +156,7 @@ impl Key {
             Self::Source | Self::Lookups | Self::Addresses | Self::OwnAddresses => {
                 Category::General
             }
-            Self::Theme | Self::Color => Category::Appearance,
+            Self::Theme | Self::Colorway(_) => Category::Appearance,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
                 Category::Table
@@ -189,7 +189,7 @@ pub(crate) struct Next {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Theme(Theme),
-    Accent(Accent),
+    Colorway(Appearance, Accent),
     Rows(Rows),
     TextSize(TextSize),
     Wheel(WheelText),
@@ -219,7 +219,7 @@ pub(crate) enum Change {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     Segments(Vec<(SharedString, bool, Change)>),
-    Swatches(Vec<(Accent, bool)>),
+    Swatches(Appearance, Vec<(Accent, bool)>),
     Switch(bool, Change),
     Button(&'static str, Change),
     LineTarget,
@@ -254,7 +254,6 @@ pub(crate) struct Shown<'shell> {
     pub(crate) query: &'shell str,
     pub(crate) facts: &'shell Facts,
     pub(crate) line_target: &'shell Entity<InputState>,
-    pub(crate) appearance: Appearance,
     pub(crate) icon_side: f32,
 }
 
@@ -325,10 +324,6 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             )
         })
         .collect::<Vec<_>>();
-    let swatches = Accent::VARIANTS
-        .iter()
-        .map(|&accent| (accent, accent == choices.accent))
-        .collect();
     let mut all = vec![
         entry(
             Key::Source,
@@ -366,19 +361,28 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             ),
         ));
     }
+    all.extend([entry(
+        Key::Theme,
+        wording::THEME,
+        wording::THEME_DOES,
+        segments(&theme),
+    )]);
+    all.extend(Appearance::VARIANTS.iter().map(|&mode| {
+        let chosen = choices.colorways.of(mode);
+        entry(
+            Key::Colorway(mode),
+            wording::colorway(mode),
+            wording::colorway_does(mode),
+            Control::Swatches(
+                mode,
+                Accent::VARIANTS
+                    .iter()
+                    .map(|&accent| (accent, accent == chosen))
+                    .collect(),
+            ),
+        )
+    }));
     all.extend([
-        entry(
-            Key::Theme,
-            wording::THEME,
-            wording::THEME_DOES,
-            segments(&theme),
-        ),
-        entry(
-            Key::Color,
-            wording::COLOR,
-            wording::COLOR_DOES,
-            Control::Swatches(swatches),
-        ),
         entry(
             Key::Sidebar,
             wording::SIDEBAR,
@@ -563,11 +567,11 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                     let (text, _, change) = following(&choices, |(_, is_on, _)| *is_on)?;
                     (wording::set_to(&entry.name, &text), change)
                 }
-                Control::Swatches(accents) => {
+                Control::Swatches(mode, accents) => {
                     let (accent, _) = following(&accents, |(_, is_on)| *is_on)?;
                     (
                         wording::set_to(&entry.name, wording::accent(accent)),
-                        Change::Accent(accent),
+                        Change::Colorway(mode, accent),
                     )
                 }
                 Control::Button(_, Change::ResetLayout) => {
@@ -606,7 +610,13 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
     let differs = |is_changed: bool, change: Change| is_changed.then_some(change);
     match key {
         Key::Theme => differs(choices.theme != first.theme, Change::Theme(first.theme)),
-        Key::Color => differs(choices.accent != first.accent, Change::Accent(first.accent)),
+        Key::Colorway(mode) => {
+            let accent = first.colorways.of(mode);
+            differs(
+                choices.colorways.of(mode) != accent,
+                Change::Colorway(mode, accent),
+            )
+        }
         Key::Sidebar => differs(
             choices.sidebar != first.sidebar,
             Change::Sidebar(first.sidebar),
@@ -1037,7 +1047,7 @@ fn control(
                     }),
             )
             .into_any_element(),
-        Control::Swatches(accents) => div()
+        Control::Swatches(drawn, accents) => div()
             .flex()
             .flex_none()
             .gap(px(tokens::FACT_INSET))
@@ -1047,7 +1057,8 @@ fn control(
                     .zip(0_u64..)
                     .map(|(&(accent, is_on), place)| {
                         let accent_name = wording::accent(accent);
-                        let sample = Tokens::of(shown.appearance, accent);
+                        let mode = *drawn;
+                        let sample = Tokens::of(mode, accent);
                         div()
                             .id(ElementId::NamedInteger("swatch".into(), place))
                             .debug_selector(|| format!("{name} {accent_name}"))
@@ -1075,7 +1086,11 @@ fn control(
                                 },
                             ))
                             .on_click(context.listener(move |shell, _, window, shell_context| {
-                                shell.change_setting(Change::Accent(accent), window, shell_context);
+                                shell.change_setting(
+                                    Change::Colorway(mode, accent),
+                                    window,
+                                    shell_context,
+                                );
                             }))
                     }),
             )

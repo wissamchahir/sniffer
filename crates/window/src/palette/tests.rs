@@ -146,7 +146,10 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
             .collect()
     };
     assert_eq!(named("night"), ["Set Theme to Light"]);
-    assert_eq!(named("ember"), ["Set Color to Ember"]);
+    assert_eq!(
+        named("ember"),
+        ["Set Light colorway to Ember", "Set Dark colorway to Ember"]
+    );
     assert_eq!(named("city"), ["Turn on City"]);
     assert_eq!(
         named("developer"),

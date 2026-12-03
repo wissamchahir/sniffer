@@ -79,7 +79,7 @@ const LIGHT_LISTS: [(f32, f32); 6] = [
 const ICON_SIDE: f32 = 18.0;
 const SMALL_ICON_SIDE: f32 = 12.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum Appearance {
     Light,
     Dark,

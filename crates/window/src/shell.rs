@@ -954,9 +954,9 @@ impl Shell {
                 self.choices.theme = theme;
                 theme.saved()
             }
-            Change::Accent(accent) => {
-                self.choices.accent = accent;
-                accent.saved()
+            Change::Colorway(mode, accent) => {
+                self.choices.colorways.set(mode, accent);
+                self.choices.colorways.saved(mode)
             }
             Change::Rows(rows) => {
                 self.choices.rows = rows;
@@ -2404,7 +2404,8 @@ impl Shell {
     }
 
     fn tokens(&self) -> Tokens {
-        Tokens::of(self.appearance(), self.choices.accent)
+        let appearance = self.appearance();
+        Tokens::of(appearance, self.choices.colorways.of(appearance))
     }
 
     pub(crate) fn selected(&self) -> Option<IpAddr> {
@@ -2581,7 +2582,6 @@ impl Render for Shell {
             query: &query,
             facts: &facts,
             line_target: &self.line_target,
-            appearance: self.appearance(),
             icon_side,
         };
         let main_panel = div()

@@ -58,7 +58,7 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     };
     assert_eq!(
         names(found(all.clone(), Category::Appearance, "")),
-        ["Theme", "Color"]
+        ["Theme", "Light colorway", "Dark colorway"]
     );
     assert_eq!(
         names(found(all.clone(), Category::General, "")),
@@ -89,7 +89,7 @@ fn a_search_finds_a_setting_by_its_synonyms() {
             .collect()
     };
     assert_eq!(names("night"), ["Theme"]);
-    assert_eq!(names("accent"), ["Color"]);
+    assert_eq!(names("accent"), ["Light colorway", "Dark colorway"]);
     assert_eq!(names("whois"), ["Look up peers", "RDAP"]);
     assert_eq!(names("STREAMING"), ["Hide addresses"]);
     assert_eq!(names("packet loss"), ["Line loss"]);
@@ -111,7 +111,8 @@ fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
         window,
         "Sets a light or dark theme. System matches the system\u{2019}s theme."
     ));
-    assert!(is_drawn(window, "Color Ultramarine"));
+    assert!(is_drawn(window, "Light colorway Ultramarine"));
+    assert!(is_drawn(window, "Dark colorway Ultramarine"));
     assert!(
         is_drawn(window, "Ultramarine solid") && is_drawn(window, "Ultramarine accent"),
         "a swatch shows its solid and accent colors"
@@ -136,7 +137,7 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     click(window, "Settings");
     click(window, "Appearance");
     click(window, "Theme Dark");
-    click(window, "Color Ember");
+    click(window, "Dark colorway Ember");
     assert_eq!(mode(window), ThemeMode::Dark);
     shell.update(window, |view, view_context| {
         view.follow(Appearance::Light, view_context);
@@ -155,14 +156,15 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     assert_eq!(
         saved,
         BTreeMap::from([
-            (word("accent"), word("ember")),
+            (word("colorway-dark"), word("ember")),
             (word("theme"), word("dark"))
         ])
     );
     let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     assert_eq!(mode(again), ThemeMode::Dark);
-    let accent = reopened.read_with(again, |view, _| view.window_choices().accent);
-    assert_eq!(accent, Accent::Ember);
+    let colorways = reopened.read_with(again, |view, _| view.window_choices().colorways);
+    assert_eq!(colorways.of(Appearance::Dark), Accent::Ember);
+    assert_eq!(colorways.of(Appearance::Light), Accent::Ultramarine);
 }
 
 fn window_words(
@@ -412,7 +414,7 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
         "an unchanged setting has no reset"
     );
     click(window, "Theme Dark");
-    hover(window, "Setting Color");
+    hover(window, "Setting Light colorway");
     assert!(
         !is_drawn(window, "Reset Theme"),
         "the reset shows only under the pointer"

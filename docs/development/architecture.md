@@ -198,7 +198,8 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the color, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+An older single `accent` word seeds both colorways until each is chosen.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.

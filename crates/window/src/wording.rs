@@ -11,7 +11,7 @@ use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
 use crate::settings::{Category, Key, Level, Lookup};
 use crate::sidebar::Place;
-use crate::tokens::Accent;
+use crate::tokens::{Accent, Appearance};
 use crate::trail::Way;
 use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{InterfaceAddress, Origin, Sharing};
@@ -110,9 +110,6 @@ pub(crate) const NO_RULES: &str =
 pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
     "Sets a light or dark theme. System matches the system\u{2019}s theme.";
-pub(crate) const COLOR: &str = "Color";
-pub(crate) const COLOR_DOES: &str =
-    "Sets the color of selected items, joined peers and the Start button.";
 pub(crate) const SIDEBAR: &str = "Sidebar";
 pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages beside the table.";
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
@@ -931,7 +928,7 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "system",
             "auto",
         ],
-        Key::Color => &["accent", "colour", "colorway", "highlight", "tint"],
+        Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
         Key::Sidebar => &["navigation", "sessions", "pages", "panel"],
         Key::Details => &["inspector", "pane", "right", "below", "bottom", "info"],
         Key::Charts => &["graphs", "packets", "players", "ping", "plots"],
@@ -1004,6 +1001,24 @@ pub(crate) fn rows(rows: Rows) -> &'static str {
     match rows {
         Rows::Compact => "Compact",
         Rows::Comfortable => "Comfortable",
+    }
+}
+
+pub(crate) fn colorway(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::Light => "Light colorway",
+        Appearance::Dark => "Dark colorway",
+    }
+}
+
+pub(crate) fn colorway_does(appearance: Appearance) -> &'static str {
+    match appearance {
+        Appearance::Light => {
+            "Sets the color of selected items, joined peers and the Start button in the light theme."
+        }
+        Appearance::Dark => {
+            "Sets the color of selected items, joined peers and the Start button in the dark theme."
+        }
     }
 }
 
