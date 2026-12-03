@@ -412,3 +412,50 @@ fn moving_the_details_while_zoomed_brings_the_charts_and_details_back(app: &mut 
     assert!(is_drawn(window, "Close details"));
     assert!(is_drawn(window, "Packets/s"));
 }
+
+fn row_height(window: &mut VisualTestContext) -> f32 {
+    let row = window
+        .debug_bounds("Address of 8.8.8.8: 8.8.8.8")
+        .expect("the row is drawn");
+    f32::from(row.size.height)
+}
+
+fn saved_text_size(shell: &Entity<Shell>, window: &VisualTestContext) -> Option<String> {
+    shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+            .iter()
+            .find(|(name, _)| name.text() == "text-size")
+            .map(|(_, value)| value.text().to_owned())
+    })
+}
+
+#[gpui::test]
+fn the_text_size_keys_grow_shrink_and_reset_the_table_and_it_is_remembered(
+    app: &mut TestAppContext,
+) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[peer])), 1);
+    let first = row_height(window);
+    let press = |pressed: &mut VisualTestContext, keys: Keys| {
+        pressed.simulate_keystrokes(keys.binding(System::CURRENT));
+        pressed.run_until_parked();
+    };
+    press(window, Keys::Larger);
+    press(window, Keys::Larger);
+    let larger = row_height(window);
+    assert!(larger > first, "{larger} is taller than {first}");
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("15"));
+    press(window, Keys::Smaller);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (again, reopened) = capturing(app, engine_keeping(&scratch, hearing(&[peer])), 1);
+    let kept = row_height(reopened);
+    assert!(kept > first && kept < larger, "{kept} is the 14 px row");
+    press(reopened, Keys::ResetText);
+    assert!((row_height(reopened) - first).abs() < 0.5);
+    assert_eq!(saved_text_size(&again, reopened).as_deref(), Some("13"));
+}

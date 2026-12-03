@@ -1,6 +1,6 @@
 use crate::peers::Column;
 use crate::table;
-use crate::tokens::{Accent, Appearance};
+use crate::tokens::{self, Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +13,7 @@ const HIDDEN: &str = "hidden";
 const NARROWEST: f32 = 48.0;
 const WIDEST: f32 = 600.0;
 const SHOWN: &str = "shown";
+const TEXT_SIZE: &str = "text-size";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -107,6 +108,55 @@ impl Choice for Rows {
             Self::Compact => "compact",
             Self::Comfortable => "comfortable",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextSize(u8);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Resize {
+    Increase,
+    Decrease,
+    Reset,
+}
+
+impl Default for TextSize {
+    fn default() -> Self {
+        Self(tokens::TABLE_TEXT)
+    }
+}
+
+impl TextSize {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        saved
+            .iter()
+            .find(|(name, _)| name.text() == TEXT_SIZE)
+            .and_then(|(_, value)| value.text().parse::<u8>().ok())
+            .map_or_else(Self::default, Self::clamped)
+    }
+
+    fn clamped(size: u8) -> Self {
+        Self(size.clamp(tokens::SMALLEST_TABLE_TEXT, tokens::LARGEST_TABLE_TEXT))
+    }
+
+    pub(crate) fn after(self, resize: Resize) -> Self {
+        match resize {
+            Resize::Increase => Self::clamped(self.0.saturating_add(1)),
+            Resize::Decrease => Self::clamped(self.0.saturating_sub(1)),
+            Resize::Reset => Self::default(),
+        }
+    }
+
+    pub(crate) fn sized(self, size: f32) -> f32 {
+        size * f32::from(self.0) / f32::from(tokens::TABLE_TEXT)
+    }
+
+    pub(crate) fn saved(self) -> Option<SettingValue> {
+        Some(SettingValue::Window {
+            name: WindowWord::parse(TEXT_SIZE)?,
+            value: WindowWord::parse(&self.0.to_string())?,
+        })
     }
 }
 
@@ -277,6 +327,7 @@ pub(crate) struct Choices {
     pub(crate) theme: Theme,
     pub(crate) accent: Accent,
     pub(crate) rows: Rows,
+    pub(crate) text: TextSize,
     pub(crate) sidebar: Sidebar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
@@ -307,6 +358,7 @@ impl Choices {
             theme: Theme::read(saved),
             accent: Accent::read(saved),
             rows: Rows::read(saved),
+            text: TextSize::read(saved),
             sidebar: Sidebar::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),
@@ -396,10 +448,18 @@ impl Widths {
         )
     }
 
-    pub(crate) fn of(&self, column: Column, room: f32) -> f32 {
-        self.0
-            .get(&column)
-            .map_or_else(|| table::width(column, room), |&width| f32::from(width))
+    pub(crate) fn of(&self, column: Column, room: f32, text: TextSize) -> f32 {
+        self.0.get(&column).map_or_else(
+            || {
+                let width = table::width(column, room);
+                if column == Column::Traffic {
+                    width
+                } else {
+                    text.sized(width)
+                }
+            },
+            |&width| f32::from(width),
+        )
     }
 
     pub(crate) fn set(&mut self, column: Column, width: f32) {

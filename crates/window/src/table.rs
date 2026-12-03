@@ -1,6 +1,6 @@
 use crate::assets::Icon;
-use crate::choices::Addresses;
 use crate::choices::Widths;
+use crate::choices::{Addresses, TextSize};
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
 use crate::peers::{self, Column, Sort, Status};
@@ -163,6 +163,7 @@ pub(crate) struct Layout {
     pub(crate) middle: Vec<(Column, f32)>,
     pub(crate) room: f32,
     pub(crate) row_height: f32,
+    pub(crate) text: TextSize,
     pub(crate) has_strip: bool,
 }
 
@@ -171,7 +172,7 @@ impl Layout {
         mut middle: Vec<(Column, f32)>,
         pinned: usize,
         (room, has_details): (f32, bool),
-        row_height: f32,
+        (row_height, text): (f32, TextSize),
     ) -> Self {
         let has_strip =
             room < STRIP_ROOM && middle.iter().any(|(column, _)| *column == Column::Traffic);
@@ -194,6 +195,7 @@ impl Layout {
             middle,
             room,
             row_height,
+            text,
             has_strip,
         };
         while layout.view() < FREE_ROOM.min(wide(&layout.middle)) {
@@ -366,10 +368,10 @@ pub(crate) fn table(
         .flex()
         .flex_none()
         .w_full()
-        .h(px(HEADING_HEIGHT))
+        .h(px(layout.text.sized(HEADING_HEIGHT)))
         .border_b_1()
         .border_color(tokens.rule)
-        .text_size(px(tokens::HEADING_SIZE))
+        .text_size(px(layout.text.sized(tokens::HEADING_SIZE)))
         .text_color(tokens.muted)
         .children(band(layout, across, [left, middle]));
     let count = rows.len();
@@ -396,6 +398,8 @@ pub(crate) fn table(
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .text_size(px(layout.text.sized(tokens::TEXT_SIZE)))
+            .line_height(px(layout.text.sized(tokens::LINE_HEIGHT)))
             .child(header)
             .child(list)
             .children(thumb(layout, across, pins, tokens, context))
@@ -469,7 +473,7 @@ fn divider(
         .role(Role::Splitter)
         .aria_label(wording::pinned(layout.left.len()))
         .absolute()
-        .top(px(HEADING_HEIGHT))
+        .top(px(layout.text.sized(HEADING_HEIGHT)))
         .bottom_0()
         .left(px((x - half).max(0.0)))
         .w(px(DIVIDER_HIT))
@@ -710,7 +714,7 @@ pub(crate) fn row(
                     .when(column.is_figures(), |figures| {
                         figures
                             .font_family(tokens::MONO)
-                            .text_size(px(tokens::FIGURES_SIZE))
+                            .text_size(px(layout.text.sized(tokens::FIGURES_SIZE)))
                     })
                     .debug_selector(|| selector)
                     .when_some(color, Div::text_color)

@@ -438,7 +438,14 @@ fn dragging_a_heading_edge_resizes_its_column_between_48_and_600_pixels_and_keep
             .expect("the engine runs")
             .window_choices()
     });
-    assert!((Choices::read(&saved).widths.of(Column::Label, 1_200.0) - 256.0).abs() < 0.5);
+    assert!(
+        (Choices::read(&saved)
+            .widths
+            .of(Column::Label, 1_200.0, Choices::read(&saved).text)
+            - 256.0)
+            .abs()
+            < 0.5
+    );
     drag_by(window, "edge Label", -250.0);
     assert!((wide(window, "heading Label") - 48.0).abs() < 0.5);
     drag_by(window, "edge Label", 700.0);

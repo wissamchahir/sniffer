@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::Addresses;
+use crate::choices::{Addresses, TextSize};
 use crate::flags::{self, Flag};
 use crate::peers::Status;
 use crate::search::Query;
@@ -84,6 +84,7 @@ pub(crate) struct Saved<'shell> {
     pub(crate) has_city: bool,
     pub(crate) query: &'shell Query,
     pub(crate) row_height: f32,
+    pub(crate) text: TextSize,
     pub(crate) room: f32,
     pub(crate) addresses: Addresses,
 }
@@ -251,10 +252,10 @@ pub(crate) fn table(
             .flex_none()
             .items_center()
             .w_full()
-            .h(px(ROW_HEIGHT))
+            .h(px(saved.text.sized(ROW_HEIGHT)))
             .border_b_1()
             .border_color(tokens.rule)
-            .text_size(px(tokens::HEADING_SIZE))
+            .text_size(px(saved.text.sized(tokens::HEADING_SIZE)))
             .text_color(tokens.muted),
         |header, column| {
             let name = wording::saved_heading(*column);
@@ -287,6 +288,8 @@ pub(crate) fn table(
             .flex_col()
             .flex_1()
             .min_h_0()
+            .text_size(px(saved.text.sized(tokens::TEXT_SIZE)))
+            .line_height(px(saved.text.sized(tokens::LINE_HEIGHT)))
             .child(header)
             .child(list),
     )
@@ -325,7 +328,7 @@ pub(crate) fn row(
                 .debug_selector(|| format!("{name} {count}"))
                 .gap(px(tokens::GAP))
                 .px(px(CELL_INSET))
-                .text_size(px(tokens::HEADING_SIZE))
+                .text_size(px(saved.text.sized(tokens::HEADING_SIZE)))
                 .child(div().font_weight(FontWeight::MEDIUM).child(name))
                 .child(
                     div()
@@ -373,7 +376,7 @@ pub(crate) fn row(
                     })
                     .when(column == Column::Address, |mono| {
                         mono.font_family(tokens::MONO)
-                            .text_size(px(tokens::FIGURES_SIZE))
+                            .text_size(px(saved.text.sized(tokens::FIGURES_SIZE)))
                     })
                     .when(column == Column::Label, |label| {
                         label.font_weight(FontWeight::MEDIUM)

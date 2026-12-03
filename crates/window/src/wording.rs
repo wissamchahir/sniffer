@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Addresses, Charts, Details, Rows, Sidebar, Theme};
+use crate::choices::{Addresses, Charts, Details, Resize, Rows, Sidebar, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -190,6 +190,9 @@ pub(crate) const MENU_DETAILS: &str = "Move Details";
 pub(crate) const MENU_CHARTS: &str = "Show or Hide Charts";
 pub(crate) const MENU_ADDRESSES: &str = "Show or Hide Addresses";
 pub(crate) const MENU_ZOOM: &str = "Zoom Table";
+pub(crate) const MENU_LARGER: &str = "Increase Text Size";
+pub(crate) const MENU_SMALLER: &str = "Decrease Text Size";
+pub(crate) const MENU_RESET_TEXT: &str = "Reset Text Size";
 
 pub(crate) const UNKNOWN: &str = "Unknown";
 pub(crate) const NO_LIST: &str = "No list";
@@ -1387,6 +1390,9 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Addresses(Addresses::Hidden) => HIDE_ADDRESSES.to_owned(),
         Command::Setting(next) => next.name.clone(),
         Command::Zoom => "Zoom table".to_owned(),
+        Command::TextSize(Resize::Increase) => "Increase text size".to_owned(),
+        Command::TextSize(Resize::Decrease) => "Decrease text size".to_owned(),
+        Command::TextSize(Resize::Reset) => "Reset text size".to_owned(),
     }
 }
 
@@ -1413,7 +1419,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Charts(_)
         | Command::Addresses(_)
         | Command::Setting(_)
-        | Command::Zoom => self::command(command),
+        | Command::Zoom
+        | Command::TextSize(_) => self::command(command),
     }
 }
 

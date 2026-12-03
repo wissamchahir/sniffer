@@ -29,6 +29,9 @@ gpui::actions!(
         ListPageUp,
         ListFirst,
         ListLast,
-        ZoomTable
+        ZoomTable,
+        IncreaseTextSize,
+        DecreaseTextSize,
+        ResetTextSize
     ]
 );

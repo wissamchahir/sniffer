@@ -72,6 +72,14 @@ fn each_system_writes_a_shortcut_its_own_way() {
         )
     );
     assert_eq!(
+        [Keys::Larger, Keys::Smaller, Keys::ResetText].map(shown),
+        [
+            ("\u{2318}=".to_owned(), "Ctrl+=".to_owned()),
+            ("\u{2318}-".to_owned(), "Ctrl+-".to_owned()),
+            ("\u{2318}0".to_owned(), "Ctrl+0".to_owned()),
+        ]
+    );
+    assert_eq!(
         (
             Keys::Pause.binding(System::Mac),
             Keys::Pause.binding(System::Windows)
@@ -319,6 +327,10 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
                 "Show or Hide Charts",
                 "Show or Hide Addresses",
                 "Zoom Table",
+                "-",
+                "Increase Text Size",
+                "Decrease Text Size",
+                "Reset Text Size",
             ],
         ),
     ]

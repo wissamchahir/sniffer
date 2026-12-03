@@ -1,6 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Charts, Choices, Details, Developer, Rows, Sidebar, SourceLines, Theme,
+    Addresses, Charts, Choices, Details, Developer, Rows, Sidebar, SourceLines, TextSize, Theme,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -182,6 +182,7 @@ pub(crate) enum Change {
     Theme(Theme),
     Accent(Accent),
     Rows(Rows),
+    TextSize(TextSize),
     Sidebar(Sidebar),
     Details(Details),
     Charts(Charts),

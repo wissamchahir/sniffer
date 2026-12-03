@@ -1,6 +1,6 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Details, Developer, Order, Rows, Sidebar, SourceLines,
-    Theme, Widths, column_saved, hidden_at_first,
+    Addresses, Charts, Choice as _, Choices, Details, Developer, Order, Resize, Rows, Sidebar,
+    SourceLines, TextSize, Theme, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -28,6 +28,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         theme: Theme::System,
         accent: Accent::Ultramarine,
         rows: Rows::Compact,
+        text: TextSize::default(),
         sidebar: Sidebar::Shown,
         details: Details::Right,
         charts: Charts::Shown,
@@ -128,9 +129,9 @@ fn reads_each_saved_width_within_48_and_600_pixels_and_the_default_for_the_rest(
         ("column-width-city", "wide"),
     ]))
     .widths;
-    assert!((widths.of(Column::Label, ROOM) - 200.0).abs() < 0.5);
-    assert!((widths.of(Column::Note, ROOM) - 600.0).abs() < 0.5);
-    assert!((widths.of(Column::City, ROOM) - 100.0).abs() < 0.5);
+    assert!((widths.of(Column::Label, ROOM, TextSize::default()) - 200.0).abs() < 0.5);
+    assert!((widths.of(Column::Note, ROOM, TextSize::default()) - 600.0).abs() < 0.5);
+    assert!((widths.of(Column::City, ROOM, TextSize::default()) - 100.0).abs() < 0.5);
     let mut changed = widths;
     changed.set(Column::Sent, 12.4);
     let Some(SettingValue::Window { name, value }) = changed.saved(Column::Sent) else {
@@ -199,5 +200,27 @@ fn reads_the_saved_column_order_and_moves_a_column_onto_another_either_way() {
         ))
         .order,
         order
+    );
+}
+
+#[test]
+fn the_text_size_reads_back_within_10_to_29_and_steps_by_one() {
+    let read = |word: &str| Choices::read(&saved(&[("text-size", word)])).text;
+    assert!((read("15").sized(13.0) - 15.0).abs() < 0.01);
+    assert!((read("40").sized(13.0) - 29.0).abs() < 0.01);
+    assert!((read("3").sized(13.0) - 10.0).abs() < 0.01);
+    assert_eq!(read("big"), TextSize::default());
+    assert!((TextSize::default().sized(28.0) - 28.0).abs() < 0.01);
+    let larger = TextSize::default().after(Resize::Increase);
+    assert!((larger.sized(13.0) - 14.0).abs() < 0.01);
+    assert_eq!(larger.after(Resize::Reset), TextSize::default());
+    assert_eq!(read("29").after(Resize::Increase), read("29"));
+    assert_eq!(read("10").after(Resize::Decrease), read("10"));
+    assert_eq!(
+        larger.saved(),
+        Some(SettingValue::Window {
+            name: WindowWord::parse("text-size").expect("a word"),
+            value: WindowWord::parse("14").expect("a word"),
+        })
     );
 }

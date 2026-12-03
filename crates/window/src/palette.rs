@@ -2,7 +2,7 @@ mod action;
 mod question;
 
 use crate::assets::Icon;
-use crate::choices::{Addresses, Charts, Details, Sidebar};
+use crate::choices::{Addresses, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category};
 use crate::shell::Shell;
@@ -18,10 +18,11 @@ use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    CopyAddress, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers,
-    FindPeer, ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp,
-    ListPrevious, MoveDetails, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleAddresses,
-    ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
+    CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
+    FilterPeers, FindPeer, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
+    ListPageDown, ListPageUp, ListPrevious, MoveDetails, PauseCapture, Quit, ResetTextSize,
+    ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture, ToggleCharts, ToggleSidebar,
+    ZoomTable,
 };
 pub(crate) use question::{Palette, Prompt, Row, Shown, Text};
 
@@ -35,6 +36,16 @@ const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
 const ROWS_SHOWN: u16 = 12;
+const LARGER_WITH_SHIFT: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-="
+} else {
+    "ctrl-shift-="
+};
+const LARGER_AS_PLUS: &str = if cfg!(target_os = "macos") {
+    "cmd-+"
+} else {
+    "ctrl-+"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum System {
@@ -145,6 +156,7 @@ pub(crate) enum Command {
     Addresses(Addresses),
     Setting(settings::Next),
     Zoom,
+    TextSize(Resize),
 }
 
 pub(crate) struct Offered<'shell> {
@@ -171,6 +183,9 @@ pub(crate) enum Keys {
     Sidebar,
     Dismiss,
     Zoom,
+    Larger,
+    Smaller,
+    ResetText,
 }
 
 impl Command {
@@ -189,6 +204,9 @@ impl Command {
             Self::Sidebar(_) => Some(Keys::Sidebar),
             Self::DismissNotice => Some(Keys::Dismiss),
             Self::Zoom => Some(Keys::Zoom),
+            Self::TextSize(Resize::Increase) => Some(Keys::Larger),
+            Self::TextSize(Resize::Decrease) => Some(Keys::Smaller),
+            Self::TextSize(Resize::Reset) => Some(Keys::ResetText),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
             | Self::Columns
@@ -230,6 +248,12 @@ impl Keys {
             (Self::Dismiss, System::Windows) => "ctrl-shift-.",
             (Self::Zoom, System::Mac) => "cmd-shift-enter",
             (Self::Zoom, System::Windows) => "ctrl-shift-enter",
+            (Self::Larger, System::Mac) => "cmd-=",
+            (Self::Larger, System::Windows) => "ctrl-=",
+            (Self::Smaller, System::Mac) => "cmd--",
+            (Self::Smaller, System::Windows) => "ctrl--",
+            (Self::ResetText, System::Mac) => "cmd-0",
+            (Self::ResetText, System::Windows) => "ctrl-0",
         }
     }
 
@@ -318,6 +342,11 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
         KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
         KeyBinding::new(binding(Keys::Zoom), ZoomTable, None),
+        KeyBinding::new(binding(Keys::Larger), IncreaseTextSize, None),
+        KeyBinding::new(LARGER_WITH_SHIFT, IncreaseTextSize, None),
+        KeyBinding::new(LARGER_AS_PLUS, IncreaseTextSize, None),
+        KeyBinding::new(binding(Keys::Smaller), DecreaseTextSize, None),
+        KeyBinding::new(binding(Keys::ResetText), ResetTextSize, None),
     ]);
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
@@ -356,6 +385,10 @@ pub(crate) fn bind(app: &mut App) {
                 MenuItem::action(wording::MENU_CHARTS, ToggleCharts),
                 MenuItem::action(wording::MENU_ADDRESSES, ToggleAddresses),
                 MenuItem::action(wording::MENU_ZOOM, ZoomTable),
+                MenuItem::separator(),
+                MenuItem::action(wording::MENU_LARGER, IncreaseTextSize),
+                MenuItem::action(wording::MENU_SMALLER, DecreaseTextSize),
+                MenuItem::action(wording::MENU_RESET_TEXT, ResetTextSize),
             ]),
         ]);
     }
@@ -373,6 +406,9 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Sidebar(Sidebar::Hidden),
         Command::DismissNotice,
         Command::Zoom,
+        Command::TextSize(Resize::Increase),
+        Command::TextSize(Resize::Decrease),
+        Command::TextSize(Resize::Reset),
     ]
     .iter()
     .filter_map(|command| {
@@ -409,6 +445,9 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::Charts(offered.charts.other()),
             Command::Addresses(offered.addresses.other()),
             Command::Zoom,
+            Command::TextSize(Resize::Increase),
+            Command::TextSize(Resize::Decrease),
+            Command::TextSize(Resize::Reset),
         ])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.has_selection.then_some(Command::Copy))

@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{self, Charts, Choice as _, Choices, Details, Sidebar, column_saved};
+use crate::choices::{self, Charts, Choice as _, Choices, Details, Resize, Sidebar, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -591,6 +591,10 @@ impl Shell {
             }
             Command::Setting(next) => self.change_setting(next.change, window, context),
             Command::Zoom => self.is_zoomed = !self.is_zoomed,
+            Command::TextSize(resize) => {
+                let text = self.choices.text.after(resize);
+                self.change_setting(Change::TextSize(text), window, context);
+            }
         }
         context.notify();
     }
@@ -729,7 +733,7 @@ impl Shell {
         let height = self.rows_scroll.0.try_borrow().map_or(0.0, |state| {
             f32::from(state.base_handle.bounds().size.height)
         });
-        let row_height = self.choices.rows.height();
+        let row_height = self.row_height();
         let mut rows = 0_usize;
         let mut edge = row_height;
         while edge <= height {
@@ -923,6 +927,10 @@ impl Shell {
             Change::Rows(rows) => {
                 self.choices.rows = rows;
                 rows.saved()
+            }
+            Change::TextSize(text) => {
+                self.choices.text = text;
+                text.saved()
             }
             Change::Sidebar(sidebar) => {
                 self.choices.sidebar = sidebar;
@@ -1902,7 +1910,7 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         let room = self.table_room(f32::from(window.viewport_size().width));
-        let from_width = self.choices.widths.of(column, room);
+        let from_width = self.choices.widths.of(column, room, self.choices.text);
         self.pins
             .start_width(column, x - self.table_left(), from_width);
         context.notify();
@@ -2000,12 +2008,21 @@ impl Shell {
                 &self.choices.hidden,
             )
             .into_iter()
-            .map(|column| (column, self.choices.widths.of(column, room)))
+            .map(|column| {
+                (
+                    column,
+                    self.choices.widths.of(column, room, self.choices.text),
+                )
+            })
             .collect(),
             self.pins.pinned,
             (room, self.has_details_beside()),
-            self.choices.rows.height(),
+            (self.row_height(), self.choices.text),
         )
+    }
+
+    fn row_height(&self) -> f32 {
+        self.choices.text.sized(self.choices.rows.height())
     }
 
     fn saved<'shell>(&'shell self, query: &'shell Query) -> Option<Saved<'shell>> {
@@ -2030,7 +2047,8 @@ impl Shell {
             list,
             has_city: is_city_shown(&self.engine),
             query,
-            row_height: self.choices.rows.height(),
+            row_height: self.row_height(),
+            text: self.choices.text,
             room: self.table_room(self.width),
             addresses: self.choices.addresses,
         })
@@ -2669,6 +2687,24 @@ impl Render for Shell {
             .on_action(context.listener(
                 |shell, _: &palette::ZoomTable, action_window, shell_context| {
                     shell.run(Command::Zoom, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::IncreaseTextSize, action_window, shell_context| {
+                    let command = Command::TextSize(Resize::Increase);
+                    shell.run(command, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::DecreaseTextSize, action_window, shell_context| {
+                    let command = Command::TextSize(Resize::Decrease);
+                    shell.run(command, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ResetTextSize, action_window, shell_context| {
+                    let command = Command::TextSize(Resize::Reset);
+                    shell.run(command, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(
