@@ -2410,6 +2410,24 @@ impl Render for Shell {
                 },
             ))
             .on_action(context.listener(
+                |shell, _: &palette::MoveDetails, action_window, shell_context| {
+                    let other = shell.choices.details.other();
+                    shell.run(Command::Details(other), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ToggleCharts, action_window, shell_context| {
+                    let other = shell.choices.charts.other();
+                    shell.run(Command::Charts(other), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ToggleAddresses, action_window, shell_context| {
+                    let other = shell.choices.addresses.other();
+                    shell.run(Command::Addresses(other), action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
                 |shell, _: &palette::ExportTableCsv, action_window, shell_context| {
                     shell.run(
                         Command::ExportTable(Format::Csv),

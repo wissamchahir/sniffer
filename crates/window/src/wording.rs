@@ -176,6 +176,9 @@ pub(crate) const MENU_FIND_PEER: &str = "Find Peer";
 pub(crate) const MENU_FILTER_PEERS: &str = "Filter Peers";
 pub(crate) const MENU_VIEW: &str = "View";
 pub(crate) const MENU_PALETTE: &str = "Command Palette\u{2026}";
+pub(crate) const MENU_DETAILS: &str = "Move Details";
+pub(crate) const MENU_CHARTS: &str = "Show or Hide Charts";
+pub(crate) const MENU_ADDRESSES: &str = "Show or Hide Addresses";
 
 pub(crate) const UNKNOWN: &str = "Unknown";
 pub(crate) const NO_LIST: &str = "No list";

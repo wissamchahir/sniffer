@@ -19,7 +19,8 @@ use strum::VariantArray as _;
 pub(crate) use action::{
     CopyAddress, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers,
     FindPeer, ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp,
-    ListPrevious, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
+    ListPrevious, MoveDetails, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleAddresses,
+    ToggleCapture, ToggleCharts, ToggleSidebar,
 };
 
 #[cfg(test)]
@@ -292,6 +293,9 @@ pub(crate) fn bind(app: &mut App) {
             Menu::new(wording::MENU_VIEW).items([
                 MenuItem::action(wording::MENU_PALETTE, ShowPalette),
                 MenuItem::action(wording::MENU_SIDEBAR, ToggleSidebar),
+                MenuItem::action(wording::MENU_DETAILS, MoveDetails),
+                MenuItem::action(wording::MENU_CHARTS, ToggleCharts),
+                MenuItem::action(wording::MENU_ADDRESSES, ToggleAddresses),
             ]),
         ]);
     }

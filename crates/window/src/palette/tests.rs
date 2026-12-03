@@ -246,7 +246,13 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
         ("Edit", vec!["Copy Address", "Find Peer", "Filter Peers"]),
         (
             "View",
-            vec!["Command Palette\u{2026}", "Show or Hide Sidebar"],
+            vec![
+                "Command Palette\u{2026}",
+                "Show or Hide Sidebar",
+                "Move Details",
+                "Show or Hide Charts",
+                "Show or Hide Addresses",
+            ],
         ),
     ]
     .map(|(name, items)| {
@@ -324,5 +330,28 @@ fn the_highlighted_row_scrolls_into_view(app: &mut TestAppContext) {
     assert!(
         f32::from(last.bottom()) <= f32::from(field.bottom()) + rows_height() + 1.0,
         "{last:?} above the end of the list"
+    );
+}
+
+#[gpui::test]
+fn the_view_menu_actions_change_the_layout(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    let layout = |drawn: &mut VisualTestContext| {
+        shell.read_with(drawn, |view, _| {
+            let choices = view.window_choices();
+            (choices.details, choices.charts, choices.addresses)
+        })
+    };
+    assert_eq!(
+        layout(window),
+        (Details::Right, Charts::Shown, Addresses::Shown)
+    );
+    window.dispatch_action(super::MoveDetails);
+    window.dispatch_action(super::ToggleCharts);
+    window.dispatch_action(super::ToggleAddresses);
+    window.run_until_parked();
+    assert_eq!(
+        layout(window),
+        (Details::Below, Charts::Hidden, Addresses::Hidden)
     );
 }
