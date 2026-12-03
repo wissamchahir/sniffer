@@ -315,7 +315,7 @@ fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) 
     assert!(is_drawn(window, "Line loss On"));
     assert!(is_drawn(
         window,
-        "sniffer watch notifies you when your line starts losing packets. This window doesn\u{2019}t raise notifications."
+        "Notifies you when your line starts losing packets."
     ));
     shell.read_with(window, |view, _| {
         let sniffer = view.engine().sniffer().expect("the engine runs");

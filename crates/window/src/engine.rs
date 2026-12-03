@@ -1,5 +1,6 @@
 use crate::peers::Status;
 use crate::sparkline::{self, Look};
+use sniffer_engine::alerts::Alert;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
 use sniffer_engine::charts::{Charts, Second, Until};
@@ -123,10 +124,22 @@ impl Control {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct News {
+    pub(crate) alerts: Vec<Alert>,
+}
+
+impl News {
+    fn take(&mut self, view: &mut View) {
+        self.alerts.append(&mut view.alerts);
+    }
+}
+
 pub(crate) struct Running {
     sniffer: Sniffer,
     watcher: Watcher,
     view: View,
+    news: News,
     left_behind: u64,
     places: PlaceColumns,
     is_loading_cities: bool,
@@ -142,8 +155,11 @@ pub(crate) struct Running {
 impl Running {
     fn new(sniffer: Sniffer) -> Self {
         let mut watcher = Watcher::default();
-        let view = watcher.look(&sniffer, None);
+        let mut view = watcher.look(&sniffer, None);
+        let mut news = News::default();
+        news.take(&mut view);
         let mut running = Self {
+            news,
             left_behind: sniffer.left_behind(),
             places: sniffer.columns(),
             is_loading_cities: sniffer.is_loading_cities(),
@@ -165,7 +181,8 @@ impl Running {
 
     fn look(&mut self) -> bool {
         self.looks = 0;
-        let view = self.watcher.look(&self.sniffer, None);
+        let mut view = self.watcher.look(&self.sniffer, None);
+        self.news.take(&mut view);
         self.left_behind = self.sniffer.left_behind();
         self.places = self.sniffer.columns();
         self.is_loading_cities = self.sniffer.is_loading_cities();
@@ -240,6 +257,13 @@ impl Engine {
         match self {
             Self::Running(running) => Some((running.charts.packets.last, running.busiest)),
             Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn take_news(&mut self) -> News {
+        match self {
+            Self::Running(running) => mem::take(&mut running.news),
+            Self::Unstarted(_) | Self::Stopped => News::default(),
         }
     }
 

@@ -1,9 +1,14 @@
-use super::{address, hostname, rule_target};
+use super::{address, hostname, notice, notice_refused, rule_target};
 use crate::choices::Addresses;
+use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::Target;
+use sniffer_engine::message::Message;
 use sniffer_engine::testing::{sentences, source_files};
+use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::{Duration, SystemTime};
 
 const FONT_FAMILIES: [&str; 1] = ["JetBrains Mono"];
 
@@ -56,5 +61,184 @@ fn hidden_addresses_cover_every_address_hostname_and_rule_target() {
     assert_eq!(
         rule_target(&Target::Address(four), Addresses::Hidden),
         "Address \u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+    );
+}
+
+fn worded(title: &str, body: &str) -> Notice {
+    Notice {
+        title: title.to_owned(),
+        body: body.to_owned(),
+    }
+}
+
+#[test]
+fn words_a_notice_for_each_kind_of_alert_and_hides_its_addresses_when_asked() {
+    let friend = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+    let phone = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 31));
+    let avoid = vec!["Avoid".to_owned(), "Friends".to_owned()];
+    let listed = Alert::ListedPeer {
+        address: friend,
+        lists: avoid.clone(),
+    };
+    let rejoined = Alert::ListedRejoin {
+        address: friend,
+        lists: avoid,
+        away: Duration::from_secs(150),
+    };
+    let device = Alert::NewDevice {
+        hardware: [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90],
+        addresses: vec![phone],
+        maker: Some("Apple, Inc.".to_owned()),
+    };
+    let quiet_device = Alert::NewDevice {
+        hardware: [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03],
+        addresses: Vec::new(),
+        maker: None,
+    };
+    let lost = |lost, sent| Alert::LineLoss {
+        target: IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+        at: SystemTime::UNIX_EPOCH,
+        lost,
+        sent,
+    };
+    let (first_loss, latest_loss) = (lost(1, 3), lost(3, 6));
+    let peer = Alert::NewPeer { address: friend };
+    let cases = [
+        (
+            AlertKind::NewPeer,
+            vec![&peer],
+            worded("New peer", "203.0.113.7"),
+        ),
+        (
+            AlertKind::NewPeer,
+            vec![&peer, &peer],
+            worded("2 new peers", "203.0.113.7, 203.0.113.7"),
+        ),
+        (
+            AlertKind::ListedPeer,
+            vec![&listed],
+            worded("Listed peer joined", "203.0.113.7 (Avoid, Friends)"),
+        ),
+        (
+            AlertKind::ListedPeer,
+            vec![&listed, &listed],
+            worded(
+                "2 listed peers joined",
+                "203.0.113.7 (Avoid, Friends); 203.0.113.7 (Avoid, Friends)",
+            ),
+        ),
+        (
+            AlertKind::ListedRejoin,
+            vec![&rejoined],
+            worded(
+                "Listed peer came back",
+                "203.0.113.7 (Avoid, Friends), away 2 min",
+            ),
+        ),
+        (
+            AlertKind::ListedRejoin,
+            vec![&rejoined, &rejoined],
+            worded(
+                "2 listed peers came back",
+                "203.0.113.7 (Avoid, Friends), away 2 min; 203.0.113.7 (Avoid, Friends), away 2 min",
+            ),
+        ),
+        (
+            AlertKind::NewDevice,
+            vec![&device],
+            worded(
+                "New device",
+                "B2:E8:59:76:0C:90 at 192.168.137.31, Apple, Inc.",
+            ),
+        ),
+        (
+            AlertKind::NewDevice,
+            vec![&device, &quiet_device],
+            worded(
+                "2 new devices",
+                "B2:E8:59:76:0C:90 at 192.168.137.31, Apple, Inc.; 28:6F:B9:01:02:03",
+            ),
+        ),
+        (
+            AlertKind::LineLoss,
+            vec![&first_loss, &latest_loss],
+            worded(
+                "Your line is losing packets",
+                "An echo to 1.1.1.1 got no answer, 3 of 6 lost.",
+            ),
+        ),
+    ];
+    for (kind, alerts, expected) in cases {
+        assert_eq!(notice(kind, &alerts, Addresses::Shown), expected);
+    }
+    assert_eq!(
+        notice(AlertKind::NewPeer, &[&peer], Addresses::Hidden),
+        worded(
+            "New peer",
+            "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+        )
+    );
+}
+
+#[test]
+fn says_why_windows_refused_a_notification_and_what_to_do() {
+    let cases = [
+        (
+            Refusal::Off(Blocker::YourAccount),
+            "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.",
+        ),
+        (
+            Refusal::Off(Blocker::GroupPolicy),
+            "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off.",
+        ),
+        (
+            Refusal::Off(Blocker::Manifest),
+            "Windows says Sniffer can\u{2019}t show notifications.",
+        ),
+        (
+            Refusal::Failed {
+                step: Step::Register,
+                why: Message::Text("access denied".to_owned()),
+            },
+            "Windows wouldn\u{2019}t show the notification, saving Sniffer\u{2019}s name in the registry: access denied",
+        ),
+        (
+            Refusal::Failed {
+                step: Step::Notifier,
+                why: Message::Kind(ErrorKind::PermissionDenied),
+            },
+            "Windows wouldn\u{2019}t show the notification, opening the notifier: permission denied",
+        ),
+        (
+            Refusal::Failed {
+                step: Step::Setting,
+                why: Message::Text("no setting".to_owned()),
+            },
+            "Windows wouldn\u{2019}t show the notification, reading the notification setting: no setting",
+        ),
+        (
+            Refusal::Failed {
+                step: Step::Toast,
+                why: Message::Text("bad XML".to_owned()),
+            },
+            "Windows wouldn\u{2019}t show the notification, building the notification: bad XML",
+        ),
+        (
+            Refusal::Failed {
+                step: Step::Send,
+                why: Message::Text("no notifier".to_owned()),
+            },
+            "Windows wouldn\u{2019}t show the notification, sending it: no notifier",
+        ),
+    ];
+    for (refusal, sentence) in cases {
+        assert_eq!(notice_refused(&refusal), sentence);
+    }
+    assert!(
+        notice_refused(&Refusal::Failed {
+            step: Step::Send,
+            why: Message::Code(5),
+        })
+        .starts_with("Windows wouldn\u{2019}t show the notification, sending it: "),
     );
 }

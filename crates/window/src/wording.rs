@@ -14,14 +14,16 @@ use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Outcome, Unread};
 use sniffer_engine::adapter::{Origin, Sharing};
-use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
+use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
+use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::source::Source;
@@ -30,6 +32,8 @@ use sniffer_engine::storage::{
     ImportReport, ListColor, Problem, SaveFailure, Section as Part, TextKind,
 };
 use sniffer_engine::text;
+use sniffer_engine::toast::{self, Blocker, Notice, Step};
+use std::io;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -813,9 +817,125 @@ pub(crate) fn alert_does(kind: AlertKind) -> String {
         AlertKind::NewDevice => "a new device appears on the console\u{2019}s network",
         AlertKind::LineLoss => "your line starts losing packets",
     };
-    format!(
-        "sniffer watch notifies you when {when}. This window doesn\u{2019}t raise notifications."
-    )
+    format!("Notifies you when {when}.")
+}
+
+pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert], addresses: Addresses) -> Notice {
+    let count = alerts.len();
+    let title = match (kind, count) {
+        (AlertKind::NewPeer, 1) => "New peer".to_owned(),
+        (AlertKind::NewPeer, _) => format!("{count} new peers"),
+        (AlertKind::ListedPeer, 1) => "Listed peer joined".to_owned(),
+        (AlertKind::ListedPeer, _) => format!("{count} listed peers joined"),
+        (AlertKind::ListedRejoin, 1) => "Listed peer came back".to_owned(),
+        (AlertKind::ListedRejoin, _) => format!("{count} listed peers came back"),
+        (AlertKind::NewDevice, 1) => "New device".to_owned(),
+        (AlertKind::NewDevice, _) => format!("{count} new devices"),
+        (AlertKind::LineLoss, _) => "Your line is losing packets".to_owned(),
+    };
+    let shown: Vec<&Alert> = match kind {
+        AlertKind::LineLoss => alerts.last().copied().into_iter().collect(),
+        AlertKind::NewPeer
+        | AlertKind::ListedPeer
+        | AlertKind::ListedRejoin
+        | AlertKind::NewDevice => alerts.to_vec(),
+    };
+    let separator = if kind == AlertKind::NewPeer {
+        ", "
+    } else {
+        "; "
+    };
+    let lines: Vec<String> = shown
+        .into_iter()
+        .map(|alert| notice_line(alert, addresses))
+        .collect();
+    Notice {
+        title,
+        body: lines.join(separator),
+    }
+}
+
+fn notice_line(alert: &Alert, addresses: Addresses) -> String {
+    match alert {
+        Alert::NewPeer { address: peer } => address(*peer, addresses),
+        Alert::ListedPeer {
+            address: peer,
+            lists,
+        } => {
+            format!("{} ({})", address(*peer, addresses), list_names(lists))
+        }
+        Alert::ListedRejoin {
+            address: peer,
+            lists,
+            away,
+        } => format!(
+            "{} ({}), away {}",
+            address(*peer, addresses),
+            list_names(lists),
+            since_text(*away)
+        ),
+        Alert::NewDevice {
+            hardware,
+            addresses: held,
+            maker,
+        } => {
+            let place = if held.is_empty() {
+                String::new()
+            } else {
+                let shown: Vec<String> = held
+                    .iter()
+                    .map(|&held_address| address(held_address, addresses))
+                    .collect();
+                format!(" at {}", shown.join(", "))
+            };
+            let mut parts = vec![format!("{}{place}", DeviceChoice::Device(*hardware))];
+            parts.extend(maker.as_deref().map(text::shown));
+            parts.join(", ")
+        }
+        Alert::LineLoss {
+            target, lost, sent, ..
+        } => format!(
+            "An echo to {} got no answer, {lost} of {sent} lost.",
+            address(*target, addresses)
+        ),
+    }
+}
+
+fn list_names(lists: &[String]) -> String {
+    let names: Vec<String> = lists.iter().map(|list| text::shown(list)).collect();
+    names.join(", ")
+}
+
+pub(crate) fn notice_refused(refusal: &toast::Refusal) -> String {
+    match refusal {
+        toast::Refusal::Off(Blocker::ThisApp) => "Windows isn\u{2019}t showing Sniffer\u{2019}s notifications, because you turned them off for Sniffer. Turn them on in Settings > System > Notifications.".to_owned(),
+        toast::Refusal::Off(Blocker::YourAccount) => "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.".to_owned(),
+        toast::Refusal::Off(Blocker::GroupPolicy) => "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off.".to_owned(),
+        toast::Refusal::Off(Blocker::Manifest) => "Windows says Sniffer can\u{2019}t show notifications.".to_owned(),
+        toast::Refusal::Failed { step, why } => format!(
+            "Windows wouldn\u{2019}t show the notification, {}: {}",
+            notice_step(*step),
+            text::shown(&said(why))
+        ),
+    }
+}
+
+const fn notice_step(step: Step) -> &'static str {
+    match step {
+        Step::Register => "saving Sniffer\u{2019}s name in the registry",
+        Step::Notifier => "opening the notifier",
+        Step::Setting => "reading the notification setting",
+        Step::Toast => "building the notification",
+        Step::Send => "sending it",
+    }
+}
+
+fn said(message: &Message) -> String {
+    match message {
+        Message::Code(code) => io::Error::from_raw_os_error(*code).to_string(),
+        Message::Kind(kind) => io::Error::from(*kind).to_string(),
+        Message::Text(said) => said.clone(),
+    }
 }
 
 pub(crate) fn npcap_version(npcap: Option<Result<Npcap, Defect>>) -> (String, String) {

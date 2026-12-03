@@ -1,4 +1,4 @@
-use gpui::{App, FontFeatures, Hsla, Rgba, WindowAppearance, px};
+use gpui::{Anchor, App, FontFeatures, Hsla, Rgba, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::storage::ListColor;
 use std::borrow::Cow;
@@ -222,6 +222,7 @@ impl Tokens {
             theme.caret = self.accent;
             theme.title_bar = self.panel;
             theme.title_bar_border = self.panel;
+            theme.notification.placement = Anchor::BottomRight;
         });
     }
 }

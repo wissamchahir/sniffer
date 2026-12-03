@@ -8,6 +8,7 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
+use crate::notices;
 use crate::pages::{self, History, Remembered};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
@@ -117,14 +118,24 @@ impl Shell {
             })
             .detach();
         context
-            .spawn(async move |shell, application| {
+            .spawn_in(window, async move |shell, application| {
                 loop {
                     application.background_executor().timer(LOOK_INTERVAL).await;
-                    let is_open = shell.update(application, |opened, shell_context| {
-                        if opened.engine.follow() {
-                            shell_context.notify();
-                        }
-                    });
+                    let is_open =
+                        shell.update_in(application, |opened, opened_window, shell_context| {
+                            let has_changed = opened.engine.follow();
+                            notices::raise(
+                                &opened.engine.take_news(),
+                                opened.choices.addresses,
+                                opened.tokens(),
+                                notices::system,
+                                opened_window,
+                                shell_context,
+                            );
+                            if has_changed {
+                                shell_context.notify();
+                            }
+                        });
                     if is_open.is_err() {
                         break;
                     }

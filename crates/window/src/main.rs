@@ -15,6 +15,7 @@ mod filters;
 mod flags;
 mod lists;
 mod menu;
+mod notices;
 mod pages;
 mod palette;
 mod panel;
@@ -43,10 +44,14 @@ use gpui::{
 };
 use gpui_component::{Root, TitleBar};
 use shell::Shell;
+#[cfg(any(not(windows), test))]
+use sniffer_engine::toast;
 use std::env;
 
 fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
     gpui_component::init(app);
+    #[cfg(any(not(windows), test))]
+    app.set_app_identity(toast::APP_ID, toast::APP_NAME);
     palette::bind(app);
     app.text_system().add_fonts(tokens::fonts())?;
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
