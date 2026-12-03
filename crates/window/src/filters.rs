@@ -213,6 +213,7 @@ pub(crate) fn values(
     context: &Context<'_, Shell>,
 ) -> Div {
     let icon_side = tokens::icon_side(scale);
+    let chevron_side = tokens::small_icon_side(scale);
     let name = wording::field(field);
     let back = row(ElementId::Name("filter-back".into()), tokens)
         .debug_selector(|| format!("back {name}"))
@@ -220,7 +221,7 @@ pub(crate) fn values(
         .aria_label(wording::BACK_TO_FILTERS)
         .border_b_1()
         .border_color(tokens.rule)
-        .child(Icon::ChevronLeft.draw(tokens.muted, icon_side))
+        .child(Icon::ChevronLeft.draw(tokens.muted, chevron_side))
         .child(div().font_weight(FontWeight::MEDIUM).child(name))
         .on_click(context.listener(|shell, _, _, shell_context| {
             shell.open_filter(None, shell_context);

@@ -479,7 +479,7 @@ fn notes(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Vec
         list_toggle(
             (name, list.color, place),
             is_on,
-            tokens::icon_side(shown.scale),
+            tokens::small_icon_side(shown.scale),
             tokens,
             context,
         )

@@ -2309,7 +2309,12 @@ impl Render for Shell {
                         window.scale_factor(),
                         context,
                     ),
-                    None => filters::fields(&self.filters, tokens, icon_side, context),
+                    None => filters::fields(
+                        &self.filters,
+                        tokens,
+                        tokens::small_icon_side(window.scale_factor()),
+                        context,
+                    ),
                 },
                 tokens,
                 context,
