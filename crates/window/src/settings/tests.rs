@@ -195,6 +195,25 @@ fn the_details_move_below_the_table_and_stay_there(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_charts_hide_from_layout_and_stay_hidden(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    assert!(is_drawn(window, "Packets/s"));
+    click(window, "Settings");
+    click(window, "Layout");
+    click(window, "Charts Hidden");
+    click(window, "Back");
+    assert!(!is_drawn(window, "Packets/s"));
+    assert!(is_drawn(window, ROW));
+    assert_eq!(
+        window_words(&shell, window).get(&word("charts")),
+        Some(&word("hidden"))
+    );
+    let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    assert!(!is_drawn(again, "Packets/s"));
+}
+
+#[gpui::test]
 fn searching_settings_shows_matches_from_every_category_or_says_none_match(
     app: &mut TestAppContext,
 ) {

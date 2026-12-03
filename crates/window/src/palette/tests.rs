@@ -1,5 +1,5 @@
 use super::{Command, Keys, Offered, System, commands};
-use crate::choices::{Details, Sidebar};
+use crate::choices::{Charts, Details, Sidebar};
 use crate::engine::Control;
 use crate::settings::Category;
 use crate::sidebar::Place;
@@ -68,6 +68,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         has_filters: false,
         sidebar: Sidebar::Shown,
         details: Details::Right,
+        charts: Charts::Shown,
         lists: vec![Place::List("Friends".into())],
     };
     assert_eq!(
@@ -91,6 +92,10 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(
         commands(&offered(false), "details"),
         [Command::Details(Details::Below)]
+    );
+    assert_eq!(
+        commands(&offered(false), "charts"),
+        [Command::Charts(Charts::Hidden)]
     );
     assert_eq!(commands(&offered(false), "zzz"), []);
 }

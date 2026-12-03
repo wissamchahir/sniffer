@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Details, Rows, Sidebar, Theme};
+use crate::choices::{Charts, Details, Rows, Sidebar, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -107,6 +107,8 @@ pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
 pub(crate) const DETAILS: &str = "Details";
 pub(crate) const DETAILS_DOES: &str =
     "Shows a peer\u{2019}s details to the right of the table or below it.";
+pub(crate) const CHARTS: &str = "Charts";
+pub(crate) const CHARTS_DOES: &str = "Shows the packets, players and ping charts above the table.";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
@@ -843,6 +845,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Sidebar(Sidebar::Hidden) => HIDE_SIDEBAR.to_owned(),
         Command::Details(Details::Right) => "Move details to the right".to_owned(),
         Command::Details(Details::Below) => "Move details below".to_owned(),
+        Command::Charts(Charts::Shown) => "Show charts".to_owned(),
+        Command::Charts(Charts::Hidden) => "Hide charts".to_owned(),
     }
 }
 
@@ -863,7 +867,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::NewList
         | Command::Show(_)
         | Command::Category(_)
-        | Command::Details(_) => self::command(command),
+        | Command::Details(_)
+        | Command::Charts(_) => self::command(command),
     }
 }
 

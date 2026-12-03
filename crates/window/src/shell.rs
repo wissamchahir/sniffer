@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{self, Choice as _, Choices, Details, Sidebar, column_saved};
+use crate::choices::{self, Charts, Choice as _, Choices, Details, Sidebar, column_saved};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -283,6 +283,7 @@ impl Shell {
             has_filters: !self.filters.is_empty(),
             sidebar: self.choices.sidebar,
             details: self.choices.details,
+            charts: self.choices.charts,
             lists,
         };
         palette::commands(&offered, &self.command_search.read(context).value())
@@ -356,6 +357,9 @@ impl Shell {
             }
             Command::Details(details) => {
                 self.change_setting(Change::Details(details), window, context);
+            }
+            Command::Charts(charts) => {
+                self.change_setting(Change::Charts(charts), window, context);
             }
         }
         context.notify();
@@ -554,6 +558,10 @@ impl Shell {
             Change::Details(details) => {
                 self.choices.details = details;
                 details.saved()
+            }
+            Change::Charts(charts) => {
+                self.choices.charts = charts;
+                charts.saved()
             }
             Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
@@ -1733,10 +1741,11 @@ impl Render for Shell {
                 )
         });
         let is_settings = self.place == Place::Settings;
-        let has_charts = !matches!(
-            self.place,
-            Place::History | Place::Devices | Place::Settings
-        );
+        let has_charts = self.choices.charts == Charts::Shown
+            && !matches!(
+                self.place,
+                Place::History | Place::Devices | Place::Settings
+            );
         let strip = self
             .engine
             .charts()
