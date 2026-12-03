@@ -133,7 +133,8 @@ Each field in use shows as a chip under the header, and Clear filters removes th
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
-Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
+Keep mine and Use the file's choose the `ImportMode`, and show only when a label, a note or a list's color in the file differs from yours.
+The preview counts lists apart from list entries, so a file of empty lists still has something to import.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
 Export table as CSV and Export table as JSON, in the palette, Settings > Data and a Mac's File menu, save the rows the peer table shows through `export::csv` and `export::json`, the same files `sniffer export` writes.
 They keep the Session view's search and filters, use Everyone from any other page, and leave out hidden peers, as `export` does.

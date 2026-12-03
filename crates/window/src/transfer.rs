@@ -49,6 +49,7 @@ pub(crate) enum Entries {
     Labels,
     Notes,
     Lists,
+    Members,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +98,8 @@ fn counts(report: &ImportReport, entries: Entries) -> Counts {
     match entries {
         Entries::Labels => report.labels,
         Entries::Notes => report.notes,
-        Entries::Lists => report.lists,
+        Entries::Lists => report.saved_lists,
+        Entries::Members => report.lists,
     }
 }
 
@@ -110,9 +112,14 @@ fn count(counts: Counts, outcome: Outcome) -> usize {
 }
 
 pub(crate) fn has_changes(report: &ImportReport) -> bool {
-    [report.labels, report.notes, report.lists]
-        .iter()
-        .any(|counts| counts.added > 0 || counts.replaced > 0)
+    [
+        report.labels,
+        report.notes,
+        report.saved_lists,
+        report.lists,
+    ]
+    .iter()
+    .any(|counts| counts.added > 0 || counts.replaced > 0)
 }
 
 pub(crate) fn layer(
@@ -123,7 +130,13 @@ pub(crate) fn layer(
     let has_changes = has_changes(&preview.report);
     let outcomes = [Outcome::Add, Outcome::Keep, Outcome::Replace];
     let headings = outcomes.map(|outcome| wording::outcome(outcome).to_owned());
-    let rows = [Entries::Labels, Entries::Notes, Entries::Lists].map(|entries| {
+    let rows = [
+        Entries::Labels,
+        Entries::Notes,
+        Entries::Lists,
+        Entries::Members,
+    ]
+    .map(|entries| {
         let found = counts(&preview.report, entries);
         let name = wording::entries(entries);
         let cells = outcomes.map(|outcome| {

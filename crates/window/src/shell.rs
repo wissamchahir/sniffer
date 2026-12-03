@@ -1868,7 +1868,9 @@ impl Shell {
         Some(Preview {
             import,
             report,
-            has_differences: replaced.labels.replaced > 0 || replaced.notes.replaced > 0,
+            has_differences: [replaced.labels, replaced.notes, replaced.saved_lists]
+                .iter()
+                .any(|counts| counts.replaced > 0),
         })
     }
 

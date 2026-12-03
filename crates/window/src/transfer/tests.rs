@@ -5,7 +5,7 @@ use crate::tests::{
     save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use sniffer_engine::storage::{NotebookFile, PeerNotes};
+use sniffer_engine::storage::{Edit, ListColor, ListName, NotebookFile, PeerNotes};
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
@@ -65,7 +65,7 @@ fn an_import_shows_what_it_adds_and_keeps_yours_by_default(app: &mut TestAppCont
         "Labels Keep: 1",
         "Labels Replace: 0",
         "List entries Add: 1",
-        "Labels and notes that differ",
+        "Labels, notes and list colors that differ",
         "Keep mine",
         "Use the file\u{2019}s",
     ] {
@@ -128,7 +128,10 @@ fn an_import_with_nothing_new_says_so_and_escape_cancels_it(app: &mut TestAppCon
         window,
         "This file has nothing to add to your saved people."
     ));
-    assert!(!is_drawn(window, "Labels and notes that differ"));
+    assert!(!is_drawn(
+        window,
+        "Labels, notes and list colors that differ"
+    ));
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     assert!(!is_drawn(window, "Import saved people"));
@@ -164,7 +167,7 @@ fn an_export_saves_a_file_that_imports_as_the_same_notebook(app: &mut TestAppCon
     window.run_until_parked();
     assert!(is_drawn(
         window,
-        "Exported 1 label, 1 note and 1 list entry to export.json."
+        "Exported 1 label, 1 note, 1 list and 1 list entry to export.json."
     ));
     let read = NotebookFile::read_limited(fs::File::open(&path).expect("the export exists"))
         .expect("the export reads as a notebook");
@@ -176,6 +179,126 @@ fn an_export_saves_a_file_that_imports_as_the_same_notebook(app: &mut TestAppCon
             .expect("the notebook reads")
     });
     assert_eq!(read, saved);
+}
+
+fn notebook_file(shell: &Entity<Shell>, window: &VisualTestContext) -> NotebookFile {
+    shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .notebook_file()
+            .expect("the notebook reads")
+    })
+}
+
+#[gpui::test]
+fn an_export_imported_into_an_empty_notebook_gives_back_each_list_in_order_with_its_color(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened_with_a_friend(app, &scratch);
+    let name = |text: &str| ListName::parse(text).expect("a list name");
+    save(
+        &shell,
+        window,
+        vec![
+            listed(RIVAL, "Avoid"),
+            Edit::MakeList(name("Crew")),
+            Edit::ColorList {
+                list: name("Avoid"),
+                color: ListColor::Green,
+            },
+            Edit::MoveList {
+                list: name("Crew"),
+                to: 0,
+            },
+        ],
+    );
+    click(window, "Export");
+    let path = scratch.path().join("export.json");
+    export_to(window, &path);
+    assert!(is_drawn(
+        window,
+        "Exported 1 label, 0 notes, 2 lists and 1 list entry to export.json."
+    ));
+    let exported = notebook_file(&shell, window);
+    shell.update(window, |view, _| view.engine_mut().stop());
+
+    let empty = Scratch::new();
+    let (fresh, again) = open_on(app, engine_keeping(&empty, TestCapture::opened()));
+    run_command(again, "import");
+    again.simulate_path_prompt_response(move |_| Some(vec![path]));
+    again.run_until_parked();
+    assert!(is_drawn(again, "Lists Add: 2"));
+    assert!(is_drawn(again, "List entries Add: 1"));
+    click(again, "Import");
+    refresh(&fresh, again);
+    assert!(is_drawn(
+        again,
+        "Imported export.json. Sniffer added 4 entries, kept 0 and replaced 0."
+    ));
+    assert_eq!(notebook_file(&fresh, again), exported);
+    assert!(is_drawn(again, "Sidebar Crew amber"));
+    assert!(is_drawn(again, "Sidebar Avoid green"));
+}
+
+#[gpui::test]
+fn use_the_files_gives_a_list_the_files_color_and_keeps_its_place(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened_with_a_friend(app, &scratch);
+    save(
+        &shell,
+        window,
+        vec![listed(FRIEND, "Mates"), listed(RIVAL, "Avoid")],
+    );
+    let path = scratch.path().join("notebook.json");
+    fs::write(
+        &path,
+        FILE.replace(
+            "}}",
+            "},\"saved_lists\":[{\"name\":\"Avoid\",\"color\":\"pink\"}]}",
+        ),
+    )
+    .expect("the test file saves");
+    choose_file(window, &path);
+    assert!(is_drawn(window, "Lists Keep: 1"));
+    assert!(is_drawn(
+        window,
+        "Labels, notes and list colors that differ"
+    ));
+    click(window, "Use the file\u{2019}s");
+    assert!(is_drawn(window, "Lists Replace: 1"));
+    click(window, "Import");
+    refresh(&shell, window);
+    assert!(is_drawn(window, "Sidebar Avoid pink"));
+    assert!(is_drawn(window, "Sidebar Mates blue"));
+    let names: Vec<String> = notebook_file(&shell, window)
+        .saved_lists
+        .iter()
+        .map(|saved| saved.name.text().to_owned())
+        .collect();
+    assert_eq!(names, ["Mates", "Avoid"]);
+}
+
+#[gpui::test]
+fn a_file_with_a_list_of_an_unknown_color_is_refused(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = opened_with_a_friend(app, &scratch);
+    let path = scratch.path().join("notebook.json");
+    fs::write(
+        &path,
+        FILE.replace(
+            "}}",
+            "},\"saved_lists\":[{\"name\":\"Avoid\",\"color\":\"teal\"}]}",
+        ),
+    )
+    .expect("the test file saves");
+    choose_file(window, &path);
+    assert!(is_drawn(
+        window,
+        "Sniffer couldn't import notebook.json, because one of its lists has a color Sniffer doesn't know."
+    ));
+    assert!(!is_drawn(window, "Import saved people"));
 }
 
 fn export_to(window: &VisualTestContext, path: &Path) {

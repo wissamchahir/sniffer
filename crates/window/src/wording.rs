@@ -90,7 +90,7 @@ pub(crate) const IMPORT: &str = "Import";
 pub(crate) const EXPORT: &str = "Export";
 pub(crate) const CHOOSE: &str = "Choose";
 pub(crate) const IMPORT_TITLE: &str = "Import saved people";
-pub(crate) const DIFFERENCES: &str = "Labels and notes that differ";
+pub(crate) const DIFFERENCES: &str = "Labels, notes and list colors that differ";
 pub(crate) const NOTHING_TO_IMPORT: &str = "This file has nothing to add to your saved people.";
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const HIDE_ANYWAY: &str = "Hide anyway";
@@ -226,7 +226,8 @@ pub(crate) fn entries(entries: Entries) -> &'static str {
     match entries {
         Entries::Labels => "Labels",
         Entries::Notes => "Notes",
-        Entries::Lists => "List entries",
+        Entries::Lists => "Lists",
+        Entries::Members => "List entries",
     }
 }
 
@@ -238,7 +239,12 @@ pub(crate) fn mode(mode: ImportMode) -> &'static str {
 }
 
 pub(crate) fn imported(name: &str, report: &ImportReport) -> String {
-    let parts = [report.labels, report.notes, report.lists];
+    let parts = [
+        report.labels,
+        report.notes,
+        report.saved_lists,
+        report.lists,
+    ];
     let total =
         |of: fn(&Counts) -> usize| parts.iter().map(of).fold(0_usize, usize::saturating_add);
     format!(
@@ -318,9 +324,10 @@ fn entry_problem(problem: EntryProblem) -> &'static str {
 
 pub(crate) fn exported(name: &str, contents: Contents) -> String {
     format!(
-        "Exported {}, {} and {} to {name}.",
+        "Exported {}, {}, {} and {} to {name}.",
         counted(contents.labels, "label", "labels"),
         counted(contents.notes, "note", "notes"),
+        counted(contents.saved_lists, "list", "lists"),
         counted(contents.lists, "list entry", "list entries")
     )
 }

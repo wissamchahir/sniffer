@@ -1,10 +1,11 @@
-use super::{address, arp_warning, hostname, notice, notice_refused, rule_target};
+use super::{address, arp_warning, hostname, import_failure, notice, notice_refused, rule_target};
 use crate::choices::Addresses;
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::message::Message;
+use sniffer_engine::storage::{ImportFailure, SavedListProblem};
 use sniffer_engine::testing::{sentences, source_files};
 use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
 use std::io::ErrorKind;
@@ -262,4 +263,28 @@ fn says_why_windows_refused_a_notification_and_what_to_do() {
         })
         .starts_with("Windows wouldn\u{2019}t show the notification, sending it: "),
     );
+}
+
+#[test]
+fn says_why_a_saved_list_in_a_file_is_refused() {
+    assert_eq!(
+        import_failure(&ImportFailure::SavedListsNotOrdered),
+        "its lists aren't in an array"
+    );
+    for (problem, said) in [
+        (SavedListProblem::NotObject, "isn't an object"),
+        (SavedListProblem::NotText, "has a name that isn't text"),
+        (SavedListProblem::Empty, "has an empty name"),
+        (SavedListProblem::NameTooLong, "has a name that's too long"),
+        (
+            SavedListProblem::UnknownColor,
+            "has a color Sniffer doesn't know",
+        ),
+        (SavedListProblem::Twice, "has the name of another list"),
+    ] {
+        assert_eq!(
+            import_failure(&ImportFailure::SavedList { place: 0, problem }),
+            format!("one of its lists {said}")
+        );
+    }
 }
