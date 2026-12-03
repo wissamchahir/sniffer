@@ -566,11 +566,14 @@ impl Shell {
         }
         let is_typing = !self.focus.is_focused(window);
         let can_step = !is_typing && self.overlay.is_none() && self.import.is_none();
-        match key {
-            "escape" if !keystroke.modifiers.modified() => {
-                self.escape(is_typing, window, context);
+        let is_bare = !keystroke.modifiers.modified();
+        match (key, &self.overlay) {
+            ("escape", _) if is_bare => self.escape(is_typing, window, context),
+            ("enter", Some(Overlay::Delete(asked, _))) if is_bare => {
+                let list = asked.clone();
+                self.delete_list(&list, context);
             }
-            _ => match Step::in_table(keystroke, System::CURRENT) {
+            (_, _) => match Step::in_table(keystroke, System::CURRENT) {
                 Some(step) if can_step => self.step(step, window, context),
                 _ => return,
             },
@@ -1308,7 +1311,18 @@ impl Shell {
             ),
             Arrange::MoveUp => self.submit(moved(place.saturating_sub(1)), context),
             Arrange::MoveDown => self.submit(moved(place.saturating_add(1)), context),
-            Arrange::Delete => self.overlay = Some(Overlay::Delete(list.clone(), position)),
+            Arrange::Delete => {
+                let people = self
+                    .engine
+                    .notebook()
+                    .map_or(0, |notebook| saved::count(notebook, Some(list.text())));
+                if people == 0 {
+                    self.delete_list(list, context);
+                } else {
+                    self.overlay = Some(Overlay::Delete(list.clone(), position));
+                    window.focus(&self.focus, context);
+                }
+            }
         }
         context.notify();
     }

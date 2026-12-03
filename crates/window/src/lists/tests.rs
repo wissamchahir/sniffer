@@ -194,3 +194,29 @@ fn the_delete_question_counts_the_people_on_the_list() {
         "Sniffer didn't save your change. That list no longer exists."
     );
 }
+
+#[gpui::test]
+fn an_empty_list_goes_at_once_and_return_confirms_a_full_one(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
+    click(window, "New list");
+    assert!(is_drawn(window, "Create list"));
+    name_list(&shell, window, "Crew");
+    assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
+    right_click(window, "Crew");
+    click(window, "Menu Delete");
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Delete Crew? No one is on it."));
+    assert_eq!(list_names(&shell, window), ["Friends"]);
+    right_click(window, "Friends");
+    click(window, "Menu Delete");
+    assert!(is_drawn(
+        window,
+        "Delete Friends? The 1 person on it keeps their label, note and other lists."
+    ));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), Vec::<String>::new());
+}

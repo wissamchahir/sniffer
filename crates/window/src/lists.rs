@@ -35,7 +35,7 @@ pub(crate) fn naming_layer(
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let action = match naming {
-        Naming::New => wording::ADD_LIST,
+        Naming::New => wording::CREATE_LIST,
         Naming::Rename(_) => wording::RENAME_LIST,
     };
     let body = div()
