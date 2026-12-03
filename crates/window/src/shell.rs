@@ -44,6 +44,7 @@ use sniffer_engine::storage::{
 use sniffer_engine::watch::View;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
@@ -77,6 +78,7 @@ pub(crate) struct Shell {
     system: Appearance,
     choices: Choices,
     place: Place,
+    before_settings: Place,
     category: Category,
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
@@ -249,6 +251,7 @@ impl Shell {
             system: Appearance::of(window.appearance()),
             choices,
             place: Place::Everyone,
+            before_settings: Place::Everyone,
             category: Category::default(),
             settings_search,
             line_target,
@@ -379,7 +382,7 @@ impl Shell {
             }
             Command::Show(place) => self.choose(place, context),
             Command::Category(category) => {
-                self.place = Place::Settings;
+                self.choose(Place::Settings, context);
                 self.choose_category(category, window, context);
             }
             Command::Sidebar(sidebar) => {
@@ -411,7 +414,16 @@ impl Shell {
     }
 
     fn find(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        if matches!(self.place, Place::Devices | Place::Settings) {
+        if self.place == Place::Settings {
+            self.overlay = None;
+            self.settings_search
+                .update(context, |input, input_context| {
+                    input.focus(window, input_context);
+                });
+            context.notify();
+            return;
+        }
+        if self.place == Place::Devices {
             self.place = Place::Everyone;
         }
         self.overlay = None;
@@ -558,7 +570,7 @@ impl Shell {
     }
 
     pub(crate) fn leave_settings(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.place = Place::Everyone;
+        self.place = mem::replace(&mut self.before_settings, Place::Everyone);
         window.focus(&self.focus, context);
         context.notify();
     }
@@ -763,6 +775,9 @@ impl Shell {
             | Place::AllSaved
             | Place::List(_)
             | Place::Settings => {}
+        }
+        if place == Place::Settings && self.place != Place::Settings {
+            self.before_settings = mem::replace(&mut self.place, Place::Settings);
         }
         self.place = place;
         context.notify();
@@ -1263,8 +1278,12 @@ impl Shell {
 
     pub(crate) fn delete_list(&mut self, list: &ListName, context: &mut Context<'_, Self>) {
         self.submit(Edit::DeleteList(list.clone()), context);
-        if self.place == Place::List(list.text().to_owned().into()) {
+        let deleted = Place::List(list.text().to_owned().into());
+        if self.place == deleted {
             self.place = Place::AllSaved;
+        }
+        if self.before_settings == deleted {
+            self.before_settings = Place::AllSaved;
         }
         self.overlay = None;
         context.notify();
@@ -2295,7 +2314,11 @@ impl Render for Shell {
             ))
             .on_action(context.listener(
                 |shell, _: &palette::ShowSettings, action_window, shell_context| {
-                    shell.run(Command::Show(Place::Settings), action_window, shell_context);
+                    if shell.place == Place::Settings {
+                        shell.leave_settings(action_window, shell_context);
+                    } else {
+                        shell.run(Command::Show(Place::Settings), action_window, shell_context);
+                    }
                 },
             ))
             .on_action(context.listener(

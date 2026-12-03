@@ -2,8 +2,9 @@ use super::{Category, Facts, entries, found};
 use crate::choices::Choices;
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
+use crate::sidebar::Place;
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
+    capturing, click, engine, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
 };
 use crate::tokens::{Accent, Appearance};
 use crate::wording::{capture_access, npcap_version};
@@ -24,6 +25,11 @@ fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
     click(window, field);
     window.simulate_keystrokes(&["backspace"; 24].join(" "));
     window.simulate_input(text);
+    window.run_until_parked();
+}
+
+fn press(window: &mut VisualTestContext, keys: Keys) {
+    window.simulate_keystrokes(keys.binding(System::CURRENT));
     window.run_until_parked();
 }
 
@@ -459,5 +465,35 @@ fn names_who_can_capture_once_npcap_loads() {
             "Can\u{2019}t load".to_owned(),
             "Npcap is installed, but Sniffer can\u{2019}t load it. Repair it with FixInstall.bat in Npcap\u{2019}s folder, or reinstall it from https://npcap.com/#download.".to_owned()
         )
+    );
+}
+
+#[gpui::test]
+fn the_settings_key_closes_settings_back_where_the_user_was(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    let place =
+        |drawn: &mut VisualTestContext| shell.read_with(drawn, |view, _| view.place().clone());
+    click(window, "No direct link");
+    press(window, Keys::Settings);
+    assert_eq!(place(window), Place::Settings);
+    click(window, "Shortcuts");
+    press(window, Keys::Settings);
+    assert_eq!(place(window), Place::NoDirectLink);
+    press(window, Keys::Settings);
+    click(window, "Back");
+    assert_eq!(place(window), Place::NoDirectLink);
+}
+
+#[gpui::test]
+fn find_in_settings_searches_the_settings(app: &mut TestAppContext) {
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Settings);
+    press(window, Keys::Find);
+    window.simulate_input("city");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Search results"));
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Settings
     );
 }
