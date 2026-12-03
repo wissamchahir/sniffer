@@ -7,8 +7,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, Stateful, deferred,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, SharedString,
+    Stateful, deferred, div, prelude::*, px,
 };
 use sniffer_engine::adapter::{Absence, Origin};
 use sniffer_engine::capturing::{Snapshot, Source};
@@ -73,6 +73,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) step: Step,
     pub(crate) capture: Option<&'shell Snapshot>,
     pub(crate) unstarted: Option<&'shell Unstarted>,
+    pub(crate) imported: Option<SharedString>,
     pub(crate) body: Option<AnyElement>,
     pub(crate) icon_side: f32,
 }
@@ -137,18 +138,7 @@ pub(crate) fn layer(shown: Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
     let title = wording::step(step);
     let part = match step {
         Step::Capture => Some(capture(&shown, tokens).into_any_element()),
-        Step::Import => Some(
-            parts::named_button(
-                ElementId::Name("first-run-import".into()),
-                wording::asking(wording::IMPORT_TITLE).into(),
-                wording::asking(wording::IMPORT_TITLE).into(),
-                tokens,
-            )
-            .on_click(context.listener(|shell, _, window, shell_context| {
-                shell.run(Command::Import, window, shell_context);
-            }))
-            .into_any_element(),
-        ),
+        Step::Import => Some(import(shown.imported.clone(), tokens, context).into_any_element()),
         Step::Finish => Some(keys_list(tokens, context).into_any_element()),
         Step::Welcome | Step::Console | Step::Appearance => None,
     };
@@ -289,6 +279,28 @@ fn capture(shown: &Shown<'_>, tokens: Tokens) -> Div {
                 .pt(px(LINE_GAP))
                 .text_color(tokens.muted)
                 .child(sentence)
+        }))
+}
+
+fn import(imported: Option<SharedString>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(LINE_GAP))
+        .child(
+            parts::named_button(
+                ElementId::Name("first-run-import".into()),
+                wording::asking(wording::IMPORT_TITLE).into(),
+                wording::asking(wording::IMPORT_TITLE).into(),
+                tokens,
+            )
+            .on_click(context.listener(|shell, _, window, shell_context| {
+                shell.run(Command::Import, window, shell_context);
+            })),
+        )
+        .children(imported.map(|text| {
+            let selector = format!("Imported: {text}");
+            div().debug_selector(|| selector).child(text)
         }))
 }
 

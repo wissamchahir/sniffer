@@ -76,6 +76,27 @@ const PANEL_BORDERS: f32 = 2.0;
 
 pub(crate) type Area = Rc<Cell<Option<Bounds<Pixels>>>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Topic {
+    Import,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+struct Message {
+    text: SharedString,
+    topic: Topic,
+}
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self {
+            text: text.into(),
+            topic: Topic::Other,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Overlay {
     Row(Menu),
@@ -148,7 +169,7 @@ pub(crate) struct Shell {
     devices: Neighbourhood,
     search: Entity<InputState>,
     import: Option<Import>,
-    message: Option<SharedString>,
+    message: Option<Message>,
     chart_areas: Areas,
     chart_hover: Option<Hover>,
     peer_chart_area: Area,
@@ -3042,7 +3063,7 @@ impl Shell {
                     Ok(Ok(Some(paths))) => paths.into_iter().next(),
                     Ok(Err(_)) => {
                         let _told = shell.update(application, |opened, shell_context| {
-                            opened.tell(wording::NO_OPEN_WINDOW.to_owned(), shell_context);
+                            opened.tell_import(wording::NO_OPEN_WINDOW.to_owned(), shell_context);
                         });
                         None
                     }
@@ -3066,7 +3087,9 @@ impl Shell {
                         });
                         shell_context.notify();
                     }
-                    Err(unread) => opened.tell(wording::unread(&name, &unread), shell_context),
+                    Err(unread) => {
+                        opened.tell_import(wording::unread(&name, &unread), shell_context);
+                    }
                 });
             })
             .detach();
@@ -3104,7 +3127,7 @@ impl Shell {
                         Ok(report) => wording::imported(&name, &report),
                         Err(problem) => wording::unsaved(&problem),
                     };
-                    opened.tell(text, shell_context);
+                    opened.tell_import(text, shell_context);
                 });
             })
             .detach();
@@ -3260,6 +3283,14 @@ impl Shell {
 
     fn tell(&mut self, text: String, context: &mut Context<'_, Self>) {
         self.message = Some(text.into());
+        context.notify();
+    }
+
+    fn tell_import(&mut self, text: String, context: &mut Context<'_, Self>) {
+        self.message = Some(Message {
+            text: text.into(),
+            topic: Topic::Import,
+        });
         context.notify();
     }
 
@@ -4235,7 +4266,7 @@ impl Render for Shell {
                 context,
             )
         });
-        let message = self.message.clone().map(|text| {
+        let message = self.message.clone().map(|Message { text, .. }| {
             let selector = text.to_string();
             div()
                 .flex()
@@ -4444,6 +4475,11 @@ impl Render for Shell {
                     step,
                     capture: self.engine.view().map(|view| &view.capture),
                     unstarted: self.engine.unstarted(),
+                    imported: self
+                        .message
+                        .as_ref()
+                        .filter(|told| told.topic == Topic::Import)
+                        .map(|told| told.text.clone()),
                     body,
                     icon_side,
                 },

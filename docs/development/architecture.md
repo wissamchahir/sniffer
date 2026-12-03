@@ -328,6 +328,8 @@ Leaving it from any page saves `first-run` as `seen`.
 Capture is a checklist read from the capture's snapshot on every draw, so each line ticks as the engine finds it met: Npcap installed, an adapter found, and the console's traffic passing through this PC through an adapter whose `Origin` is a console's.
 Capture also says how to turn on Mobile hotspot or Internet Connection Sharing, and first run never changes either.
 Console shows the Devices page's list, Appearance shows the Theme and colorway rows of Settings > Appearance with their previews, and Import runs Import saved people.
+Import also shows the message line's sentence about the last import under that button, so a failed import says why while first run covers the message line.
+That sentence is the shell's one message, which the import tells with the topic `Import`, so another message never shows there.
 Finish lists the keys for the palette, the capture, Find, Filter and Settings from the keymap, as the window writes them for the system.
 Each alert from `View.alerts` rises as a notice, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 Notices sit in the window's bottom-right corner until Settings > Notifications places them elsewhere, in a window diagram with six spots at the top or bottom, on the left, in the center or on the right, kept as the `notices` window choice.

@@ -11,6 +11,7 @@ use sniffer_engine::setting::WindowWord;
 use sniffer_engine::testing::{
     CONSOLE, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine, hotspot, wi_fi,
 };
+use std::fs;
 
 const CONSOLE_HARDWARE: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 const PALETTE_KEYS: &str = if cfg!(target_os = "macos") {
@@ -263,4 +264,31 @@ fn the_palette_opens_first_run_again_or_its_capture_checks(app: &mut TestAppCont
         key(window, "escape");
         assert!(!is_drawn(window, step), "first run closed");
     }
+}
+
+#[gpui::test]
+fn a_failed_import_says_why_on_the_import_step(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_first(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Step Import");
+    assert!(is_drawn(window, "Title Import"));
+    let path = scratch.path().join("peers.csv");
+    fs::write(&path, "address,label").expect("the test file saves");
+    click(window, "Import saved people\u{2026}");
+    window.simulate_path_prompt_response(move |_| Some(vec![path]));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Import"), "first run stays open");
+    assert!(is_drawn(
+        window,
+        "Imported: Sniffer couldn't import peers.csv, because it isn't JSON."
+    ));
+    click(window, "Skip setup");
+    assert!(!is_drawn(
+        window,
+        "Imported: Sniffer couldn't import peers.csv, because it isn't JSON."
+    ));
+    assert!(is_drawn(
+        window,
+        "Sniffer couldn't import peers.csv, because it isn't JSON."
+    ));
 }
