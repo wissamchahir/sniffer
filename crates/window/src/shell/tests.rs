@@ -347,3 +347,35 @@ fn a_title_bar_button_names_its_shortcut_in_its_tooltip(app: &mut TestAppContext
         window.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn the_table_offers_filter_and_columns_as_icons_named_in_their_tooltips(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    let filter = window.debug_bounds("Filter").expect("Filter is drawn");
+    let columns = window.debug_bounds("Columns").expect("Columns is drawn");
+    for bounds in [filter, columns] {
+        assert_eq!(
+            bounds.size.width, bounds.size.height,
+            "an icon button holds no words"
+        );
+    }
+    assert!(filter.origin.x < columns.origin.x, "Filter comes first");
+    let filter_tooltip = if cfg!(target_os = "macos") {
+        "Tooltip Filter \u{21E7}\u{2318}F"
+    } else {
+        "Tooltip Filter Ctrl+Shift+F"
+    };
+    for (bounds, tooltip) in [(filter, filter_tooltip), (columns, "Tooltip Columns")] {
+        assert!(!is_drawn(window, tooltip));
+        window.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+        assert!(is_drawn(window, tooltip), "{tooltip}");
+        window.simulate_mouse_move(point(px(700.0), px(600.0)), None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+    }
+    click(window, "Columns");
+    assert!(is_drawn(window, "Column Address On"));
+}

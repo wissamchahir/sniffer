@@ -61,6 +61,7 @@ Address is pinned when the window opens, and the other columns scroll sideways w
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
 Right-clicking one of the first 3 headings opens Pin up to that column, Unpin all while columns are pinned, and Choose columns.
 A column past the third says that 3 is the limit instead.
+The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
 Type, Received, Sent and Note start hidden, as in the prototype.
 Reset returns every column to that start, unpins them and clears the sort, and keeps the order and the widths.

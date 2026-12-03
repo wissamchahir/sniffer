@@ -86,12 +86,15 @@ fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
 
 pub(crate) fn tooltip(
     name: &'static str,
-    keys: Keys,
+    keys: Option<Keys>,
     tokens: Tokens,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, app| {
-        let shown = keys.shown(System::CURRENT);
-        let selector = format!("Tooltip {name} {shown}");
+        let shown = keys.map(|pressed| pressed.shown(System::CURRENT));
+        let selector = shown.as_ref().map_or_else(
+            || format!("Tooltip {name}"),
+            |written| format!("Tooltip {name} {written}"),
+        );
         Tooltip::element(move |_, _| {
             let named = selector.clone();
             div()
@@ -99,7 +102,11 @@ pub(crate) fn tooltip(
                 .flex()
                 .gap(px(tokens::GAP))
                 .child(name)
-                .child(div().text_color(tokens.muted).child(shown.clone()))
+                .children(
+                    shown
+                        .clone()
+                        .map(|written| div().text_color(tokens.muted).child(written)),
+                )
         })
         .build(window, app)
     }

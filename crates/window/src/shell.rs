@@ -1844,26 +1844,22 @@ impl Shell {
         })
     }
 
-    fn actions(&self, tokens: Tokens, context: &Context<'_, Self>) -> Vec<AnyElement> {
+    fn actions(
+        &self,
+        tokens: Tokens,
+        icon_side: f32,
+        context: &Context<'_, Self>,
+    ) -> Vec<AnyElement> {
         if self.place.is_session() {
             let tracked = Rc::clone(&self.filter_area);
             let columns_tracked = Rc::clone(&self.columns_area);
             return vec![
-                parts::button(wording::COLUMNS, tokens)
-                    .relative()
-                    .child(
-                        canvas(
-                            move |bounds, _, _| columns_tracked.set(Some(bounds)),
-                            |_, (), _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .on_click(context.listener(|shell, _, _, shell_context| {
-                        shell.open_columns(shell_context);
-                    }))
-                    .into_any_element(),
-                parts::button(wording::FILTER, tokens)
+                parts::icon_button(wording::FILTER, Icon::Filter, icon_side, tokens)
+                    .tooltip(parts::tooltip(
+                        wording::FILTER,
+                        Command::Filter.keys(),
+                        tokens,
+                    ))
                     .relative()
                     .child(
                         canvas(
@@ -1875,6 +1871,25 @@ impl Shell {
                     )
                     .on_click(context.listener(|shell, _, _, shell_context| {
                         shell.open_filter(None, shell_context);
+                    }))
+                    .into_any_element(),
+                parts::icon_button(wording::COLUMNS, Icon::Columns, icon_side, tokens)
+                    .tooltip(parts::tooltip(
+                        wording::COLUMNS,
+                        Command::Columns.keys(),
+                        tokens,
+                    ))
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| columns_tracked.set(Some(bounds)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(context.listener(|shell, _, _, shell_context| {
+                        shell.open_columns(shell_context);
                     }))
                     .into_any_element(),
             ];
@@ -2244,7 +2259,7 @@ impl Render for Shell {
                                 unstarted: self.engine.unstarted(),
                                 search: &self.search,
                                 query: &self.query(context),
-                                actions: self.actions(tokens, context),
+                                actions: self.actions(tokens, icon_side, context),
                                 chips: filters::chips(&self.filters, tokens, icon_side, context)
                                     .filter(|_| self.place.is_session()),
                                 has_filters: !self.filters.is_empty() && self.place.is_session(),

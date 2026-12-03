@@ -24,7 +24,7 @@ pub(crate) fn bar(
     let toggle = sidebar.map(|shown| {
         let name = wording::sidebar(shown);
         parts::icon_button(name, Icon::Sidebar, icon_side, tokens)
-            .tooltip(parts::tooltip(name, Keys::Sidebar, tokens))
+            .tooltip(parts::tooltip(name, Some(Keys::Sidebar), tokens))
             .on_click(context.listener(move |shell, _, window, shell_context| {
                 shell.change_setting(Change::Sidebar(shown.other()), window, shell_context);
             }))
@@ -105,7 +105,7 @@ pub(crate) fn button(
                 .font_weight(FontWeight::MEDIUM)
         })
         .when_some(Command::Capture(control).keys(), |keyed, keys| {
-            keyed.tooltip(parts::tooltip(name, keys, tokens))
+            keyed.tooltip(parts::tooltip(name, Some(keys), tokens))
         })
         .when(can_act, |enabled| {
             enabled
