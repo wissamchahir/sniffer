@@ -3,13 +3,14 @@ use crate::engine::{Engine, Unstarted};
 use crate::sidebar::Place;
 use crate::tests::{engine as engine_on, engine_keeping, listed, save};
 use crate::tokens::Appearance;
+use crate::wording;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Root, Theme, ThemeMode};
-use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
+use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL, Statistics};
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::storage::{Edit, ListName};
-use sniffer_engine::testing::{self, FRIEND, Scratch, TestCapture};
+use sniffer_engine::testing::{self, FRIEND, Opening, Scratch, TestCapture, wi_fi};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -232,6 +233,33 @@ fn the_title_bar_starts_pauses_resumes_and_stops_the_capture(app: &mut TestAppCo
     assert!(is_drawn(window, "Stopped"));
     assert!(is_drawn(window, "Start"));
     assert!(!is_drawn(window, "Resume"));
+}
+
+#[gpui::test]
+fn the_title_bar_names_dropped_and_left_behind_packets_when_there_are_any(
+    app: &mut TestAppContext,
+) {
+    let statistics = Observation::Statistics(Statistics {
+        received: 530,
+        dropped: 12,
+    });
+    let capture = TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![statistics]));
+    let (shell, window) = open_on(app, engine_on(capture));
+    settle(&shell, window);
+    click(window, "Start");
+    settle(&shell, window);
+    assert!(is_drawn(
+        window,
+        "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz, 12 packets dropped"
+    ));
+    shell.read_with(window, |view, _| {
+        let snapshot = &view.engine.view().expect("the engine runs").capture;
+        assert_eq!(
+            wording::capture(snapshot, 1),
+            "Capturing on Intel(R) Wi-Fi 6 AX201 160MHz, 12 packets dropped, 1 packet left behind"
+        );
+        assert_eq!(view.engine.left_behind(), 0);
+    });
 }
 
 #[gpui::test]

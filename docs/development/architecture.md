@@ -133,6 +133,7 @@ The theme, the color, the row height, the layout, Show sources and Hide addresse
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 The alert switches change what `sniffer watch` raises, because the window raises no notifications.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
+The title bar's status names dropped packets and packets left behind when there are any.
 
 ## The engine stays one crate
 

@@ -43,7 +43,7 @@ pub(crate) fn bar(
         return title_bar;
     };
     let capture = &view.capture;
-    let status = wording::capture(capture);
+    let status = wording::capture(capture, engine.left_behind());
     let selector = status.clone();
     let controls = Control::VARIANTS
         .iter()

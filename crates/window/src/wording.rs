@@ -521,7 +521,29 @@ pub(crate) fn control(control: Control) -> &'static str {
     }
 }
 
-pub(crate) fn capture(capture: &Snapshot) -> String {
+pub(crate) fn capture(capture: &Snapshot, left_behind: u64) -> String {
+    let dropped = capture
+        .state
+        .statistics()
+        .map_or(0, |statistics| u64::from(statistics.dropped));
+    let mut parts = vec![state(capture)];
+    if dropped > 0 {
+        parts.push(format!("{} dropped", packets(dropped)));
+    }
+    if left_behind > 0 {
+        parts.push(format!("{} left behind", packets(left_behind)));
+    }
+    parts.join(", ")
+}
+
+fn packets(count: u64) -> String {
+    match count {
+        1 => "1 packet".to_owned(),
+        _ => format!("{} packets", text::grouped(count)),
+    }
+}
+
+fn state(capture: &Snapshot) -> String {
     match &capture.state {
         CaptureState::Stopped => capture.start_refusal.as_ref().map_or_else(
             || "Stopped".to_owned(),

@@ -127,6 +127,7 @@ pub(crate) struct Running {
     sniffer: Sniffer,
     watcher: Watcher,
     view: View,
+    left_behind: u64,
     places: PlaceColumns,
     is_loading_cities: bool,
     notebook: Result<NotebookFile, Problem>,
@@ -143,6 +144,7 @@ impl Running {
         let mut watcher = Watcher::default();
         let view = watcher.look(&sniffer, None);
         let mut running = Self {
+            left_behind: sniffer.left_behind(),
             places: sniffer.columns(),
             is_loading_cities: sniffer.is_loading_cities(),
             notebook: Err(Problem::Stopped),
@@ -164,6 +166,7 @@ impl Running {
     fn look(&mut self) -> bool {
         self.looks = 0;
         let view = self.watcher.look(&self.sniffer, None);
+        self.left_behind = self.sniffer.left_behind();
         self.places = self.sniffer.columns();
         self.is_loading_cities = self.sniffer.is_loading_cities();
         self.charts = self.sniffer.charts();
@@ -237,6 +240,13 @@ impl Engine {
         match self {
             Self::Running(running) => Some((running.charts.packets.last, running.busiest)),
             Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
+    pub(crate) fn left_behind(&self) -> u64 {
+        match self {
+            Self::Running(running) => running.left_behind,
+            Self::Unstarted(_) | Self::Stopped => 0,
         }
     }
 
