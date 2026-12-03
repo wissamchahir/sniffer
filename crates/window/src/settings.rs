@@ -10,11 +10,15 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
+use sniffer_engine::alerts::switch_of;
 use sniffer_engine::alerts::{AlertKind, AlertSettings};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
+use sniffer_engine::line::DEFAULT_TARGET;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{Defect, Npcap};
+use sniffer_engine::setting::Setting;
 use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
+use std::net::IpAddr;
 use strum::VariantArray;
 
 #[cfg(test)]
@@ -64,6 +68,7 @@ impl Category {
 pub(crate) struct Spot {
     pub(crate) category: Category,
     pub(crate) highlighted: Option<Key>,
+    pub(crate) hovered: Option<Key>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +129,7 @@ pub(crate) enum Change {
     Details(Details),
     Charts(Charts),
     ResetLayout,
+    LineTarget(IpAddr),
     Sources(SourceLines),
     Addresses(Addresses),
     Lookups(bool),
@@ -157,6 +163,7 @@ pub(crate) struct Entry {
     pub(crate) name: SharedString,
     pub(crate) text: SharedString,
     pub(crate) control: Control,
+    pub(crate) reset: Option<Change>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,6 +174,7 @@ pub(crate) struct Facts {
     pub(crate) alerts: AlertSettings,
     pub(crate) npcap: Option<Result<Npcap, Defect>>,
     pub(crate) mirroring: Mirroring,
+    pub(crate) line_target: Option<IpAddr>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) shortcuts: Vec<(String, String)>,
 }
@@ -186,6 +194,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         name: SharedString::from(name.to_owned()),
         text: SharedString::from(text.to_owned()),
         control,
+        reset: reset(key, facts),
     };
     let segments = |choices: &[(&'static str, bool, Change)]| {
         Control::Segments(
@@ -427,6 +436,75 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     all
 }
 
+fn reset(key: Key, facts: &Facts) -> Option<Change> {
+    let first = Choices::default();
+    let choices = &facts.choices;
+    let differs = |is_changed: bool, change: Change| is_changed.then_some(change);
+    match key {
+        Key::Theme => differs(choices.theme != first.theme, Change::Theme(first.theme)),
+        Key::Color => differs(choices.accent != first.accent, Change::Accent(first.accent)),
+        Key::Sidebar => differs(
+            choices.sidebar != first.sidebar,
+            Change::Sidebar(first.sidebar),
+        ),
+        Key::Details => differs(
+            choices.details != first.details,
+            Change::Details(first.details),
+        ),
+        Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
+        Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
+        Key::Sources => differs(
+            choices.sources != first.sources,
+            Change::Sources(first.sources),
+        ),
+        Key::Addresses => differs(
+            choices.addresses != first.addresses,
+            Change::Addresses(first.addresses),
+        ),
+        Key::Place(column) => {
+            let is_shown = PlaceColumns::default().is_shown(column);
+            differs(
+                facts.places.is_shown(column) != is_shown,
+                Change::Place(column, is_shown),
+            )
+        }
+        Key::Lookups => {
+            let is_enabled = switch_of(&Setting::LookupsEnabled.default_text())?;
+            differs(
+                facts.is_lookups_enabled != is_enabled,
+                Change::Lookups(is_enabled),
+            )
+        }
+        Key::Mirroring => differs(
+            facts.mirroring != Mirroring::default(),
+            Change::Mirroring(Mirroring::default()),
+        ),
+        Key::Alert(kind) => {
+            let is_enabled = AlertSettings::default().is_enabled(kind);
+            differs(
+                facts.alerts.is_enabled(kind) != is_enabled,
+                Change::Alert(kind, is_enabled),
+            )
+        }
+        Key::LineTarget => differs(
+            facts
+                .line_target
+                .is_some_and(|target| target != DEFAULT_TARGET),
+            Change::LineTarget(DEFAULT_TARGET),
+        ),
+        Key::ResetLayout
+        | Key::Columns
+        | Key::Source
+        | Key::Npcap
+        | Key::Access
+        | Key::Rule(_)
+        | Key::Import
+        | Key::Export
+        | Key::ExportTable(_)
+        | Key::Shortcut(_) => None,
+    }
+}
+
 pub(crate) fn found(entries: Vec<Entry>, category: Category, query: &str) -> Vec<Entry> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     entries
@@ -610,7 +688,7 @@ fn row(
     (shown, is_searching): (&Shown<'_>, bool),
     tokens: Tokens,
     context: &Context<'_, Shell>,
-) -> Div {
+) -> Stateful<Div> {
     let name_selector = format!("Setting {}", entry.name);
     let control = control(entry, order, shown, tokens, context);
     let key = entry.key;
@@ -637,7 +715,23 @@ fn row(
                         .child(place),
                 )
         });
+    let reset = entry
+        .reset
+        .clone()
+        .filter(|_| shown.spot.hovered == Some(key))
+        .map(|change| {
+            parts::named_icon_button(
+                ElementId::NamedInteger("reset-setting".into(), order),
+                wording::reset_setting(&entry.name).into(),
+                Icon::Reset,
+                (shown.icon_side, tokens),
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(change.clone(), window, shell_context);
+            }))
+        });
     div()
+        .id(ElementId::NamedInteger("setting-row".into(), order))
         .flex()
         .flex_none()
         .items_center()
@@ -670,7 +764,13 @@ fn row(
                     )
                 }),
         )
+        .child(div().flex_none().w(px(tokens::ITEM_HEIGHT)).children(reset))
         .child(control)
+        .on_hover(
+            context.listener(move |shell, is_hovered: &bool, _, shell_context| {
+                shell.hover_setting(key, *is_hovered, shell_context);
+            }),
+        )
 }
 
 fn control(

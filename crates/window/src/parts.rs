@@ -51,7 +51,21 @@ pub(crate) fn icon_button(
     side: f32,
     tokens: Tokens,
 ) -> Stateful<Div> {
-    frame(ElementId::Name(name.into()), name.into(), tokens)
+    named_icon_button(
+        ElementId::Name(name.into()),
+        name.into(),
+        icon,
+        (side, tokens),
+    )
+}
+
+pub(crate) fn named_icon_button(
+    id: ElementId,
+    label: SharedString,
+    icon: Icon,
+    (side, tokens): (f32, Tokens),
+) -> Stateful<Div> {
+    frame(id, label, tokens)
         .justify_center()
         .w(px(tokens::ITEM_HEIGHT))
         .child(icon.draw(tokens.muted, side))

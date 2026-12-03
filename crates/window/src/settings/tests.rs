@@ -8,7 +8,7 @@ use crate::tests::{
 };
 use crate::tokens::{Accent, Appearance};
 use crate::wording::{capture_access, npcap_version};
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::Target;
@@ -30,6 +30,15 @@ fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
 
 fn press(window: &mut VisualTestContext, keys: Keys) {
     window.simulate_keystrokes(keys.binding(System::CURRENT));
+    window.run_until_parked();
+}
+
+fn hover(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_mouse_move(middle, None, Modifiers::none());
     window.run_until_parked();
 }
 
@@ -358,6 +367,46 @@ fn a_search_result_names_its_page_and_opens_it_with_the_setting_highlighted(
     click(window, "Layout");
     click(window, "Appearance");
     assert!(!is_drawn(window, "Highlighted Theme"));
+}
+
+#[gpui::test]
+fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    hover(window, "Setting Theme");
+    assert!(
+        !is_drawn(window, "Reset Theme"),
+        "an unchanged setting has no reset"
+    );
+    click(window, "Theme Dark");
+    hover(window, "Setting Color");
+    assert!(
+        !is_drawn(window, "Reset Theme"),
+        "the reset shows only under the pointer"
+    );
+    hover(window, "Setting Theme");
+    assert_eq!(mode(window), ThemeMode::Dark);
+    click(window, "Reset Theme");
+    assert_eq!(mode(window), ThemeMode::Light);
+    assert!(!is_drawn(window, "Reset Theme"));
+    click(window, "Capture");
+    click(window, "Look up peers On");
+    hover(window, "Setting Look up peers");
+    click(window, "Reset Look up peers");
+    assert!(is_drawn(window, "Look up peers On"));
+    type_into(window, "Field Line target", "9.9.9.9");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    hover(window, "Setting Line target");
+    click(window, "Reset Line target");
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert!(sniffer.is_lookups_enabled());
+        assert_eq!(sniffer.line_target(), IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+    });
 }
 
 #[gpui::test]

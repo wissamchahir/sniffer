@@ -813,6 +813,10 @@ pub(crate) fn category(category: Category) -> &'static str {
     }
 }
 
+pub(crate) fn reset_setting(name: &str) -> String {
+    format!("Reset {name}")
+}
+
 pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
     match key {
         Key::Theme => &[

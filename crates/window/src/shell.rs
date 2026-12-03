@@ -811,7 +811,7 @@ impl Shell {
     ) {
         self.spot = Spot {
             category,
-            highlighted: None,
+            ..Spot::default()
         };
         self.settings_search
             .update(context, |input, input_context| {
@@ -828,6 +828,20 @@ impl Shell {
     ) {
         self.choose_category(key.category(), window, context);
         self.spot.highlighted = Some(key);
+    }
+
+    pub(crate) fn hover_setting(
+        &mut self,
+        key: Key,
+        is_hovered: bool,
+        context: &mut Context<'_, Self>,
+    ) {
+        if is_hovered {
+            self.spot.hovered = Some(key);
+        } else if self.spot.hovered == Some(key) {
+            self.spot.hovered = None;
+        }
+        context.notify();
     }
 
     fn open_first_setting(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -855,6 +869,7 @@ impl Shell {
             alerts: sniffer.alert_settings(),
             npcap: sniffer.capture().npcap,
             mirroring: sniffer.mirroring(),
+            line_target: Some(sniffer.line_target()),
             rules: sniffer.rules().unwrap_or_default(),
             shortcuts: palette::shortcuts(),
         }
@@ -914,6 +929,12 @@ impl Shell {
                 None
             }
             Change::Lookups(is_enabled) => Some(SettingValue::Lookups(is_enabled)),
+            Change::LineTarget(target) => {
+                self.line_target.update(context, |input, input_context| {
+                    input.set_value(target.to_string(), window, input_context);
+                });
+                Some(SettingValue::LineTarget(target))
+            }
             Change::Place(column, is_shown) => Some(SettingValue::Column { column, is_shown }),
             Change::Alert(kind, is_enabled) => Some(SettingValue::Alert { kind, is_enabled }),
             Change::Mirroring(mirroring) => {
