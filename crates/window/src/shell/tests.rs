@@ -387,6 +387,55 @@ fn the_palette_button_names_its_shortcut_and_opens_the_palette(app: &mut TestApp
 }
 
 #[gpui::test]
+fn the_attention_button_shows_only_while_the_capture_setup_needs_the_user(
+    app: &mut TestAppContext,
+) {
+    let capture = TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()));
+    let (shell, window) = open_on(app, engine_on(capture));
+    settle(&shell, window);
+    assert!(is_drawn(window, "Capture setup needs attention"));
+    let bell = window
+        .debug_bounds("Capture setup needs attention")
+        .expect("the attention button is drawn");
+    let palette = window
+        .debug_bounds("Command palette")
+        .expect("the palette button is drawn");
+    assert!(
+        bell.origin.x < palette.origin.x,
+        "it sits before the palette"
+    );
+    window.simulate_mouse_move(bell.center(), None, Modifiers::none());
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Tooltip Capture setup needs attention"));
+    click(window, "Capture setup needs attention");
+    assert!(is_drawn(window, "Title Capture"));
+    assert!(is_drawn(
+        window,
+        "Adapter found: Sniffer found no adapter with an internet connection. Connect this PC to the internet."
+    ));
+}
+
+#[gpui::test]
+fn the_attention_button_stays_away_from_a_capture_of_this_pcs_own_traffic(
+    app: &mut TestAppContext,
+) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    assert!(is_drawn(window, "Command palette"));
+    assert!(!is_drawn(window, "Capture setup needs attention"));
+}
+
+#[gpui::test]
+fn the_attention_button_shows_for_an_npcap_too_old_to_capture(app: &mut TestAppContext) {
+    let capture = TestCapture::opened();
+    capture.change_detection(testing::outdated_npcap());
+    let (shell, window) = open_on(app, engine_on(capture));
+    settle(&shell, window);
+    assert!(is_drawn(window, "Capture setup needs attention"));
+}
+
+#[gpui::test]
 fn a_window_without_an_engine_still_offers_the_palette(app: &mut TestAppContext) {
     let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
     click(window, "Command palette");

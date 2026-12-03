@@ -2,8 +2,8 @@ use crate::assets::Icon;
 use crate::palette::{Keys, System};
 use crate::tokens::{self, Tokens};
 use gpui::{
-    AnyView, App, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    AnyView, App, Div, ElementId, FontWeight, Hsla, MouseButton, Role, SharedString, Stateful,
+    Window, div, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -65,10 +65,27 @@ pub(crate) fn named_icon_button(
     icon: Icon,
     (side, tokens): (f32, Tokens),
 ) -> Stateful<Div> {
-    frame(id, label, tokens)
+    framed_icon(frame(id, label, tokens), icon, (side, tokens.muted))
+}
+
+pub(crate) fn tinted_icon_button(
+    name: &'static str,
+    icon: Icon,
+    (side, color): (f32, Hsla),
+    tokens: Tokens,
+) -> Stateful<Div> {
+    framed_icon(
+        frame(ElementId::Name(name.into()), name.into(), tokens),
+        icon,
+        (side, color),
+    )
+}
+
+fn framed_icon(button: Stateful<Div>, icon: Icon, (side, color): (f32, Hsla)) -> Stateful<Div> {
+    button
         .justify_center()
         .w(px(tokens::ITEM_HEIGHT))
-        .child(icon.draw(tokens.muted, side))
+        .child(icon.draw(color, side))
 }
 
 fn outlined(button: Stateful<Div>, tokens: Tokens) -> Stateful<Div> {

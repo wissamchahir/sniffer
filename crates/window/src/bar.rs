@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{Bar, Sidebar};
 use crate::engine::{Control, Engine};
+use crate::first_run::{self, Check, Mark};
 use crate::palette::{Command, Keys};
 use crate::parts;
 use crate::picker;
@@ -126,6 +127,18 @@ pub(crate) fn bar(
             .filter(move |control| control.is_offered(shown))
             .map(move |control| button(control, shown, (tokens, icon_side), context))
     });
+    let attention = capture.filter(|shown| needs_attention(shown)).map(|_| {
+        parts::tinted_icon_button(
+            wording::SETUP_NEEDS_ATTENTION,
+            Icon::Bell,
+            (icon_side, tokens.accent_text),
+            tokens,
+        )
+        .tooltip(parts::tooltip(wording::SETUP_NEEDS_ATTENTION, None, tokens))
+        .on_click(context.listener(|shell, _, window, shell_context| {
+            shell.run(Command::CheckCaptureSetup, window, shell_context);
+        }))
+    });
     let palette = parts::icon_button(wording::PALETTE, Icon::Command, icon_side, tokens)
         .tooltip(parts::tooltip(
             wording::PALETTE,
@@ -161,8 +174,15 @@ pub(crate) fn bar(
                         }),
                 )
                 .children(controls)
+                .children(attention)
                 .child(palette),
         )
+}
+
+fn needs_attention(capture: &Snapshot) -> bool {
+    first_run::checklist(capture)
+        .iter()
+        .any(|line| line.mark == Mark::Unmet && matches!(line.check, Check::Npcap | Check::Adapter))
 }
 
 pub(crate) fn button(
