@@ -43,6 +43,8 @@ const PREVIEW_LINE: f32 = 3.0;
 const PREVIEW_INSET: f32 = 4.0;
 const PREVIEW_SIDEBAR_SHARE: f32 = 0.25;
 const FIELD_WIDTH: f32 = 220.0;
+const LICENSE_WIDTH: f32 = 380.0;
+const LICENSE_HEIGHT: f32 = 160.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Category {
@@ -58,6 +60,7 @@ pub(crate) enum Category {
     Data,
     Shortcuts,
     Developer,
+    About,
 }
 
 impl Category {
@@ -74,6 +77,7 @@ impl Category {
             Self::Data => Icon::Data,
             Self::Shortcuts => Icon::Command,
             Self::Developer => Icon::Computer,
+            Self::About => Icon::Notebook,
         }
     }
 }
@@ -122,6 +126,8 @@ pub(crate) enum Key {
     ExportTable(Format),
     Shortcut(usize),
     Developer,
+    Version,
+    Credit(Credit),
 }
 
 impl Key {
@@ -152,7 +158,9 @@ impl Key {
             | Self::Export
             | Self::ExportTable(_)
             | Self::Shortcut(_)
-            | Self::Developer => Level::Basic,
+            | Self::Developer
+            | Self::Version
+            | Self::Credit(_) => Level::Basic,
         }
     }
 
@@ -173,6 +181,7 @@ impl Key {
             Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
             Self::Shortcut(_) => Category::Shortcuts,
             Self::Developer | Self::Mirroring => Category::Developer,
+            Self::Version | Self::Credit(_) => Category::About,
         }
     }
 }
@@ -182,6 +191,23 @@ pub(crate) enum Lookup {
     Rdap,
     ReverseDns,
     Ping,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum Credit {
+    Flags,
+    Inter,
+    JetBrainsMono,
+}
+
+impl Credit {
+    fn license(self) -> &'static str {
+        match self {
+            Self::Flags => include_str!("../assets/flags/flag-icons-LICENSE.txt"),
+            Self::Inter => include_str!("../assets/fonts/Inter-LICENSE.txt"),
+            Self::JetBrainsMono => include_str!("../assets/fonts/JetBrainsMono-LICENSE.txt"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,6 +257,7 @@ pub(crate) enum Control {
     LineTarget,
     Rule(Rule),
     Value(String),
+    License(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -550,6 +577,20 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
         ));
     }
+    all.push(entry(
+        Key::Version,
+        wording::VERSION,
+        "",
+        Control::Value(env!("CARGO_PKG_VERSION").to_owned()),
+    ));
+    all.extend(Credit::VARIANTS.iter().map(|&credit| {
+        entry(
+            Key::Credit(credit),
+            wording::credit(credit),
+            wording::credit_does(credit),
+            Control::License(credit.license()),
+        )
+    }));
     all
 }
 
@@ -589,7 +630,8 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                 Control::Button(..)
                 | Control::LineTarget
                 | Control::Rule(_)
-                | Control::Value(_) => return None,
+                | Control::Value(_)
+                | Control::License(_) => return None,
             };
             Some(Next {
                 key: entry.key,
@@ -694,7 +736,9 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         | Key::Import
         | Key::Export
         | Key::ExportTable(_)
-        | Key::Shortcut(_) => None,
+        | Key::Shortcut(_)
+        | Key::Version
+        | Key::Credit(_) => None,
     }
 }
 
@@ -1165,6 +1209,21 @@ fn control(
             )
             .into_any_element(),
         Control::Value(text) => value(&name, text, tokens).into_any_element(),
+        Control::License(text) => div()
+            .id(ElementId::NamedInteger("license".into(), order))
+            .debug_selector(|| format!("License {name}"))
+            .flex_none()
+            .w(px(LICENSE_WIDTH))
+            .h(px(LICENSE_HEIGHT))
+            .overflow_y_scroll()
+            .p(px(tokens::GAP))
+            .border_1()
+            .border_color(tokens.rule)
+            .font_family(tokens::MONO)
+            .text_size(px(tokens::COUNT_SIZE))
+            .text_color(tokens.muted)
+            .child(*text)
+            .into_any_element(),
         Control::Rule(rule) => {
             let (id, target, is_on) = (rule.id, rule.target.clone(), rule.is_on);
             let change = if is_on {

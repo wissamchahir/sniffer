@@ -150,6 +150,7 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - Dismiss notice
 - the picker, import, export and the two table exports
 - New list, every view and page, and each Settings category
+- Switch appearance, and Change colorway…, which opens the colorway of the theme on screen
 
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.
@@ -177,8 +178,10 @@ The search field narrows History as it narrows the peer table, with the history'
 Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
 As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
-Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts and Developer, in `crates/window/src/settings.rs`.
+Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
+Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
+About shows the version from Cargo and the license of flag-icons, Inter and JetBrains Mono, read from the files beside them in `crates/window/assets/`.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
 A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.
 Developer holds the Developer mode switch, and Port mirroring, the setting that can break a capture, exists only while it's on, so no page, search or command reaches it otherwise, while the picker still offers it.

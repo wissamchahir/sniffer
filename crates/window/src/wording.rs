@@ -9,7 +9,7 @@ use crate::palette::Command;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
-use crate::settings::{Category, Key, Level, Lookup};
+use crate::settings::{Category, Credit, Key, Level, Lookup};
 use crate::sidebar::Place;
 use crate::tokens::{Accent, Appearance};
 use crate::trail::Way;
@@ -107,6 +107,7 @@ pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+pub(crate) const VERSION: &str = "Version";
 pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
     "Sets a light or dark theme. System matches the system\u{2019}s theme.";
@@ -853,6 +854,7 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Data => "Data",
         Category::Shortcuts => "Shortcuts",
         Category::Developer => "Developer",
+        Category::About => "About",
     }
 }
 
@@ -985,6 +987,11 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Export => &["backup", "json", "notebook", "file", "save"],
         Key::ExportTable(_) => &["csv", "json", "spreadsheet", "save", "file"],
         Key::Shortcut(_) => &["keys", "keyboard", "hotkey", "binding"],
+        Key::Version => &["about", "release", "build", "update"],
+        Key::Credit(Credit::Flags) => &["license", "credits", "attribution", "mit", "countries"],
+        Key::Credit(Credit::Inter | Credit::JetBrainsMono) => {
+            &["license", "credits", "attribution", "ofl", "typeface"]
+        }
         Key::Developer => &["debug", "experiments", "experimental", "labs", "risky"],
     }
 }
@@ -1001,6 +1008,28 @@ pub(crate) fn rows(rows: Rows) -> &'static str {
     match rows {
         Rows::Compact => "Compact",
         Rows::Comfortable => "Comfortable",
+    }
+}
+
+pub(crate) fn credit(credit: Credit) -> &'static str {
+    match credit {
+        Credit::Flags => "flag-icons",
+        Credit::Inter => "Inter",
+        Credit::JetBrainsMono => "JetBrains Mono",
+    }
+}
+
+pub(crate) fn credit_does(credit: Credit) -> &'static str {
+    match credit {
+        Credit::Flags => {
+            "The country flags are made from flag-icons by Panayiotis Lipiridis, under the MIT License."
+        }
+        Credit::Inter => {
+            "The interface font is Inter by the Inter Project Authors, under the SIL Open Font License 1.1."
+        }
+        Credit::JetBrainsMono => {
+            "The figures font is JetBrains Mono by the JetBrains Mono Project Authors, under the SIL Open Font License 1.1."
+        }
     }
 }
 

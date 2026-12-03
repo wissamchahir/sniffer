@@ -452,6 +452,37 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
 }
 
 #[gpui::test]
+fn about_shows_the_version_and_each_license_that_ships_with_sniffer(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "About");
+    assert!(is_drawn(window, "Title About"));
+    assert!(is_drawn(window, "Version 0.1.0"));
+    assert!(is_drawn(window, "Setting flag-icons"));
+    assert!(is_drawn(
+        window,
+        "The country flags are made from flag-icons by Panayiotis Lipiridis, under the MIT License."
+    ));
+    assert!(is_drawn(window, "License flag-icons"));
+    assert!(is_drawn(
+        window,
+        "The interface font is Inter by the Inter Project Authors, under the SIL Open Font License 1.1."
+    ));
+    assert!(is_drawn(window, "License Inter"));
+    assert!(is_drawn(
+        window,
+        "The figures font is JetBrains Mono by the JetBrains Mono Project Authors, under the SIL Open Font License 1.1."
+    ));
+    assert!(is_drawn(window, "License JetBrains Mono"));
+    let all = entries(&Facts::default());
+    let names: Vec<String> = found(all, Category::General, "ofl")
+        .into_iter()
+        .map(|entry| entry.name.to_string())
+        .collect();
+    assert_eq!(names, ["Inter", "JetBrains Mono"]);
+}
+
+#[gpui::test]
 fn privacy_lists_each_lookup_that_sends_a_peer_address_with_when_it_runs(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
