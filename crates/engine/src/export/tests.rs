@@ -123,8 +123,8 @@ fn sighting(address: IpAddr) -> Sighting {
         hostname: Some(ResolvedHostname::Verified("one.one.one.one".to_owned())),
         hostname_source: Some(source()),
         label: Some("Friend".to_owned()),
-        note: None,
-        seen_before: None,
+        note: Some("Met in a lobby".to_owned()),
+        seen_before: Some(3),
         hidden_by: None,
         session: Some(SessionSighting {
             kind: Kind::Player,
@@ -273,6 +273,8 @@ fn writes_every_cell_of_a_row_from_the_one_column_list() {
         ("session_stayed_seconds", "90"),
         ("session_first_seen", first_seen.as_str()),
         ("session_last_rejoin", last_rejoin.as_str()),
+        ("note", "Met in a lobby"),
+        ("seen_before", "3"),
     ];
     for (name, value) in expected {
         assert_eq!(cell(&saved, 1, name), value, "{name}");
@@ -516,6 +518,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
     row.hostname = None;
     row.hostname_source = None;
     row.label = None;
+    row.note = None;
+    row.seen_before = None;
     row.session = None;
     let sightings = with(vec![row]);
     let saved = csv(&sightings, at(1_762_527_386));
@@ -588,6 +592,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
         "session_last_seen",
         "session_last_rejoin",
         "session_stayed_seconds",
+        "note",
+        "seen_before",
     ] {
         assert_eq!(cell(&saved, 1, name), "", "{name}");
     }
@@ -604,6 +610,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
     assert_eq!(saved_row.member("received_gap_median"), Some(&Json::Null));
     assert_eq!(saved_row.member("network_number"), Some(&Json::Null));
     assert_eq!(saved_row.member("label"), Some(&Json::Null));
+    assert_eq!(saved_row.member("note"), Some(&Json::Null));
+    assert_eq!(saved_row.member("seen_before"), Some(&Json::Null));
     assert_eq!(
         saved_row.member("session_last_rejoin").map(Json::text),
         Some(None)

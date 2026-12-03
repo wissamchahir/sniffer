@@ -233,6 +233,14 @@ const TRAILING_COLUMNS: &[Column] = &[
         name: "session_stayed_seconds",
         cell: |sighting| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
     },
+    Column {
+        name: "note",
+        cell: |sighting| optional_text(sighting.note.as_deref()),
+    },
+    Column {
+        name: "seen_before",
+        cell: |sighting| number(sighting.seen_before),
+    },
 ];
 
 const SENT: DirectionNames = DirectionNames {
