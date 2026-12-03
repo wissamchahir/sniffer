@@ -3,7 +3,10 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{click, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px,
+};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::time::Duration;
 
@@ -257,4 +260,68 @@ fn dragging_a_list_onto_another_moves_it_there_and_escape_cancels(app: &mut Test
     right_click(window, "Crew");
     assert!(is_drawn(window, "Menu Move up"));
     assert!(is_drawn(window, "Menu Move down"));
+}
+
+fn double_click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    for click_count in [1, 2] {
+        window.simulate_event(MouseDownEvent {
+            position: middle,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        window.simulate_event(MouseUpEvent {
+            position: middle,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+    }
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn double_clicking_a_list_renames_it_in_place(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(FRIEND.into(), "Friends"),
+            listed(FRIEND.into(), "Crew"),
+        ],
+    );
+    double_click(window, "Friends");
+    assert!(is_drawn(window, "Field List name"));
+    window.simulate_input("Mates");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Mates", "Crew"]);
+    double_click(window, "Mates");
+    window.simulate_input("Crew");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Refused A list with that name already exists."
+    ));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Mates", "Crew"]);
+    double_click(window, "Crew");
+    window.simulate_input("Rivals");
+    click(window, "Joined");
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Field List name"));
+    assert_eq!(list_names(&shell, window), ["Mates", "Rivals"]);
 }

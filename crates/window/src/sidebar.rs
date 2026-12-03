@@ -11,9 +11,11 @@ use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    Pixels, Point, Role, SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseButton,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, canvas, div, prelude::*,
+    px,
 };
+use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
 use std::collections::BTreeSet;
@@ -143,6 +145,12 @@ impl Place {
     }
 }
 
+pub(crate) struct Renaming {
+    pub(crate) list: ListName,
+    pub(crate) field: Entity<InputState>,
+    pub(crate) refusal: Option<SharedString>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MovedList(ListName);
 
@@ -207,6 +215,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) hovered: Option<Group>,
     pub(crate) folded: &'shell BTreeSet<Group>,
     pub(crate) width: SidebarWidth,
+    pub(crate) renaming: Option<&'shell Renaming>,
 }
 
 pub(crate) fn sidebar(
@@ -447,9 +456,12 @@ fn item(
     (tokens, icon_side): (Tokens, f32),
     window: &Window,
     context: &Context<'_, Shell>,
-) -> Stateful<Div> {
+) -> AnyElement {
     let chosen = shown.chosen;
     let is_icons = shown.width == SidebarWidth::Icons;
+    let renamed = shown.renaming.filter(
+        |renaming| matches!(&place, Place::List(text) if text.as_ref() == renaming.list.text()),
+    );
     let name = place.name();
     let list = match &place {
         Place::List(text) => ListName::parse(text).ok(),
@@ -480,7 +492,8 @@ fn item(
         let room = shown.width.pixels() - 4.0 * tokens::GAP - icon_side - tokens::GAP - count_room;
         Measure::of(tokens.sans, FontWeight::NORMAL, tokens::TEXT_SIZE, room).is_cut(&name, window)
     };
-    div()
+    let refusal = renamed.and_then(|renaming| renaming.refusal.clone());
+    let row = div()
         .id(ElementId::NamedInteger("place".into(), order))
         .debug_selector(|| selector)
         .role(Role::Button)
@@ -502,8 +515,19 @@ fn item(
         .focus_visible(move |style| style.bg(tokens.selected))
         .when(is_icons, |icon_only| icon_only.px_0().justify_center())
         .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
-        .when(!is_icons, |named| {
-            named.child(div().flex_1().min_w_0().truncate().child(name.clone()))
+        .when(!is_icons, |named| match renamed {
+            Some(renaming) => named.child(
+                div()
+                    .debug_selector(|| format!("Field {}", wording::LIST_NAME))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Input::new(&renaming.field)
+                            .aria_label(wording::LIST_NAME)
+                            .appearance(false),
+                    ),
+            ),
+            None => named.child(div().flex_1().min_w_0().truncate().child(name.clone())),
         })
         .when(is_cut, |cut| {
             cut.tooltip(hover::full_text(name.to_string()))
@@ -551,9 +575,40 @@ fn item(
                     })
                 })
         })
-        .on_click(context.listener(move |shell, _, _, shell_context| {
-            shell.choose(place.clone(), shell_context);
-        }))
+        .on_click(context.listener(
+            move |shell, event: &ClickEvent, click_window, shell_context| match (
+                &place,
+                event.click_count(),
+            ) {
+                (Place::List(text), 2) => {
+                    if let Ok(renamed_list) = ListName::parse(text) {
+                        shell.rename_in_place(renamed_list, click_window, shell_context);
+                    }
+                }
+                _ => shell.choose(place.clone(), shell_context),
+            },
+        ));
+    match refusal {
+        Some(text) => {
+            let refused = format!("Refused {text}");
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(row)
+                .child(
+                    div()
+                        .debug_selector(|| refused)
+                        .mx(px(tokens::GAP))
+                        .px(px(tokens::GAP))
+                        .text_size(px(tokens::COUNT_SIZE))
+                        .text_color(tokens.muted)
+                        .child(text),
+                )
+                .into_any_element()
+        }
+        None => row.into_any_element(),
+    }
 }
 
 pub(crate) fn place_layer(

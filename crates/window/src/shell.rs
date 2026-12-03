@@ -107,6 +107,7 @@ pub(crate) struct Shell {
     rows_scroll: UniformListScrollHandle,
     lists_area: Area,
     hovered_heading: Option<sidebar::Group>,
+    renaming: Option<sidebar::Renaming>,
     selected: Option<Selection>,
     sort: Option<Sort>,
     pins: Pins,
@@ -357,6 +358,7 @@ impl Shell {
             rows_scroll: UniformListScrollHandle::new(),
             lists_area: Area::default(),
             hovered_heading: None,
+            renaming: None,
             selected: None,
             sort: kept.sort,
             pins: Pins {
@@ -908,6 +910,91 @@ impl Shell {
             move |shell, typed, _, shell_context| shell.rename_list(&list, &typed, shell_context),
         );
         self.ask(palette::Shown::Text(question), window, context);
+    }
+
+    pub(crate) fn rename_in_place(
+        &mut self,
+        list: ListName,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let start = list.text().to_owned();
+        let field = context.new(|input| InputState::new(window, input));
+        field.update(context, |input, input_context| {
+            input.set_value(start, window, input_context);
+            input.focus(window, input_context);
+            input.select_all(window, input_context);
+        });
+        context
+            .subscribe_in(
+                &field,
+                window,
+                |shell, typed, event: &InputEvent, event_window, shell_context| match event {
+                    InputEvent::PressEnter { .. } => {
+                        shell.finish_renaming(typed, true, event_window, shell_context);
+                    }
+                    InputEvent::Blur => {
+                        shell.finish_renaming(typed, false, event_window, shell_context);
+                    }
+                    InputEvent::Change | InputEvent::Focus => {}
+                },
+            )
+            .detach();
+        self.overlay = None;
+        self.renaming = Some(sidebar::Renaming {
+            list,
+            field,
+            refusal: None,
+        });
+        context.notify();
+    }
+
+    fn keep_renaming(&mut self, context: &Context<'_, Self>) {
+        if let Some(renaming) = self.renaming.take() {
+            let _kept = self.renamed(&renaming.list, &renaming.field, context);
+        }
+    }
+
+    fn renamed(
+        &mut self,
+        list: &ListName,
+        field: &Entity<InputState>,
+        context: &Context<'_, Self>,
+    ) -> Result<(), SharedString> {
+        let text = field.read(context).value().to_string();
+        if text == list.text() {
+            Ok(())
+        } else {
+            self.rename_list(list, &text, context)
+        }
+    }
+
+    fn finish_renaming(
+        &mut self,
+        typed: &Entity<InputState>,
+        is_confirmed: bool,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let Some(renaming) = self.renaming.as_ref().filter(|shown| shown.field == *typed) else {
+            return;
+        };
+        let list = renaming.list.clone();
+        let outcome = self.renamed(&list, typed, context);
+        match outcome {
+            Err(refusal) if is_confirmed => {
+                if let Some(shown) = &mut self.renaming {
+                    shown.refusal = Some(refusal);
+                }
+            }
+            Ok(()) | Err(_) => {
+                self.renaming = None;
+                if is_confirmed {
+                    window.focus(&self.focus, context);
+                }
+            }
+        }
+        context.notify();
     }
 
     fn rename_list(
@@ -1487,7 +1574,9 @@ impl Shell {
     }
 
     fn escape(&mut self, is_typing: bool, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.import.is_some() {
+        if self.renaming.take().is_some() {
+            window.focus(&self.focus, context);
+        } else if self.import.is_some() {
             self.cancel_import(context);
         } else if self.overlay.is_some() {
             self.close_overlay(context);
@@ -1827,6 +1916,7 @@ impl Shell {
     }
 
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
+        self.keep_renaming(context);
         match place {
             Place::History => self.load_history(context),
             Place::Devices => self.devices = self.neighbourhood(),
@@ -3881,6 +3971,7 @@ impl Render for Shell {
                         hovered: self.hovered_heading,
                         folded: &self.choices.folded,
                         width: self.choices.sidebar_width,
+                        renaming: self.renaming.as_ref(),
                     },
                     (self.engine.notebook().ok(), self.engine.lists()),
                     self.engine.view().map(|view| &view.sightings),
