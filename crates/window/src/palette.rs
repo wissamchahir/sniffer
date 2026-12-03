@@ -3,6 +3,7 @@ mod question;
 
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
+use crate::columns::Pin;
 use crate::engine::Control;
 use crate::keymap::{self, Keys};
 use crate::lists::Arrange;
@@ -184,6 +185,7 @@ pub(crate) enum Command {
     ChangeShortcut,
     Row(menu::Choice),
     Arrange(ListName, Arrange),
+    Pin(Pin),
     Undo,
 }
 
@@ -344,6 +346,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) people: Vec<Person>,
     pub(crate) row: Vec<menu::Choice>,
     pub(crate) arranging: Vec<(ListName, Arrange)>,
+    pub(crate) pins: Vec<Pin>,
 }
 
 impl Command {
@@ -386,6 +389,7 @@ impl Command {
             | Self::ChangeShortcut
             | Self::Row(_)
             | Self::Arrange(..)
+            | Self::Pin(_)
             | Self::Undo => Group::Commands,
         }
     }
@@ -455,7 +459,8 @@ impl Command {
             | Self::Setting(_)
             | Self::Peer(_)
             | Self::Row(menu::Choice::ShowOnly(..) | menu::Choice::HideNetwork(_))
-            | Self::Arrange(..) => None,
+            | Self::Arrange(..)
+            | Self::Pin(_) => None,
         }
     }
 }
@@ -538,6 +543,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
             Command::TextSize(Resize::Decrease),
             Command::TextSize(Resize::Reset),
         ])
+        .chain(offered.pins.iter().copied().map(Command::Pin))
         .chain([Command::SwitchAppearance, Command::ChangeColorway])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.ways.iter().copied().map(Command::Navigate))

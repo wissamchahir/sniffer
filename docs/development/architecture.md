@@ -79,6 +79,7 @@ An empty cell stays last in either order.
 Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
 Right-clicking one of the first 3 headings opens Pin up to that column, Unpin all while columns are pinned, and Choose columns.
+On a page with the table, the palette offers Pin up to for each of the first 3 columns that isn't where the pinned columns end, and Unpin all while columns are pinned.
 The same menu ends with Zoom table and the three text size commands, each with its shortcut, and pressing one of those shortcuts while the menu is open runs it and closes the menu.
 A column past the third says that 3 is the limit instead.
 The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.

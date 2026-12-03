@@ -104,6 +104,39 @@ fn a_heading_menu_pins_up_to_its_column_unpins_all_and_opens_the_chooser(app: &m
     assert!(is_drawn(window, "Column Label On"));
 }
 
+fn open_palette(window: &mut VisualTestContext, typed: &str) {
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    window.simulate_input(typed);
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_palette_pins_up_to_a_column_and_unpins_all(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    open_palette(window, "Pin up to Label");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(shell.read_with(window, |view, _| view.pinned()), 3);
+    open_palette(window, "Pin up to");
+    assert!(is_drawn(window, "Command Pin up to Address"));
+    assert!(!is_drawn(window, "Command Pin up to Label"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    open_palette(window, "Unpin all");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(shell.read_with(window, |view, _| view.pinned()), 0);
+    open_palette(window, "Unpin all");
+    assert!(!is_drawn(window, "Command Unpin all"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    click(window, "History");
+    open_palette(window, "Pin up to");
+    assert!(!is_drawn(window, "Command Pin up to Address"));
+}
+
 #[gpui::test]
 fn the_chooser_arrows_move_a_column_left_or_right_and_it_is_remembered(app: &mut TestAppContext) {
     let scratch = Scratch::new();

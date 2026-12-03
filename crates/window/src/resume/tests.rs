@@ -154,7 +154,7 @@ fn the_page_list_sort_pins_filters_and_settings_page_come_back_after_a_restart(
     window.simulate_keystrokes("escape");
     click(window, "heading Address");
     shell.update(window, |view, view_context| {
-        view.pin(Pin::UpTo(3), view_context);
+        view.pin(Pin::UpTo(3, Column::Label), view_context);
     });
     click(window, "Settings");
     click(window, "Appearance");

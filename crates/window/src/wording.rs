@@ -3,6 +3,7 @@ use crate::choices::{
     Addresses, Animation, Bar, Charts, Details, FontRole, Resize, Rows, Sidebar, SidebarSide,
     SidebarText, Theme, Toward,
 };
+use crate::columns::Pin;
 use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -1792,6 +1793,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::CopyDebug => "Copy debug info".to_owned(),
         Command::ChangeShortcut => CHANGE_SHORTCUT.to_owned(),
         Command::Row(chosen) => choice(chosen),
+        Command::Pin(Pin::UpTo(_, column)) => pin_up_to(heading(*column)),
+        Command::Pin(Pin::None) => UNPIN_ALL.to_owned(),
         Command::Arrange(_, Arrange::Color(color)) => {
             format!("Set list color to {}", list_color(*color))
         }

@@ -21,8 +21,19 @@ const LOCKED_OPACITY: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pin {
-    UpTo(usize),
+    UpTo(usize, Column),
     None,
+}
+
+pub(crate) fn pins(layout: &Layout, pinned: usize) -> impl Iterator<Item = Pin> {
+    layout
+        .left
+        .iter()
+        .chain(&layout.middle)
+        .zip(1..=PINNED_LIMIT)
+        .filter(move |&(_, count)| count != pinned)
+        .map(|(&(column, _), count)| Pin::UpTo(count, column))
+        .chain((pinned > 0).then_some(Pin::None))
 }
 
 fn switchable(columns: &[Column]) -> impl Iterator<Item = (usize, Column)> {
@@ -184,27 +195,26 @@ pub(crate) fn heading_menu(
     layout: &Layout,
     pinned: usize,
 ) -> Listing {
-    let place = layout
+    let is_far = layout
         .left
         .iter()
         .chain(&layout.middle)
         .position(|(shown, _)| *shown == column)
-        .map(|found| found.saturating_add(1));
-    let is_far = place.is_some_and(|found| found > PINNED_LIMIT);
-    let pin = place.filter(|&found| found <= PINNED_LIMIT && found != pinned);
-    let name = wording::heading(column);
-    let pinning = |text: String, chosen: Pin| {
-        Part::Entry(Entry {
-            text,
-            keys: None,
-            effect: Effect::Pin(chosen),
-        })
-    };
+        .is_some_and(|found| found >= PINNED_LIMIT);
     let parts = is_far
         .then_some(Part::Note(wording::PIN_LIMIT))
         .into_iter()
-        .chain(pin.map(|found| pinning(wording::pin_up_to(name), Pin::UpTo(found))))
-        .chain((pinned > 0).then(|| pinning(wording::UNPIN_ALL.to_owned(), Pin::None)))
+        .chain(
+            pins(layout, pinned)
+                .filter(|pin| !matches!(pin, Pin::UpTo(_, other) if *other != column))
+                .map(|pin| {
+                    Part::Entry(Entry {
+                        text: wording::command(&Command::Pin(pin)),
+                        keys: None,
+                        effect: Effect::Pin(pin),
+                    })
+                }),
+        )
         .chain([
             Part::Rule,
             Part::Entry(Entry::command(Command::Columns)),

@@ -515,7 +515,13 @@ impl Shell {
     pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
         let controls = self.offered();
         let lists = self.list_places();
+        let pins = if self.place.is_session() {
+            columns::pins(&self.layout_across(self.width), self.pins.pinned).collect()
+        } else {
+            Vec::new()
+        };
         let offered = Offered {
+            pins,
             controls: &controls,
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
@@ -1092,6 +1098,7 @@ impl Shell {
                 }
             }
             Command::Arrange(list, arrange) => self.arrange(&list, arrange, window, context),
+            Command::Pin(pin) => self.pin(pin, context),
             Command::ChangeShortcut => self.ask_which_shortcut(window, context),
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
@@ -2637,7 +2644,7 @@ impl Shell {
 
     pub(crate) fn pin(&mut self, pin: Pin, context: &mut Context<'_, Self>) {
         self.pins.pinned = match pin {
-            Pin::UpTo(count) => count,
+            Pin::UpTo(count, _) => count,
             Pin::None => 0,
         };
         self.overlay = None;
@@ -3397,7 +3404,11 @@ impl Shell {
     }
 
     fn layout(&self, window: &Window) -> Layout {
-        let room = self.table_room(f32::from(window.viewport_size().width));
+        self.layout_across(f32::from(window.viewport_size().width))
+    }
+
+    fn layout_across(&self, width: f32) -> Layout {
+        let room = self.table_room(width);
         Layout::of(
             Column::shown(
                 self.choices.order.columns(),
