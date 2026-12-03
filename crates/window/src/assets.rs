@@ -8,6 +8,7 @@ mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum Icon {
+    Computer,
     Devices,
     Eye,
     EyeOff,
@@ -58,6 +59,7 @@ impl Icon {
 
     fn path(self) -> &'static str {
         match self {
+            Self::Computer => "icons/solid/computer.svg",
             Self::Devices => "icons/solid/devices.svg",
             Self::Eye => "icons/solid/eye.svg",
             Self::EyeOff => "icons/solid/eye-off.svg",
@@ -100,6 +102,7 @@ impl Icon {
 
     fn bytes(self) -> &'static [u8] {
         match self {
+            Self::Computer => include_bytes!("../assets/icons/solid/computer.svg"),
             Self::Devices => include_bytes!("../assets/icons/solid/devices.svg"),
             Self::Eye => include_bytes!("../assets/icons/solid/eye.svg"),
             Self::EyeOff => include_bytes!("../assets/icons/solid/eye-off.svg"),

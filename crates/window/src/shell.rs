@@ -917,6 +917,10 @@ impl Shell {
                 self.choices.addresses = addresses;
                 addresses.saved()
             }
+            Change::Developer(developer) => {
+                self.choices.developer = developer;
+                developer.saved()
+            }
             Change::Sources(sources) => {
                 self.choices.sources = sources;
                 sources.saved()

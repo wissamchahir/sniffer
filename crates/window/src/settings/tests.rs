@@ -12,6 +12,7 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::Target;
+use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture, outdated_npcap};
@@ -65,12 +66,7 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     );
     assert_eq!(
         names(found(all.clone(), Category::Capture, "  ")),
-        [
-            "Port mirroring",
-            "Npcap version",
-            "Capture access",
-            "Line target"
-        ]
+        ["Npcap version", "Capture access", "Line target"]
     );
     assert_eq!(
         names(found(all.clone(), Category::Appearance, "downloads city")),
@@ -473,6 +469,39 @@ fn rarely_used_settings_open_from_the_advanced_link_at_the_bottom_of_their_page(
     click(window, "Setting Show sources");
     assert!(is_drawn(window, "Title Table"));
     assert!(is_drawn(window, "Highlighted Show sources"));
+}
+
+#[gpui::test]
+fn risky_settings_show_only_while_developer_mode_is_on(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    type_into(window, "Field Search settings", "mirroring");
+    assert!(is_drawn(window, "Setting Developer mode"));
+    assert!(!is_drawn(window, "Setting Port mirroring"));
+    click(window, "Developer");
+    assert!(is_drawn(window, "Title Developer"));
+    assert!(is_drawn(
+        window,
+        "Shows the settings that can break a capture, such as Port mirroring."
+    ));
+    assert!(!is_drawn(window, "Setting Port mirroring"));
+    click(window, "Developer mode Off");
+    assert!(is_drawn(window, "Setting Port mirroring"));
+    assert!(is_drawn(
+        window,
+        "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts. It shows while Developer mode is on."
+    ));
+    click(window, "Port mirroring Off");
+    assert!(is_drawn(window, "Port mirroring On"));
+    type_into(window, "Field Search settings", "mirroring");
+    assert!(is_drawn(window, "Place Port mirroring Developer"));
+    let saved = shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert_eq!(sniffer.mirroring(), Mirroring::On);
+        sniffer.window_choices()
+    });
+    assert_eq!(saved.get(&word("developer")), Some(&word("on")));
 }
 
 #[gpui::test]

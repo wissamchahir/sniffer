@@ -1,5 +1,7 @@
 use crate::assets::Icon;
-use crate::choices::{Addresses, Charts, Choices, Details, Rows, Sidebar, SourceLines, Theme};
+use crate::choices::{
+    Addresses, Charts, Choices, Details, Developer, Rows, Sidebar, SourceLines, Theme,
+};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
@@ -49,6 +51,7 @@ pub(crate) enum Category {
     Privacy,
     Data,
     Shortcuts,
+    Developer,
 }
 
 impl Category {
@@ -64,6 +67,7 @@ impl Category {
             Self::Privacy => Icon::Eye,
             Self::Data => Icon::Data,
             Self::Shortcuts => Icon::Command,
+            Self::Developer => Icon::Computer,
         }
     }
 }
@@ -80,6 +84,7 @@ pub(crate) struct Spot {
 pub(crate) enum Level {
     Basic,
     Advanced,
+    Developer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,12 +113,14 @@ pub(crate) enum Key {
     Export,
     ExportTable(Format),
     Shortcut(usize),
+    Developer,
 }
 
 impl Key {
     pub(crate) fn level(self) -> Level {
         match self {
             Self::Sources | Self::LineTarget => Level::Advanced,
+            Self::Mirroring => Level::Developer,
             Self::Theme
             | Self::Color
             | Self::Sidebar
@@ -126,7 +133,6 @@ impl Key {
             | Self::Place(_)
             | Self::Source
             | Self::Lookups
-            | Self::Mirroring
             | Self::Npcap
             | Self::Access
             | Self::Alert(_)
@@ -135,7 +141,8 @@ impl Key {
             | Self::Import
             | Self::Export
             | Self::ExportTable(_)
-            | Self::Shortcut(_) => Level::Basic,
+            | Self::Shortcut(_)
+            | Self::Developer => Level::Basic,
         }
     }
 
@@ -145,12 +152,13 @@ impl Key {
             Self::Theme | Self::Color => Category::Appearance,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::Columns | Self::Sources | Self::Place(_) => Category::Table,
-            Self::Mirroring | Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
+            Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
             Self::Alert(_) => Category::Alerts,
             Self::Rule(_) => Category::Rules,
             Self::Lookup(_) => Category::Privacy,
             Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
             Self::Shortcut(_) => Category::Shortcuts,
+            Self::Developer | Self::Mirroring => Category::Developer,
         }
     }
 }
@@ -174,6 +182,7 @@ pub(crate) enum Change {
     LineTarget(IpAddr),
     Sources(SourceLines),
     Addresses(Addresses),
+    Developer(Developer),
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -403,12 +412,6 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     let (access_value, access_text) = wording::capture_access(facts.npcap);
     all.extend([
         entry(
-            Key::Mirroring,
-            wording::MIRRORING,
-            wording::MIRRORING_DOES,
-            Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
-        ),
-        entry(
             Key::Npcap,
             wording::NPCAP_VERSION,
             &npcap_text,
@@ -483,6 +486,23 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 entry(Key::Shortcut(place), name, "", Control::Value(keys.clone()))
             }),
     );
+    all.push(entry(
+        Key::Developer,
+        wording::DEVELOPER_MODE,
+        wording::DEVELOPER_MODE_DOES,
+        Control::Switch(
+            choices.developer == Developer::On,
+            Change::Developer(choices.developer.other()),
+        ),
+    ));
+    if choices.developer == Developer::On {
+        all.push(entry(
+            Key::Mirroring,
+            wording::MIRRORING,
+            wording::MIRRORING_DOES,
+            Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
+        ));
+    }
     all
 }
 
@@ -525,6 +545,10 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
                 Change::Lookups(is_enabled),
             )
         }
+        Key::Developer => differs(
+            choices.developer != first.developer,
+            Change::Developer(first.developer),
+        ),
         Key::Mirroring => differs(
             facts.mirroring != Mirroring::default(),
             Change::Mirroring(Mirroring::default()),

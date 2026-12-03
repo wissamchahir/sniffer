@@ -245,6 +245,33 @@ impl Choice for Addresses {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Developer {
+    #[default]
+    Off,
+    On,
+}
+
+impl Developer {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Off => Self::On,
+            Self::On => Self::Off,
+        }
+    }
+}
+
+impl Choice for Developer {
+    const NAME: &'static str = "developer";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
@@ -255,6 +282,7 @@ pub(crate) struct Choices {
     pub(crate) charts: Charts,
     pub(crate) sources: SourceLines,
     pub(crate) addresses: Addresses,
+    pub(crate) developer: Developer,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) widths: Widths,
     pub(crate) order: Order,
@@ -284,6 +312,7 @@ impl Choices {
             charts: Charts::read(saved),
             sources: SourceLines::read(saved),
             addresses: Addresses::read(saved),
+            developer: Developer::read(saved),
             hidden,
             widths: Widths::read(saved),
             order: Order::read(saved),

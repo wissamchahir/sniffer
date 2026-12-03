@@ -137,7 +137,10 @@ pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
 pub(crate) const LOOK_UP_PEERS_DOES: &str = "Asks RDAP and reverse DNS about each public address. A change applies the next time Sniffer starts.";
 pub(crate) const MIRRORING: &str = "Port mirroring";
-pub(crate) const MIRRORING_DOES: &str = "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts.";
+pub(crate) const MIRRORING_DOES: &str = "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts. It shows while Developer mode is on.";
+pub(crate) const DEVELOPER_MODE: &str = "Developer mode";
+pub(crate) const DEVELOPER_MODE_DOES: &str =
+    "Shows the settings that can break a capture, such as Port mirroring.";
 pub(crate) const LINE_TARGET: &str = "Line target";
 pub(crate) const LINE_TARGET_DOES: &str = "Sets the address that Sniffer pings to measure your line. A change applies the next time Sniffer starts.";
 pub(crate) const IMPORT_DOES: &str =
@@ -814,6 +817,7 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Privacy => "Privacy",
         Category::Data => "Data",
         Category::Shortcuts => "Shortcuts",
+        Category::Developer => "Developer",
     }
 }
 
@@ -853,7 +857,7 @@ pub(crate) fn lookup_runs(lookup: Lookup, is_lookups_enabled: bool) -> &'static 
 pub(crate) fn place(key: Key) -> String {
     let category = category(key.category());
     match key.level() {
-        Level::Basic => category.to_owned(),
+        Level::Basic | Level::Developer => category.to_owned(),
         Level::Advanced => format!("{category} > {ADVANCED}"),
     }
 }
@@ -924,6 +928,7 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Export => &["backup", "json", "notebook", "file", "save"],
         Key::ExportTable(_) => &["csv", "json", "spreadsheet", "save", "file"],
         Key::Shortcut(_) => &["keys", "keyboard", "hotkey", "binding"],
+        Key::Developer => &["debug", "experiments", "experimental", "labs", "risky"],
     }
 }
 
