@@ -1,6 +1,11 @@
 use crate::assets::Icon;
+use crate::palette::{Keys, System};
 use crate::tokens::{self, Tokens};
-use gpui::{Div, ElementId, MouseButton, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    AnyView, App, Div, ElementId, MouseButton, Role, SharedString, Stateful, Window, div,
+    prelude::*, px,
+};
+use gpui_component::tooltip::Tooltip;
 
 pub(crate) fn button(name: &'static str, tokens: Tokens) -> Stateful<Div> {
     named_button(
@@ -52,4 +57,25 @@ fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
         .hover(move |style| style.bg(tokens.hover))
         .focus_visible(move |style| style.bg(tokens.selected))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+pub(crate) fn tooltip(
+    name: &'static str,
+    keys: Keys,
+    tokens: Tokens,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, app| {
+        let shown = keys.shown(System::CURRENT);
+        let selector = format!("Tooltip {name} {shown}");
+        Tooltip::element(move |_, _| {
+            let named = selector.clone();
+            div()
+                .debug_selector(|| named)
+                .flex()
+                .gap(px(tokens::GAP))
+                .child(name)
+                .child(div().text_color(tokens.muted).child(shown.clone()))
+        })
+        .build(window, app)
+    }
 }

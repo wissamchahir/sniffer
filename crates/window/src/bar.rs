@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::Sidebar;
 use crate::engine::{Control, Engine};
-use crate::palette::ToggleSidebar;
+use crate::palette::{Command, Keys};
 use crate::parts;
 use crate::picker;
 use crate::settings::Change;
@@ -10,7 +10,6 @@ use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{Context, Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
 use gpui_component::TitleBar;
-use gpui_component::tooltip::Tooltip;
 use sniffer_engine::capturing::Snapshot;
 use strum::VariantArray as _;
 
@@ -25,11 +24,7 @@ pub(crate) fn bar(
     let toggle = sidebar.map(|shown| {
         let name = wording::sidebar(shown);
         parts::icon_button(name, Icon::Sidebar, icon_side, tokens)
-            .tooltip(move |window, app| {
-                Tooltip::new(name)
-                    .action(&ToggleSidebar, None)
-                    .build(window, app)
-            })
+            .tooltip(parts::tooltip(name, Keys::Sidebar, tokens))
             .on_click(context.listener(move |shell, _, window, shell_context| {
                 shell.change_setting(Change::Sidebar(shown.other()), window, shell_context);
             }))
@@ -95,6 +90,9 @@ fn button(
         .border_color(tokens.rule)
         .bg(tokens.background)
         .when(!can_act, |disabled| disabled.text_color(tokens.faint))
+        .when_some(Command::Capture(control).keys(), |keyed, keys| {
+            keyed.tooltip(parts::tooltip(name, keys, tokens))
+        })
         .when(can_act, |enabled| {
             enabled
                 .cursor_pointer()

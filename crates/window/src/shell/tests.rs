@@ -4,7 +4,7 @@ use crate::sidebar::Place;
 use crate::tests::{engine as engine_on, engine_keeping, listed, save};
 use crate::tokens::Appearance;
 use crate::wording;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use gpui_component::{Root, Theme, ThemeMode};
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL, Statistics};
 use sniffer_engine::capturing::CaptureState;
@@ -13,6 +13,7 @@ use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::{self, FRIEND, Opening, Scratch, TestCapture, wi_fi};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Duration;
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     open_on(app, engine_on(TestCapture::opened()))
@@ -309,4 +310,29 @@ fn a_window_without_an_engine_says_why(app: &mut TestAppContext) {
         "Sniffer captures on Windows 11 only. To see a recording, open the window with --replay FILE."
     ));
     assert!(!is_drawn(window, "Start"));
+}
+
+#[gpui::test]
+fn a_title_bar_button_names_its_shortcut_in_its_tooltip(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    let (start, sidebar) = if cfg!(target_os = "macos") {
+        ("Tooltip Start \u{2318}E", "Tooltip Hide sidebar \u{2318}/")
+    } else {
+        ("Tooltip Start Ctrl+E", "Tooltip Hide sidebar Ctrl+/")
+    };
+    for (button, tooltip) in [("Start", start), ("Hide sidebar", sidebar)] {
+        assert!(!is_drawn(window, tooltip));
+        let middle = window
+            .debug_bounds(button)
+            .unwrap_or_else(|| panic!("{button} is drawn"))
+            .center();
+        window.simulate_mouse_move(middle, None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+        assert!(is_drawn(window, tooltip), "{tooltip}");
+        window.simulate_mouse_move(point(px(700.0), px(600.0)), None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+    }
 }
