@@ -21,7 +21,7 @@ pub(crate) use action::{
     CopyAddress, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers,
     FindPeer, ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp,
     ListPrevious, MoveDetails, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleAddresses,
-    ToggleCapture, ToggleCharts, ToggleSidebar,
+    ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
 };
 pub(crate) use question::{Palette, Prompt, Row, Shown, Text};
 
@@ -144,6 +144,7 @@ pub(crate) enum Command {
     Charts(Charts),
     Addresses(Addresses),
     Setting(settings::Next),
+    Zoom,
 }
 
 pub(crate) struct Offered<'shell> {
@@ -169,6 +170,7 @@ pub(crate) enum Keys {
     Copy,
     Sidebar,
     Dismiss,
+    Zoom,
 }
 
 impl Command {
@@ -186,6 +188,7 @@ impl Command {
             Self::Copy => Some(Keys::Copy),
             Self::Sidebar(_) => Some(Keys::Sidebar),
             Self::DismissNotice => Some(Keys::Dismiss),
+            Self::Zoom => Some(Keys::Zoom),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
             | Self::Columns
@@ -225,6 +228,8 @@ impl Keys {
             (Self::Sidebar, System::Windows) => "ctrl-/",
             (Self::Dismiss, System::Mac) => "cmd-shift-.",
             (Self::Dismiss, System::Windows) => "ctrl-shift-.",
+            (Self::Zoom, System::Mac) => "cmd-shift-enter",
+            (Self::Zoom, System::Windows) => "ctrl-shift-enter",
         }
     }
 
@@ -312,6 +317,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
         KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
+        KeyBinding::new(binding(Keys::Zoom), ZoomTable, None),
     ]);
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
@@ -349,6 +355,7 @@ pub(crate) fn bind(app: &mut App) {
                 MenuItem::action(wording::MENU_DETAILS, MoveDetails),
                 MenuItem::action(wording::MENU_CHARTS, ToggleCharts),
                 MenuItem::action(wording::MENU_ADDRESSES, ToggleAddresses),
+                MenuItem::action(wording::MENU_ZOOM, ZoomTable),
             ]),
         ]);
     }
@@ -365,6 +372,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Copy,
         Command::Sidebar(Sidebar::Hidden),
         Command::DismissNotice,
+        Command::Zoom,
     ]
     .iter()
     .filter_map(|command| {
@@ -400,6 +408,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::Details(offered.details.other()),
             Command::Charts(offered.charts.other()),
             Command::Addresses(offered.addresses.other()),
+            Command::Zoom,
         ])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.has_selection.then_some(Command::Copy))

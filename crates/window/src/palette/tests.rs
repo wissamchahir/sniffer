@@ -65,6 +65,13 @@ fn each_system_writes_a_shortcut_its_own_way() {
         ("\u{2318},".to_owned(), "Ctrl+,".to_owned())
     );
     assert_eq!(
+        shown(Keys::Zoom),
+        (
+            "\u{21E7}\u{2318}\u{21A9}".to_owned(),
+            "Ctrl+Shift+Enter".to_owned()
+        )
+    );
+    assert_eq!(
         (
             Keys::Pause.binding(System::Mac),
             Keys::Pause.binding(System::Windows)
@@ -252,6 +259,14 @@ fn settings_list_each_shortcut_as_this_system_writes_it(app: &mut TestAppContext
     click(window, "Shortcuts");
     assert!(is_drawn(window, PALETTE_KEYS));
     assert!(is_drawn(window, PAUSE_KEYS));
+    assert!(is_drawn(
+        window,
+        if cfg!(target_os = "macos") {
+            "Zoom table \u{21E7}\u{2318}\u{21A9}"
+        } else {
+            "Zoom table Ctrl+Shift+Enter"
+        }
+    ));
 }
 
 #[cfg(target_os = "macos")]
@@ -303,6 +318,7 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
                 "Move Details",
                 "Show or Hide Charts",
                 "Show or Hide Addresses",
+                "Zoom Table",
             ],
         ),
     ]

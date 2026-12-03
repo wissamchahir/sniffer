@@ -1,7 +1,8 @@
 use super::Shell;
 use crate::engine::{Engine, Unstarted};
+use crate::palette::{Keys, System};
 use crate::sidebar::Place;
-use crate::tests::{engine as engine_on, engine_keeping, listed, save};
+use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save};
 use crate::tokens::Appearance;
 use crate::wording;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
@@ -378,4 +379,36 @@ fn the_table_offers_filter_and_columns_as_icons_named_in_their_tooltips(app: &mu
     }
     click(window, "Columns");
     assert!(is_drawn(window, "Column Address On"));
+}
+
+#[gpui::test]
+fn the_zoom_key_hides_the_charts_and_details_until_it_is_pressed_again(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    click(window, "Address of 8.8.8.8: 8.8.8.8");
+    let parts = ["Packets/s", "Close details", "Address of 8.8.8.8: 8.8.8.8"];
+    let drawn = |shown: &mut VisualTestContext| parts.map(|part| is_drawn(shown, part));
+    assert_eq!(drawn(window), [true, true, true]);
+    window.simulate_keystrokes(Keys::Zoom.binding(System::CURRENT));
+    window.run_until_parked();
+    assert_eq!(drawn(window), [false, false, true]);
+    window.simulate_keystrokes(Keys::Zoom.binding(System::CURRENT));
+    window.run_until_parked();
+    assert_eq!(drawn(window), [true, true, true]);
+}
+
+#[gpui::test]
+fn moving_the_details_while_zoomed_brings_the_charts_and_details_back(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    click(window, "Address of 8.8.8.8: 8.8.8.8");
+    window.simulate_keystrokes(Keys::Zoom.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Close details"));
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("move details");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Close details"));
+    assert!(is_drawn(window, "Packets/s"));
 }

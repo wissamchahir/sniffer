@@ -28,6 +28,7 @@ gpui::actions!(
         ListPageDown,
         ListPageUp,
         ListFirst,
-        ListLast
+        ListLast,
+        ZoomTable
     ]
 );

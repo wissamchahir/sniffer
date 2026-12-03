@@ -189,6 +189,7 @@ pub(crate) const MENU_PALETTE: &str = "Command Palette\u{2026}";
 pub(crate) const MENU_DETAILS: &str = "Move Details";
 pub(crate) const MENU_CHARTS: &str = "Show or Hide Charts";
 pub(crate) const MENU_ADDRESSES: &str = "Show or Hide Addresses";
+pub(crate) const MENU_ZOOM: &str = "Zoom Table";
 
 pub(crate) const UNKNOWN: &str = "Unknown";
 pub(crate) const NO_LIST: &str = "No list";
@@ -1385,6 +1386,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Addresses(Addresses::Shown) => "Show addresses".to_owned(),
         Command::Addresses(Addresses::Hidden) => HIDE_ADDRESSES.to_owned(),
         Command::Setting(next) => next.name.clone(),
+        Command::Zoom => "Zoom table".to_owned(),
     }
 }
 
@@ -1410,7 +1412,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Details(_)
         | Command::Charts(_)
         | Command::Addresses(_)
-        | Command::Setting(_) => self::command(command),
+        | Command::Setting(_)
+        | Command::Zoom => self::command(command),
     }
 }
 

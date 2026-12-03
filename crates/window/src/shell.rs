@@ -109,6 +109,7 @@ pub(crate) struct Shell {
     chart_hover: Option<Hover>,
     peer_chart_area: Area,
     peer_chart_hover: Option<f32>,
+    is_zoomed: bool,
 }
 
 impl Shell {
@@ -273,6 +274,7 @@ impl Shell {
             chart_hover: None,
             peer_chart_area: Area::default(),
             peer_chart_hover: None,
+            is_zoomed: false,
         };
         shell.tokens().apply(shell.appearance(), context);
         window.focus(&shell.focus, context);
@@ -588,6 +590,7 @@ impl Shell {
                 self.change_setting(Change::Addresses(addresses), window, context);
             }
             Command::Setting(next) => self.change_setting(next.change, window, context),
+            Command::Zoom => self.is_zoomed = !self.is_zoomed,
         }
         context.notify();
     }
@@ -926,10 +929,12 @@ impl Shell {
                 sidebar.saved()
             }
             Change::Details(details) => {
+                self.is_zoomed = false;
                 self.choices.details = details;
                 details.saved()
             }
             Change::Charts(charts) => {
+                self.is_zoomed = false;
                 self.choices.charts = charts;
                 charts.saved()
             }
@@ -1965,7 +1970,7 @@ impl Shell {
     }
 
     fn has_details_beside(&self) -> bool {
-        self.shown().is_some() && self.choices.details == Details::Right
+        self.details_shown().is_some() && self.choices.details == Details::Right
     }
 
     fn table_left(&self) -> f32 {
@@ -2256,6 +2261,10 @@ impl Shell {
             .filter(|selection| selection.pane() == Pane::Open)
     }
 
+    fn details_shown(&self) -> Option<&Selection> {
+        self.shown().filter(|_| !self.is_zoomed)
+    }
+
     fn is_selected(&self, address: IpAddr) -> bool {
         self.selected
             .as_ref()
@@ -2292,7 +2301,7 @@ impl Render for Shell {
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
         let current = self.engine.view();
-        let details = self.shown().map(|selection| {
+        let details = self.details_shown().map(|selection| {
             let address = selection.focus();
             let in_capture = current.and_then(|known| {
                 known
@@ -2385,6 +2394,7 @@ impl Render for Shell {
         });
         let is_settings = self.place == Place::Settings;
         let has_charts = self.choices.charts == Charts::Shown
+            && !self.is_zoomed
             && !matches!(
                 self.place,
                 Place::History | Place::Devices | Place::Settings
@@ -2654,6 +2664,11 @@ impl Render for Shell {
             .on_action(context.listener(
                 |shell, _: &palette::DismissNotice, action_window, shell_context| {
                     shell.run(Command::DismissNotice, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ZoomTable, action_window, shell_context| {
+                    shell.run(Command::Zoom, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(
