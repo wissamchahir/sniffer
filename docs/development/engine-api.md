@@ -134,7 +134,9 @@ A new capture starts every timeline over.
 - CSV follows RFC 4180 with CRLF line ends and a header row.
 - A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label can't run as a spreadsheet formula.
 - JSON writes every number with all its digits.
-- `export::csv_with_addresses` and `export::json_with_addresses` write each address through a function the caller passes, so the window can cover addresses while Hide addresses is on.
+- `export::csv_with` and `export::json_with` write only the `export::Fields` asked for, in the order asked, under the engine's own names.
+  `Fields::named` leaves out a name the engine doesn't write and a name given twice, and `csv` and `json` are the same writers with `Fields::all()`.
+- `export::csv_with` and `export::json_with` also write each address through a function the caller passes, so the window can cover addresses while Hide addresses is on.
 - `export::json_row` is the one writer of a row, so every `--json` output writes a value as `watch --save FILE.json` does.
 - `storage::SavedFile` first deletes the parts a killed run left beside the file, and only those whose lock it can take.
   `Policy::Replace` replaces the path so a reader sees the old file or the new one, and `Policy::KeepExisting` publishes with a hard link, so the file system refuses a path already taken.

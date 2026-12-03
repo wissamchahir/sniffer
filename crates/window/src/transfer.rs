@@ -45,8 +45,8 @@ impl Format {
     ) -> String {
         let address = |shown: IpAddr| wording::address(shown, addresses);
         match self {
-            Self::Csv => export::csv_with_addresses(sightings, now, &address),
-            Self::Json => export::json_with_addresses(sightings, now, &address),
+            Self::Csv => export::csv_with(sightings, now, &export::Fields::all(), &address),
+            Self::Json => export::json_with(sightings, now, &export::Fields::all(), &address),
         }
     }
 }

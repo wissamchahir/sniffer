@@ -3,9 +3,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Cell, Rendered, column_names, csv, csv_with_addresses, json as json_text, json_with_addresses,
-    kind_key, matched_kind, matched_name, matched_network, real, row, shown, state_key,
-    write_csv_field,
+    Cell, Fields, Rendered, column_names, csv, csv_with, json as json_text, json_with, kind_key,
+    matched_kind, matched_name, matched_network, real, row, shown, state_key, write_csv_field,
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
@@ -191,10 +190,10 @@ fn writes_each_address_as_the_given_writer_writes_it_in_both_formats() {
     let sightings = with(vec![sighting(address(7))]);
     let now = at(1_762_527_386);
     let covered = |_: IpAddr| "covered".to_owned();
-    let saved = csv_with_addresses(&sightings, now, &covered);
+    let saved = csv_with(&sightings, now, &Fields::all(), &covered);
     assert_eq!(cell(&saved, 1, "address"), "covered");
     assert!(!saved.contains("203.0.113.7"));
-    let written = json_with_addresses(&sightings, now, &covered);
+    let written = json_with(&sightings, now, &Fields::all(), &covered);
     assert!(written.starts_with("[{\"address\":\"covered\","));
     assert!(!written.contains("203.0.113.7"));
     assert_eq!(cell(&csv(&sightings, now), 1, "address"), "203.0.113.7");
@@ -888,4 +887,36 @@ fn names_a_relay_session() {
     assert_eq!(cell(&saved, 1, "session_kind"), "relay");
     assert_eq!(cell(&saved, 1, "session_state"), "joined");
     assert_eq!(cell(&saved, 1, "session_last_rejoin"), "");
+}
+
+#[test]
+fn writes_only_the_named_fields_in_the_order_given() {
+    let mut hidden = sighting(address(9));
+    hidden.hidden_by = Some(Rule {
+        id: RuleId(1),
+        target: Target::Address(address(9)),
+        is_on: true,
+    });
+    let mut friend = sighting(address(7));
+    friend.label = Some("a,b".to_owned());
+    let sightings = with(vec![friend, hidden]);
+    let fields = Fields::named(["note", "address", "label", "sent_bytes"]);
+    assert_eq!(
+        csv_with(&sightings, at(1_762_527_386), &fields, &real),
+        "note,address,label,sent_bytes\r\nMet in a lobby,203.0.113.7,\"a,b\",96\r\n"
+    );
+    assert_eq!(
+        json_with(&sightings, at(1_762_527_386), &fields, &real),
+        "[{\"note\":\"Met in a lobby\",\"address\":\"203.0.113.7\",\"label\":\"a,b\",\"sent_bytes\":96}]"
+    );
+}
+
+#[test]
+fn leaves_out_a_name_the_engine_doesnt_write_and_a_name_given_twice() {
+    let fields = Fields::named(["city", "flag", "city", "region"]);
+    assert_eq!(fields.names().collect::<Vec<_>>(), ["city", "region"]);
+    assert_eq!(
+        csv_with(&with(Vec::new()), at(1), &Fields::named(["traffic"]), &real),
+        "\r\n"
+    );
 }
