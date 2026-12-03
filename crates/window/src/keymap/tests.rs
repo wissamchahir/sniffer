@@ -1,13 +1,19 @@
 use super::{Choice, Combination, Keymap, Keys, Source, recorded, written};
 use crate::palette::System;
+use crate::settings::Category;
 use crate::sidebar::Place;
 use crate::tests::{click, engine_keeping, is_drawn, open_on};
+use crate::wording;
 use gpui::{Keystroke, Modifiers, TestAppContext, VisualTestContext};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::collections::BTreeMap;
+use strum::VariantArray as _;
 
+const ARCHITECTURE: &str = include_str!("../../../../docs/development/architecture.md");
+const KEYS_HEADING: &str = "### Commands and keys";
+const CATEGORIES_LEAD: &str = "Settings replaces the sidebar with";
 const BACK_KEYS: &str = if cfg!(target_os = "macos") {
     "cmd-alt-["
 } else {
@@ -366,4 +372,74 @@ fn change_shortcut_asks_which_command_and_records_page_up(app: &mut TestAppConte
     window.simulate_input("zoom table");
     window.run_until_parked();
     assert!(is_drawn(window, ZOOM_ROW_ON_PAGE_UP));
+}
+
+fn cells(line: &str) -> Vec<String> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().to_owned())
+        .collect()
+}
+
+fn documented_keys() -> Vec<Vec<String>> {
+    ARCHITECTURE
+        .lines()
+        .skip_while(|line| *line != KEYS_HEADING)
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'))
+        .filter(|line| line.starts_with('|') && !line.starts_with("| -"))
+        .skip(1)
+        .map(cells)
+        .collect()
+}
+
+fn defaults_written(keys: Keys, system: System) -> String {
+    keys.defaults(system)
+        .iter()
+        .map(|text| {
+            Combination::parse(text)
+                .expect("a default key parses")
+                .written(system)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[test]
+fn the_architecture_doc_lists_every_command_with_its_default_keys() {
+    let expected: Vec<Vec<String>> = Keys::all()
+        .into_iter()
+        .map(|keys| {
+            vec![
+                wording::shortcut(keys),
+                defaults_written(keys, System::Mac),
+                defaults_written(keys, System::Windows),
+            ]
+        })
+        .collect();
+    let table: Vec<String> = expected
+        .iter()
+        .map(|row| format!("| {} |", row.join(" | ")))
+        .collect();
+    assert_eq!(
+        documented_keys(),
+        expected,
+        "{KEYS_HEADING} in docs/development/architecture.md needs these rows:\n{}",
+        table.join("\n")
+    );
+}
+
+#[test]
+fn the_architecture_doc_names_every_settings_category_in_order() {
+    let line = ARCHITECTURE
+        .lines()
+        .find(|line| line.starts_with(CATEGORIES_LEAD))
+        .expect("the doc names the Settings categories");
+    let places: Vec<Option<usize>> = Category::VARIANTS
+        .iter()
+        .map(|category| line.find(wording::category(*category)))
+        .collect();
+    assert!(places.iter().all(Option::is_some), "{line}");
+    assert!(places.is_sorted(), "{line}");
 }

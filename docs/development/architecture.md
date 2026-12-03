@@ -354,6 +354,76 @@ Each ARP warning from `View.arp_warnings` stays as a notice until you close it, 
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.
 
+### Commands and keys
+
+`Keys` in `crates/window/src/keymap.rs` gives every command that can have a key the default keys this table lists, in the same order.
+A command with empty key cells has no default key, and Settings > Shortcuts can give it one.
+A test in `crates/window/src/keymap/tests.rs` fails when a row here and `Keys` differ.
+
+| Command | Mac | Windows |
+| --- | --- | --- |
+| Command palette | ⇧⌘P | Ctrl+Shift+P |
+| Go to | ⌘K | Ctrl+K |
+| Open Settings | ⌘, | Ctrl+, |
+| Find a peer | ⌘F | Ctrl+F |
+| Filter peers | ⇧⌘F | Ctrl+Shift+F |
+| Start or stop capture | ⌘E | Ctrl+E |
+| Pause or resume capture | ⇧⌘E | Ctrl+Shift+E |
+| Copy address | ⌘C | Ctrl+C |
+| Undo | ⌘Z | Ctrl+Z |
+| Copy row |  |  |
+| Label |  |  |
+| Add to list |  |  |
+| Hide this address |  |  |
+| Clear filters |  |  |
+| Choose columns |  |  |
+| Show or hide sidebar | ⌘/ | Ctrl+/ |
+| Move details |  |  |
+| Show or hide charts |  |  |
+| Show or hide addresses |  |  |
+| Zoom table | ⇧⌘↩ | Ctrl+Shift+Enter |
+| Reveal title bar | ⌥⌘T | Ctrl+Shift+T |
+| Increase text size | ⌘=, ⇧⌘=, ⌘+ | Ctrl+=, Ctrl+Shift+=, Ctrl++ |
+| Decrease text size | ⌘- | Ctrl+- |
+| Reset text size | ⌘0 | Ctrl+0 |
+| Navigate back | ⌥⌘[ | Alt+Left |
+| Navigate forward | ⌥⌘] | Alt+Right |
+| Dismiss notice | ⇧⌘. | Ctrl+Shift+. |
+| Switch appearance |  |  |
+| Change colorway |  |  |
+| Change adapter… |  |  |
+| New list |  |  |
+| Import saved people |  |  |
+| Export saved people |  |  |
+| Export table as CSV |  |  |
+| Export table as JSON |  |  |
+| Open first run… |  |  |
+| Check capture setup… |  |  |
+| Copy version info |  |  |
+| Copy debug info |  |  |
+| Go to page 1 | ⌘1 | Ctrl+1 |
+| Go to page 2 | ⌘2 | Ctrl+2 |
+| Go to page 3 | ⌘3 | Ctrl+3 |
+| Go to page 4 | ⌘4 | Ctrl+4 |
+| Go to page 5 | ⌘5 | Ctrl+5 |
+| Go to page 6 | ⌘6 | Ctrl+6 |
+| Go to page 7 | ⌘7 | Ctrl+7 |
+| Go to page 8 | ⌘8 | Ctrl+8 |
+| Go to page 9 | ⌘9 | Ctrl+9 |
+| General settings |  |  |
+| Appearance settings |  |  |
+| Interface settings |  |  |
+| Layout settings |  |  |
+| Table settings |  |  |
+| Capture settings |  |  |
+| Notifications settings |  |  |
+| Hide rules settings |  |  |
+| Privacy settings |  |  |
+| Data settings |  |  |
+| Shortcuts settings |  |  |
+| Developer settings |  |  |
+| About settings |  |  |
+
 ### Empty states
 
 An empty state is one line that says why a panel has nothing to list and one button for the next step, in `crates/window/src/empty.rs`.
