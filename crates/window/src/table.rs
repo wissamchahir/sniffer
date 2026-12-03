@@ -3,6 +3,7 @@ use crate::choices::{Addresses, TextSize};
 use crate::choices::{Scrollbars, Widths};
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
+use crate::hover::{self, Card, Measure};
 use crate::lists::{self, Dragged};
 use crate::peers::{self, Column, Sort, Status};
 use crate::search::Query;
@@ -14,8 +15,8 @@ use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, ClickEvent, Context, DispatchPhase, Div, ElementId, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, UniformListScrollHandle,
-    Window, canvas, div, prelude::*, px, uniform_list,
+    MouseDownEvent, MouseMoveEvent, Pixels, Role, ScrollEvent, SharedString, Stateful,
+    UniformListScrollHandle, Window, canvas, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::{NotebookFile, SavedList};
@@ -700,12 +701,18 @@ pub(crate) fn row(
     layout: &Layout,
     (across, scale): (f32, f32),
     (tokens, inks): (Tokens, Inks),
-    context: &Context<'_, Shell>,
+    (window, context): (&Window, &Context<'_, Shell>),
 ) -> Option<Stateful<Div>> {
     let sightings = &peer.view.sightings;
     let sighting = sightings.rows.get(peer.index)?;
     let status = Status::of(sighting, sightings);
     let address = sighting.address;
+    let card = Card::of(
+        sighting,
+        peer.view,
+        (peer.addresses, tokens),
+        context.weak_entity(),
+    );
     let [left, middle] = [&layout.left, &layout.middle].map(|columns| {
         columns
             .iter()
@@ -737,6 +744,55 @@ pub(crate) fn row(
                             .debug_selector(|| mark)
                     })
                     .collect::<Vec<_>>();
+                let room = marks.iter().fold(width - 2.0 * CELL_INSET, |left, _| {
+                    left - tokens::small_icon_side(scale) - tokens::FACT_INSET
+                });
+                let measure = match column {
+                    Column::Address => Some(Measure::of(
+                        tokens.mono,
+                        FontWeight::NORMAL,
+                        layout.text.sized(tokens::FIGURES_SIZE),
+                        room,
+                    )),
+                    Column::Label => Some(Measure::of(
+                        tokens.sans,
+                        FontWeight::MEDIUM,
+                        layout.text.sized(tokens::TEXT_SIZE),
+                        room,
+                    )),
+                    Column::Network => Some(Measure::of(
+                        tokens.sans,
+                        FontWeight::NORMAL,
+                        layout.text.sized(tokens::TEXT_SIZE),
+                        room,
+                    )),
+                    Column::Traffic
+                    | Column::Country
+                    | Column::City
+                    | Column::Type
+                    | Column::ReceivedRate
+                    | Column::SentRate
+                    | Column::Received
+                    | Column::Sent
+                    | Column::Stayed
+                    | Column::LastPacket
+                    | Column::SeenBefore
+                    | Column::Note => None,
+                };
+                let is_cut = measure.is_some_and(|measured| measured.is_cut(&text, window));
+                let truncated = div().min_w_0().truncate();
+                let shown = if is_cut {
+                    truncated
+                        .id(SharedString::from(format!(
+                            "full {}",
+                            wording::heading(column)
+                        )))
+                        .tooltip(hover::full_text(text.clone()))
+                        .child(text)
+                        .into_any_element()
+                } else {
+                    truncated.child(text).into_any_element()
+                };
                 let strip = (layout.has_strip && column == Column::Address)
                     .then(|| peer.sparkline.clone())
                     .flatten()
@@ -759,7 +815,7 @@ pub(crate) fn row(
                     })
                     .children(marks)
                     .when(strip.is_some(), Styled::relative)
-                    .child(div().min_w_0().truncate().child(text))
+                    .child(shown)
                     .children(strip)
                     .into_any_element()
             })
@@ -794,17 +850,18 @@ pub(crate) fn row(
             })
             .children(band(layout, across, [left, middle]))
             .on_drag(Dragged::of(peer.carried.clone()), lists::carry(tokens))
-            .on_click(
-                context.listener(move |shell, event: &ClickEvent, window, shell_context| {
+            .hoverable_tooltip(card.shown())
+            .on_click(context.listener(
+                move |shell, event: &ClickEvent, event_window, shell_context| {
                     let click = Click::of(event.modifiers(), shell_context);
-                    shell.click_row(address, click, window, shell_context);
-                }),
-            )
+                    shell.click_row(address, click, event_window, shell_context);
+                },
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 context.listener(
-                    move |shell, event: &MouseDownEvent, window, shell_context| {
-                        shell.open_menu(address, event.position, window, shell_context);
+                    move |shell, event: &MouseDownEvent, event_window, shell_context| {
+                        shell.open_menu(address, event.position, event_window, shell_context);
                     },
                 ),
             ),

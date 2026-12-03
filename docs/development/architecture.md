@@ -75,6 +75,11 @@ Dragging the right edge of a heading resizes its column between 48 and 600 pixel
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 The Label cell draws a mark in the list's color for each list the peer is on.
+Hovering a row for GPUI's 500 ms tooltip delay shows a card, in `crates/window/src/hover.rs`, with the address, the status, the country, the network and the label.
+The status reads as the prototype's status hint does, such as "Left 3 min ago", and clicking the card selects the peer and opens the details.
+Each row waits its own delay, so moving to the next row waits again, and the card draws inside the window, so it never brings a background window to the front.
+An address, label or network name too long for its cell shows in full in a tooltip, and hovering that text shows the tooltip instead of the card.
+The card and these tooltips show the address as the table does, so Hide addresses covers them too.
 Its columns but Traffic, Seen before and Note are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.

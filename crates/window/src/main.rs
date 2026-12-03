@@ -14,6 +14,7 @@ mod engine;
 mod filters;
 mod first_run;
 mod flags;
+mod hover;
 mod lists;
 mod menu;
 mod notices;

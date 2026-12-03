@@ -2625,7 +2625,13 @@ impl Shell {
                     lists: lists_of(sighting.address, notebook, self.engine.lists()),
                     carried: self.carried(sighting.address),
                 };
-                table::row(&peer, &layout, (across, scale), (tokens, inks), context)
+                table::row(
+                    &peer,
+                    &layout,
+                    (across, scale),
+                    (tokens, inks),
+                    (window, context),
+                )
             })
             .collect()
     }

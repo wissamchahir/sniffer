@@ -3,7 +3,7 @@ use crate::engine::Engine;
 use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tests::past_first_run;
-use crate::tests::{capturing, engine_keeping, hearing, refresh, search};
+use crate::tests::{capturing, engine, engine_keeping, hearing, label, refresh, save, search};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px,
@@ -40,6 +40,8 @@ const LATE_LEAVER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 21);
 const UNANSWERED: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 30);
 const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 40);
 const GOODBYE: u16 = 67;
+const UNANSWERED_ROW: &str = "Address of 203.0.113.30: 203.0.113.30";
+const NO_DIRECT_LINK_CARD: &str = "Card 203.0.113.30: No direct link. Your console sent packets to this address, but it never replied.";
 const HEADINGS: [&str; 4] = [
     "heading Address",
     "heading Traffic",
@@ -103,7 +105,21 @@ fn lobby() -> Vec<Observation> {
 }
 
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
-    let sniffer = TestEngine::default()
+    open_from(app, TestEngine::default())
+}
+
+fn open_keeping<'window>(
+    app: &'window mut TestAppContext,
+    scratch: &Scratch,
+) -> (Entity<Shell>, &'window mut VisualTestContext) {
+    open_from(app, TestEngine::default().keeping(scratch))
+}
+
+fn open_from(
+    app: &mut TestAppContext,
+    engine: TestEngine,
+) -> (Entity<Shell>, &mut VisualTestContext) {
+    let sniffer = engine
         .capturing(TestCapture::with(vec![wi_fi()], Opening::Delivers(lobby())))
         .with_session(
             Numbers::read(NUMBERS).expect("the numbers read"),
@@ -246,7 +262,7 @@ fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
     for cell in [
         "Received of 203.0.113.10: 480 B",
         "Sent of 203.0.113.10: 480 B",
-        "Stayed of 203.0.113.10: 0:11",
+        "Address of 203.0.113.10: 203.0.113.10",
         "Seen before of 203.0.113.10: ",
         "Received/s of 203.0.113.21: ",
         "Stayed of 203.0.113.30: ",
@@ -630,4 +646,162 @@ fn the_table_heading_counts_its_rows_and_the_rows_a_search_keeps(app: &mut TestA
     );
     search(window, "203.0.113.10");
     assert!(is_drawn(window, "Count 1 of 4"), "the search keeps 1 of 4");
+}
+
+fn hover(window: &mut VisualTestContext, text: &'static str, wait: Duration) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_mouse_move(middle, None, Modifiers::none());
+    window.executor().advance_clock(wait);
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn hovering_a_row_for_the_delay_shows_its_card_without_raising_the_window(
+    app: &mut TestAppContext,
+) {
+    let (_, window) = open(app);
+    window.deactivate_window();
+    hover(window, UNANSWERED_ROW, Duration::from_millis(100));
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Card 203.0.113.30: 203.0.113.30"));
+    assert!(is_drawn(window, NO_DIRECT_LINK_CARD));
+    assert!(!window.update(|shown, _| shown.is_window_active()));
+}
+
+#[gpui::test]
+fn the_card_reads_each_status_as_the_prototype_does(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    for (row, card) in [
+        (
+            "Address of 203.0.113.21: 203.0.113.21",
+            "Card 203.0.113.21: Left 1 min ago",
+        ),
+        (
+            "Address of 203.0.113.10: 203.0.113.10",
+            "Card 203.0.113.10: Joined, last packet 1 min ago",
+        ),
+    ] {
+        hover(window, row, Duration::from_secs(1));
+        assert!(is_drawn(window, card), "{card}");
+        window.simulate_mouse_move(point(px(700.0), px(880.0)), None, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn moving_to_the_next_row_waits_the_delay_again(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    hover(window, UNANSWERED_ROW, Duration::from_secs(1));
+    assert!(is_drawn(window, NO_DIRECT_LINK_CARD));
+    hover(
+        window,
+        "Address of 203.0.113.10: 203.0.113.10",
+        Duration::from_millis(100),
+    );
+    assert!(!is_drawn(window, "Card 203.0.113.10: 203.0.113.10"));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Card 203.0.113.10: 203.0.113.10"));
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+}
+
+#[gpui::test]
+fn clicking_the_card_opens_the_details(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    hover(window, UNANSWERED_ROW, Duration::from_secs(1));
+    click(window, NO_DIRECT_LINK_CARD);
+    assert_eq!(
+        shell.read_with(window, |view, _| view.selected()),
+        Some(IpAddr::V4(UNANSWERED))
+    );
+    assert!(is_drawn(window, "Close details"));
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+}
+
+#[gpui::test]
+fn the_card_names_the_label_and_covers_the_address_while_hide_addresses_is_on(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_keeping(app, &scratch);
+    save(&shell, window, vec![label(IpAddr::V4(UNANSWERED), "Ana")]);
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    hover(
+        window,
+        "Address of 203.0.113.30: \u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}",
+        Duration::from_secs(1),
+    );
+    assert!(is_drawn(
+        window,
+        "Card 203.0.113.30: \u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+    ));
+    assert!(is_drawn(window, "Card 203.0.113.30: Ana"));
+    assert!(!is_drawn(window, "Card 203.0.113.30: 203.0.113.30"));
+}
+
+#[gpui::test]
+fn a_cut_off_label_shows_in_full_in_a_tooltip(app: &mut TestAppContext) {
+    const LONG: &str = "The player who always joins the heist lobby late";
+    let scratch = Scratch::new();
+    let (shell, window) = open_keeping(app, &scratch);
+    save(
+        &shell,
+        window,
+        vec![
+            label(IpAddr::V4(UNANSWERED), LONG),
+            label(IpAddr::V4(PLAYER), "Ana"),
+        ],
+    );
+    hover(window, "Label of 203.0.113.10: Ana", Duration::from_secs(1));
+    assert!(!is_drawn(window, "Tooltip Ana"));
+    hover(
+        window,
+        "Label of 203.0.113.30: The player who always joins the heist lobby late",
+        Duration::from_secs(1),
+    );
+    assert!(is_drawn(
+        window,
+        "Tooltip The player who always joins the heist lobby late"
+    ));
+}
+
+#[gpui::test]
+fn a_cut_off_address_shows_in_full_in_a_tooltip_until_hide_addresses_covers_it(
+    app: &mut TestAppContext,
+) {
+    const LONG: &str =
+        "Address of 2001:db8:1234:5678:9abc:def0:1234:5678: 2001:db8:1234:5678:9abc:def0:1234:5678";
+    const FULL: &str = "Tooltip 2001:db8:1234:5678:9abc:def0:1234:5678";
+    let peer = IpAddr::V6(
+        "2001:db8:1234:5678:9abc:def0:1234:5678"
+            .parse()
+            .expect("an IPv6 address"),
+    );
+    let (_, window) = capturing(app, engine(hearing(&[peer])), 1);
+    hover(window, LONG, Duration::from_secs(1));
+    assert!(is_drawn(window, FULL));
+    window.simulate_mouse_move(point(px(700.0), px(880.0)), None, Modifiers::none());
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    hover(
+        window,
+        "Address of 2001:db8:1234:5678:9abc:def0:1234:5678: \u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}",
+        Duration::from_secs(1),
+    );
+    assert!(!is_drawn(window, FULL));
+    assert!(is_drawn(
+        window,
+        "Card 2001:db8:1234:5678:9abc:def0:1234:5678: \u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}"
+    ));
 }

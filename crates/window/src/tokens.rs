@@ -44,6 +44,7 @@ pub(crate) const CHART_LABEL_SIZE: f32 = 12.0;
 pub(crate) const CHART_VALUE_SIZE: f32 = 18.0;
 pub(crate) const CHART_VALUE_LINE_HEIGHT: f32 = 24.0;
 pub(crate) const CHART_TIP_WIDTH: f32 = 152.0;
+pub(crate) const CARD_WIDTH: f32 = 280.0;
 pub(crate) const CHART_TIP_TIME_SIZE: f32 = 11.0;
 pub(crate) const CHART_DOT: f32 = 2.0;
 pub(crate) const CHART_HAIRLINE: f32 = 1.0;

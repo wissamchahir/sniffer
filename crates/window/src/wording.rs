@@ -9,7 +9,7 @@ use crate::first_run::{self, Check, Mark};
 use crate::lists::Arrange;
 use crate::menu::Choice;
 use crate::palette::Command;
-use crate::peers::{Column, Value};
+use crate::peers::{Column, Status, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
 use crate::settings::{Category, Credit, Key, Level, Lookup};
@@ -1776,6 +1776,29 @@ pub(crate) fn jitter_and_lost(jitter: Option<Duration>, lost: usize) -> String {
         tenths.checked_div(10).unwrap_or_default(),
         tenths.checked_rem(10).unwrap_or_default()
     )
+}
+
+pub(crate) fn status_hint(status: Status, last_packet: Option<Duration>) -> String {
+    let named = |name: &str| match last_packet {
+        Some(since) if !since.is_zero() => format!("{name}, last packet {}", ago(since)),
+        Some(_) | None => name.to_owned(),
+    };
+    match status {
+        Status::Unmeasured => last_packet.map_or_else(
+            || NOT_IN_THE_CAPTURE.to_owned(),
+            |since| format!("Last packet {}", ago(since)),
+        ),
+        Status::Joined => named(JOINED),
+        Status::Left => last_packet.map_or_else(
+            || LEFT.to_owned(),
+            |since| format!("{LEFT} {}", ago(since.max(Duration::from_secs(1)))),
+        ),
+        Status::NoDirectLink => {
+            "No direct link. Your console sent packets to this address, but it never replied."
+                .to_owned()
+        }
+        Status::Service => named("Service or relay"),
+    }
 }
 
 pub(crate) fn ago(since: Duration) -> String {

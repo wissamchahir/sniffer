@@ -1,5 +1,9 @@
-use super::{address, arp_warning, hostname, import_failure, notice, notice_refused, rule_target};
+use super::{
+    address, arp_warning, hostname, import_failure, notice, notice_refused, rule_target,
+    status_hint,
+};
 use crate::choices::Addresses;
+use crate::peers::Status;
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::block::Subnet;
@@ -286,5 +290,34 @@ fn says_why_a_saved_list_in_a_file_is_refused() {
             import_failure(&ImportFailure::SavedList { place: 0, problem }),
             format!("one of its lists {said}")
         );
+    }
+}
+
+#[test]
+fn the_status_hint_names_each_status_with_its_last_packet() {
+    let minutes = Some(Duration::from_secs(180));
+    for (status, last_packet, hint) in [
+        (Status::Left, minutes, "Left 3 min ago"),
+        (Status::Left, Some(Duration::ZERO), "Left 1 s ago"),
+        (Status::Joined, Some(Duration::ZERO), "Joined"),
+        (Status::Joined, minutes, "Joined, last packet 3 min ago"),
+        (
+            Status::Service,
+            minutes,
+            "Service or relay, last packet 3 min ago",
+        ),
+        (Status::Unmeasured, minutes, "Last packet 3 min ago"),
+        (
+            Status::Unmeasured,
+            None,
+            "This address isn't in the current capture.",
+        ),
+        (
+            Status::NoDirectLink,
+            minutes,
+            "No direct link. Your console sent packets to this address, but it never replied.",
+        ),
+    ] {
+        assert_eq!(status_hint(status, last_packet), hint);
     }
 }
