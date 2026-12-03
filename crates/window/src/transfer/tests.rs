@@ -5,12 +5,16 @@ use crate::tests::{
     save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use sniffer_engine::export::Fields;
 use sniffer_engine::storage::{Edit, ListColor, ListName, NotebookFile, PeerNotes};
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use strum::VariantArray as _;
 
+use crate::choices::Toward;
+use crate::peers::Column;
 use crate::shell::Shell;
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
@@ -307,6 +311,11 @@ fn export_to(window: &VisualTestContext, path: &Path) {
     window.run_until_parked();
 }
 
+fn confirm(window: &mut VisualTestContext) {
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+}
+
 fn run_command(window: &mut VisualTestContext, typed: &str) {
     window.dispatch_action(ShowPalette);
     window.run_until_parked();
@@ -317,7 +326,7 @@ fn run_command(window: &mut VisualTestContext, typed: &str) {
 }
 
 #[gpui::test]
-fn export_table_as_csv_in_the_palette_saves_the_rows_the_table_shows(app: &mut TestAppContext) {
+fn export_table_as_csv_asks_for_the_columns_with_the_shown_ones_ticked(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = capturing(
         app,
@@ -325,16 +334,44 @@ fn export_table_as_csv_in_the_palette_saves_the_rows_the_table_shows(app: &mut T
         2,
     );
     run_command(window, "table as csv");
+    for ticked in [
+        "Ticked Address",
+        "Ticked Label",
+        "Ticked Country",
+        "Ticked Network",
+        "Ticked Received/s",
+        "Ticked Sent/s",
+        "Ticked Stayed",
+        "Ticked Last packet",
+        "Ticked Seen before",
+    ] {
+        assert!(is_drawn(window, ticked), "{ticked}");
+    }
+    for unticked in [
+        "Unticked City",
+        "Unticked Type",
+        "Unticked Received",
+        "Unticked Sent",
+        "Unticked Note",
+    ] {
+        assert!(is_drawn(window, unticked), "{unticked}");
+    }
+    assert!(!is_drawn(window, "Ticked Traffic"));
+    assert!(!is_drawn(window, "Unticked Traffic"));
+    assert!(is_drawn(window, "Export 9 ticked"));
+    confirm(window);
     let path = scratch.path().join("table.csv");
     export_to(window, &path);
     assert!(is_drawn(window, "Exported 2 peers to table.csv."));
     let text = fs::read_to_string(&path).expect("the export exists");
     let lines: Vec<&str> = text.split("\r\n").filter(|line| !line.is_empty()).collect();
     assert_eq!(lines.len(), 3, "a heading line and one line for each peer");
-    assert!(
-        lines
-            .first()
-            .is_some_and(|line| line.starts_with("address,country,"))
+    assert_eq!(
+        lines.first().copied(),
+        Some(
+            "address,label,country,network_number,network_name,received_rate_packets,\
+             sent_rate_packets,session_stayed_seconds,last_packet,seen_before"
+        )
     );
     let mut addresses: Vec<&str> = lines
         .iter()
@@ -343,6 +380,86 @@ fn export_table_as_csv_in_the_palette_saves_the_rows_the_table_shows(app: &mut T
         .collect();
     addresses.sort_unstable();
     assert_eq!(addresses, ["203.0.113.9", "8.8.8.8"]);
+}
+
+#[gpui::test]
+fn export_table_writes_only_the_ticked_columns_in_the_tables_order(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(&shell, window, vec![note(RESOLVER, "Met in a lobby")]);
+    shell.update(window, |view, view_context| {
+        for _ in 0_u8..3 {
+            view.nudge_column(Column::Country, Toward::Start, view_context);
+        }
+    });
+    window.run_until_parked();
+    let mut left = |text: &'static str| {
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .left()
+    };
+    assert!(left("heading Country") < left("heading Address"));
+    run_command(window, "table as json");
+    window.simulate_input("note");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Ticked Note"));
+    window.simulate_keystrokes("backspace backspace backspace backspace");
+    window.simulate_input("label");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Unticked Label"));
+    confirm(window);
+    let path = scratch.path().join("table.json");
+    export_to(window, &path);
+    assert!(is_drawn(window, "Exported 1 peer to table.json."));
+    let text = fs::read_to_string(&path).expect("the export exists");
+    let keys = [
+        "country",
+        "address",
+        "network_number",
+        "network_name",
+        "received_rate_packets",
+        "sent_rate_packets",
+        "session_stayed_seconds",
+        "last_packet",
+        "seen_before",
+        "note",
+    ];
+    let places: Vec<Option<usize>> = keys
+        .iter()
+        .map(|key| text.find(&format!("\"{key}\":")))
+        .collect();
+    assert!(places.iter().all(Option::is_some), "{text}");
+    assert!(places.is_sorted(), "{text}");
+    assert_eq!(text.matches("\":").count(), keys.len(), "{text}");
+    assert!(text.starts_with("[{\"country\":"), "{text}");
+    assert!(text.ends_with(",\"note\":\"Met in a lobby\"}]"), "{text}");
+}
+
+#[gpui::test]
+fn export_table_refuses_when_no_column_is_ticked(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    run_command(window, "table as csv");
+    window.simulate_keystrokes(
+        "enter down enter down enter down down enter down down enter down enter \
+         down down down enter down enter down enter",
+    );
+    window.run_until_parked();
+    assert!(is_drawn(window, "Export 0 ticked"));
+    confirm(window);
+    assert!(is_drawn(
+        window,
+        "Refused Tick at least one column to export."
+    ));
+    assert!(is_drawn(window, "Confirm Export"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Confirm Export"));
 }
 
 #[gpui::test]
@@ -362,6 +479,7 @@ fn export_table_as_json_keeps_only_the_filtered_rows(app: &mut TestAppContext) {
     window.run_until_parked();
     click(window, "Menu Show only this country");
     run_command(window, "table as json");
+    confirm(window);
     let path = scratch.path().join("table.json");
     export_to(window, &path);
     assert!(is_drawn(window, "Exported 1 peer to table.json."));
@@ -378,12 +496,14 @@ fn export_table_covers_the_addresses_while_hide_addresses_is_on(app: &mut TestAp
     click(window, "Hide addresses Off");
     click(window, "Back");
     run_command(window, "table as csv");
+    confirm(window);
     let csv = scratch.path().join("table.csv");
     export_to(window, &csv);
     let saved_csv = fs::read_to_string(&csv).expect("the export exists");
     assert!(saved_csv.contains("\r\n\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022},"));
     assert!(!saved_csv.contains("8.8.8.8"));
     run_command(window, "table as json");
+    confirm(window);
     let json = scratch.path().join("table.json");
     export_to(window, &json);
     let saved_json = fs::read_to_string(&json).expect("the export exists");
@@ -399,6 +519,7 @@ fn export_table_in_settings_saves_the_table_even_when_it_is_empty(app: &mut Test
     window.run_until_parked();
     click(window, "Data");
     click(window, "Export table as JSON");
+    confirm(window);
     let path = scratch.path().join("empty.json");
     export_to(window, &path);
     assert!(is_drawn(window, "Exported 0 peers to empty.json."));
@@ -414,4 +535,19 @@ fn export_table_says_why_when_sniffer_isnt_running(app: &mut TestAppContext) {
         window,
         "Sniffer can't export the table, because it isn't running."
     ));
+}
+
+#[test]
+fn every_column_with_text_names_fields_the_engine_writes() {
+    for &column in Column::VARIANTS {
+        let fields = column.fields();
+        assert_eq!(
+            Fields::named(fields.iter().copied())
+                .names()
+                .collect::<Vec<_>>(),
+            fields,
+            "{column:?}"
+        );
+        assert_eq!(fields.is_empty(), column == Column::Traffic, "{column:?}");
+    }
 }

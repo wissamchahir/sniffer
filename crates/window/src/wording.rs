@@ -182,7 +182,9 @@ pub(crate) const MENU_IMPORT: &str = "Import Saved People\u{2026}";
 pub(crate) const MENU_EXPORT_CSV: &str = "Export Table as CSV\u{2026}";
 pub(crate) const MENU_EXPORT_JSON: &str = "Export Table as JSON\u{2026}";
 pub(crate) const EXPORT_TABLE_DOES: &str =
-    "Saves the peers the table shows, with every field Sniffer records for each one, to a file.";
+    "Saves the peers the table shows, with the columns you choose, to a file.";
+pub(crate) const FILTER_COLUMNS: &str = "Filter columns";
+pub(crate) const NO_COLUMN_TICKED: &str = "Tick at least one column to export.";
 pub(crate) const NO_TABLE: &str = "Sniffer can't export the table, because it isn't running.";
 pub(crate) const MENU_EXPORT: &str = "Export Saved People\u{2026}";
 pub(crate) const MENU_CAPTURE: &str = "Capture";

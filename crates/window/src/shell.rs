@@ -582,7 +582,7 @@ impl Shell {
             Command::Source => self.open_picker(window, context),
             Command::Import => self.choose_import(context),
             Command::Export => self.export(context),
-            Command::ExportTable(format) => self.export_table(format, context),
+            Command::ExportTable(format) => self.export_table(format, window, context),
             Command::NewList => self.ask_list_name(window, context),
             Command::Show(place) => self.choose(place, context),
             Command::Category(category) => {
@@ -1061,7 +1061,7 @@ impl Shell {
                 None
             }
             Change::ExportTable(format) => {
-                self.export_table(format, context);
+                self.export_table(format, window, context);
                 None
             }
         };
@@ -1846,8 +1846,50 @@ impl Shell {
         context.notify();
     }
 
-    fn export_table(&mut self, format: Format, context: &mut Context<'_, Self>) {
+    fn export_table(
+        &mut self,
+        format: Format,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
         self.message = None;
+        if self.engine.view().is_none() {
+            self.tell(wording::NO_TABLE.to_owned(), context);
+            return;
+        }
+        let places = self.engine.places();
+        let choices = self
+            .choices
+            .order
+            .columns()
+            .iter()
+            .copied()
+            .filter(|column| !column.fields().is_empty())
+            .map(|column| palette::Choice {
+                item: palette::Item::new(wording::heading(column)),
+                value: column,
+                is_ticked: column.is_shown(places, &self.choices.hidden),
+            })
+            .collect();
+        let question = palette::Several::new(
+            (
+                Prompt::new(wording::export_table(format), wording::FILTER_COLUMNS),
+                wording::EXPORT,
+            ),
+            choices,
+            None,
+            move |shell, picked, _, shell_context| {
+                if picked.ticked.is_empty() {
+                    return Err(wording::NO_COLUMN_TICKED.into());
+                }
+                shell.save_table(format, &picked.ticked, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::Several(question), window, context);
+    }
+
+    fn save_table(&mut self, format: Format, columns: &[Column], context: &mut Context<'_, Self>) {
         let Some(view) = self.engine.view() else {
             self.tell(wording::NO_TABLE.to_owned(), context);
             return;
@@ -1873,6 +1915,7 @@ impl Shell {
                 ..Sightings::default()
             },
             (view.now, self.choices.addresses),
+            columns,
         );
         let chosen =
             context.prompt_for_new_path(&transfer::folder(), Some(format.suggested_name()));

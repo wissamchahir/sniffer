@@ -139,6 +139,8 @@ Keep mine and Use the file's choose the `ImportMode`, and show only when a label
 The preview counts lists apart from list entries, so a file of empty lists still has something to import.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
 Export table as CSV and Export table as JSON, in the palette, Settings > Data and a Mac's File menu, save the rows the peer table shows through `export::csv_with` and `export::json_with`, the same files `sniffer export` writes, with each address covered while Hide addresses is on.
+Each first asks in the palette which columns the file holds, with a tick beside every column that has text and the shown columns ticked, and then opens the Save window.
+The file holds the engine's fields of each ticked column, named as `sniffer export` names them, in the table's column order.
 They keep the Session view's search and filters, use Everyone from any other page, and leave out hidden peers, as `export` does.
 The command palette in `crates/window/src/palette.rs` lists these commands:
 

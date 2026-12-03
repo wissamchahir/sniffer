@@ -1,12 +1,13 @@
 use crate::choices::Addresses;
 use crate::parts;
+use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
     AnyElement, Context, Div, FontWeight, MouseButton, Role, deferred, div, prelude::*, px,
 };
-use sniffer_engine::export;
+use sniffer_engine::export::{self, Fields};
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::storage::{Counts, ImportFailure, ImportMode, ImportReport, NotebookFile};
 use std::env;
@@ -42,11 +43,17 @@ impl Format {
         self,
         sightings: &Sightings,
         (now, addresses): (SystemTime, Addresses),
+        columns: &[Column],
     ) -> String {
+        let fields = Fields::named(
+            columns
+                .iter()
+                .flat_map(|column| column.fields().iter().copied()),
+        );
         let address = |shown: IpAddr| wording::address(shown, addresses);
         match self {
-            Self::Csv => export::csv_with(sightings, now, &export::Fields::all(), &address),
-            Self::Json => export::json_with(sightings, now, &export::Fields::all(), &address),
+            Self::Csv => export::csv_with(sightings, now, &fields, &address),
+            Self::Json => export::json_with(sightings, now, &fields, &address),
         }
     }
 }

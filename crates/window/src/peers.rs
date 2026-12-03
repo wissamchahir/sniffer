@@ -128,6 +128,26 @@ impl Column {
         }
     }
 
+    pub(crate) fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Address => &["address"],
+            Self::Traffic => &[],
+            Self::Label => &["label"],
+            Self::Country => &["country"],
+            Self::City => &["region", "city"],
+            Self::Network => &["network_number", "network_name"],
+            Self::Type => &["type"],
+            Self::ReceivedRate => &["received_rate_packets"],
+            Self::SentRate => &["sent_rate_packets"],
+            Self::Received => &["received_bytes"],
+            Self::Sent => &["sent_bytes"],
+            Self::Stayed => &["session_stayed_seconds"],
+            Self::LastPacket => &["last_packet"],
+            Self::SeenBefore => &["seen_before"],
+            Self::Note => &["note"],
+        }
+    }
+
     pub(crate) fn is_figures(self) -> bool {
         self == Self::Address || self.is_number()
     }

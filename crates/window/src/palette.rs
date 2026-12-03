@@ -25,7 +25,7 @@ pub(crate) use action::{
     PauseCapture, Quit, ResetTextSize, ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture,
     ToggleCharts, ToggleSidebar, ZoomTable,
 };
-pub(crate) use question::{Palette, Prompt, Row, Shown, Text};
+pub(crate) use question::{Choice, Item, Palette, Prompt, Row, Several, Shown, Text};
 
 #[cfg(test)]
 mod tests;
@@ -195,7 +195,7 @@ pub(crate) enum Keys {
 
 impl Command {
     pub(crate) fn asks(&self) -> bool {
-        matches!(self, Self::NewList)
+        matches!(self, Self::NewList | Self::ExportTable(_))
     }
 
     pub(crate) fn keys(&self) -> Option<Keys> {

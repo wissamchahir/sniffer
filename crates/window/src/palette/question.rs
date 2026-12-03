@@ -156,13 +156,6 @@ impl One {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first commands to choose in the palette come after it"
-    )
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choice<T> {
     pub(crate) item: Item,
@@ -170,13 +163,6 @@ pub(crate) struct Choice<T> {
     pub(crate) is_ticked: bool,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first commands to choose in the palette come after it"
-    )
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Picked<T> {
     pub(crate) ticked: Vec<T>,
@@ -185,13 +171,6 @@ pub(crate) struct Picked<T> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first commands to choose in the palette come after it"
-        )
-    )]
     Offered(usize),
     Typed,
 }
@@ -212,13 +191,6 @@ pub(crate) struct Several {
     pub(crate) reply: Reply<Vec<Tickable>>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first commands to choose in the palette come after it"
-    )
-)]
 impl Several {
     pub(crate) fn new<T>(
         (prompt, confirm): (Prompt, impl Into<SharedString>),
@@ -329,13 +301,6 @@ pub(crate) enum Shown {
         )
     )]
     One(One),
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first commands to choose in the palette come after it"
-        )
-    )]
     Several(Several),
 }
 
