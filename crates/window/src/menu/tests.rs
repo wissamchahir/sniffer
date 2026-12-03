@@ -144,10 +144,10 @@ fn label_in_the_menu_types_into_the_label_field(app: &mut TestAppContext) {
 fn hide_in_the_menu_moves_the_peer_to_hidden(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
-    assert!(is_drawn(window, "Everyone 1"));
+    assert!(is_drawn(window, "Count 1"));
     right_click(window, ROW);
     click(window, "Menu Hide this address");
-    assert!(is_drawn(window, "Everyone 0"));
+    assert!(!is_drawn(window, "Count 1"));
     assert!(is_drawn(window, "Hidden 1"));
     click(window, "Hidden 1");
     right_click(window, ROW);
@@ -166,7 +166,7 @@ fn hide_without_a_notebook_says_why(app: &mut TestAppContext) {
         window,
         "Sniffer didn't hide 8.8.8.8. Sniffer can't find its folders, so it can't open your notebook."
     ));
-    assert!(is_drawn(window, "Everyone 1"));
+    assert!(is_drawn(window, "Count 1"));
 }
 
 #[gpui::test]
@@ -318,12 +318,12 @@ fn hiding_a_game_server_address_asks_first_and_hides_it_only_when_confirmed(
     click(window, "Menu Hide this address");
     assert!(is_drawn(window, question));
     assert!(
-        is_drawn(window, "Everyone 1"),
+        is_drawn(window, "Count 1"),
         "nothing hides before the answer"
     );
     click(window, "Cancel");
     assert!(!is_drawn(window, question));
-    assert!(is_drawn(window, "Everyone 1"));
+    assert!(is_drawn(window, "Count 1"));
     right_click(window, relay_row);
     click(window, "Menu Hide this address");
     click(window, "Hide anyway");

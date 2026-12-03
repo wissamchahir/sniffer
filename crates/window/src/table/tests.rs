@@ -219,18 +219,24 @@ fn a_row_names_its_country_in_full(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_sidebar_counts_each_session_view(app: &mut TestAppContext) {
+fn the_sidebar_counts_only_what_the_panel_does_not_already_say(app: &mut TestAppContext) {
     let (_, window) = open(app);
+    assert!(is_drawn(window, "Count 4"));
+    assert!(!is_drawn(window, "Everyone 4"), "the panel already says 4");
     for count in [
-        "Everyone 4",
         "Joined 1",
         "Left 2",
         "No direct link 1",
         "Services and relays 1",
-        "Hidden 0",
     ] {
         assert!(is_drawn(window, count), "{count} is drawn");
     }
+    assert!(is_drawn(window, "Hidden"));
+    assert!(!is_drawn(window, "Hidden 0"), "a zero says nothing new");
+    click(window, "Left");
+    assert!(is_drawn(window, "Count 2"));
+    assert!(!is_drawn(window, "Left 2"));
+    assert!(is_drawn(window, "Everyone 4"));
 }
 
 #[gpui::test]

@@ -282,7 +282,9 @@ fn item(
     let mark_selector = format!("Sidebar {name} {}", mark_word.unwrap_or_default());
     let is_chosen = place == *chosen;
     let selector = name.to_string();
-    let counted = count.map(|shown| (shown.to_string(), format!("{name} {shown}")));
+    let counted = count
+        .filter(|&shown| shown > 0 && !is_chosen)
+        .map(|shown| (shown.to_string(), format!("{name} {shown}")));
     div()
         .id(ElementId::NamedInteger("place".into(), order))
         .debug_selector(|| selector)
