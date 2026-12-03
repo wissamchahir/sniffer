@@ -2,6 +2,7 @@ use crate::choices::Choices;
 use crate::engine::Engine;
 use crate::peers::Column;
 use crate::shell::Shell;
+use crate::tests::past_first_run;
 use crate::tests::{capturing, engine_keeping, hearing, refresh, search};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
@@ -137,6 +138,7 @@ fn open_on(app: &mut TestAppContext, engine: Engine) -> (Entity<Shell>, &mut Vis
         .expect("the window is there")
         .expect("the window shows the shell");
     let window = VisualTestContext::from_window(root.into(), app).into_mut();
+    past_first_run(&shell, window);
     shell.update(window, |view, view_context| {
         view.engine_mut().settle();
         view_context.notify();

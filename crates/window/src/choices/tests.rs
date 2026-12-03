@@ -1,7 +1,7 @@
 use super::{
-    Addresses, Animation, Charts, Choice as _, Choices, Colorways, Details, Developer, FontRole,
-    Fonts, Order, OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize,
-    Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
+    Addresses, Animation, Charts, Choice as _, Choices, Colorways, Details, Developer, FirstRun,
+    FontRole, Fonts, Order, OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines,
+    TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -46,6 +46,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         addresses: Addresses::Shown,
         own_addresses: OwnAddresses::Shown,
         developer: Developer::Off,
+        first_run: FirstRun::Unseen,
         hidden: hidden_at_first(),
         widths: Widths::default(),
         order: Order::default(),
@@ -67,6 +68,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("addresses", "hidden"),
             ("own-addresses", "hidden"),
             ("developer", "on"),
+            ("first-run", "seen"),
             ("wheel-text-size", "off")
         ])),
         Choices {
@@ -86,6 +88,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             addresses: Addresses::Hidden,
             own_addresses: OwnAddresses::Hidden,
             developer: Developer::On,
+            first_run: FirstRun::Seen,
             wheel: WheelText::Off,
             ..first.clone()
         }

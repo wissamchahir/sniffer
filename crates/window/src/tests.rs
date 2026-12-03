@@ -47,6 +47,22 @@ pub(crate) fn open_on(
     app: &mut TestAppContext,
     engine: Engine,
 ) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (shell, window) = open_first(app, engine);
+    past_first_run(&shell, window);
+    (shell, window)
+}
+
+pub(crate) fn past_first_run(shell: &Entity<Shell>, window: &mut VisualTestContext) {
+    shell.update_in(window, |view, drawn, view_context| {
+        view.close_first_run(drawn, view_context);
+    });
+    window.run_until_parked();
+}
+
+pub(crate) fn open_first(
+    app: &mut TestAppContext,
+    engine: Engine,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     let root = app
         .update(|opened| crate::open(opened, engine))
         .expect("the window opens");

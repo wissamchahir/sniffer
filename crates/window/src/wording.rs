@@ -5,6 +5,7 @@ use crate::choices::{
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
+use crate::first_run::{self, Check, Mark};
 use crate::lists::Arrange;
 use crate::menu::Choice;
 use crate::palette::Command;
@@ -16,7 +17,7 @@ use crate::sidebar::Place;
 use crate::tokens::{Accent, Appearance};
 use crate::trail::Way;
 use crate::transfer::{Entries, Format, Outcome, Unread};
-use sniffer_engine::adapter::{InterfaceAddress, Origin, Sharing};
+use sniffer_engine::adapter::{InterfaceAddress, ListFailure, Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::Fault;
@@ -242,6 +243,24 @@ pub(crate) const DEVICES_STEPS: &str = "Sniffer lists the devices that Windows k
 pub(crate) const NO_PLAYER_COUNT: &str = "Sniffer counts players only with session numbers.";
 pub(crate) const NO_PINGS: &str = "Sniffer pings your line while a capture runs.";
 pub(crate) const NO_ANSWER: &str = "No answer";
+
+pub(crate) const CONTINUE: &str = "Continue";
+pub(crate) const DONE: &str = "Done";
+pub(crate) const SKIP_SETUP: &str = "Skip setup";
+pub(crate) const NOT_RUNNING: &str =
+    "Sniffer\u{2019}s engine isn\u{2019}t running, so it can\u{2019}t check the capture.";
+pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
+pub(crate) const NO_INTERNET: &str =
+    "Sniffer found no adapter with an internet connection. Connect this PC to the internet.";
+pub(crate) const UNKNOWN_ADAPTER: &str = "The adapter chosen in Settings > General isn\u{2019}t on this PC. Choose another adapter there.";
+pub(crate) const ADAPTER_WITHOUT_ADDRESS: &str = "The adapter chosen in Settings > General has no IPv4 address. Connect it, or choose another adapter there.";
+pub(crate) const ONLY_THIS_PC: &str = "No console shares this PC\u{2019}s connection, so Sniffer sees only this PC\u{2019}s own traffic.";
+pub(crate) const SHARING_WAITS: &str = "Sniffer checks the sharing once it finds an adapter.";
+pub(crate) const SHARING_STEPS: [&str; 3] = [
+    "For a console on Wi-Fi, turn on Mobile hotspot in Settings > Network and internet > Mobile hotspot, and connect the console to its network.",
+    "For a console on a cable, turn on Internet Connection Sharing in the Properties of the adapter that has internet, under Sharing.",
+    "Sniffer never changes either setting.",
+];
 
 pub(crate) fn outcome(outcome: Outcome) -> &'static str {
     match outcome {
@@ -1712,5 +1731,104 @@ pub(crate) fn chart_label(metric: Metric, value: &str, more: &str) -> String {
     format!(
         "{}, last 10 minutes, now {value}, {more}",
         self::metric(metric)
+    )
+}
+
+pub(crate) fn step(step: first_run::Step) -> &'static str {
+    match step {
+        first_run::Step::Welcome => "Welcome",
+        first_run::Step::Capture => "Capture",
+        first_run::Step::Console => "Console",
+        first_run::Step::Appearance => "Appearance",
+        first_run::Step::Import => "Import",
+        first_run::Step::Finish => "Finish",
+    }
+}
+
+pub(crate) fn step_text(step: first_run::Step) -> &'static [&'static str] {
+    match step {
+        first_run::Step::Welcome => &[
+            "Sniffer shows who is in your game session, from the console\u{2019}s traffic that passes through this PC.",
+            "These pages set up the capture, the console and the look, and you can skip any of them.",
+            "Sniffer asks for no account, and first run sends nothing over the network.",
+        ],
+        first_run::Step::Capture => &[
+            "Sniffer captures through Npcap, on the adapter that carries the console\u{2019}s traffic.",
+            "Each line below ticks once Sniffer finds it met.",
+        ],
+        first_run::Step::Console => &[
+            "Sniffer counts the traffic of every device on the capture adapter, or only of the device you watch.",
+            "The Devices page changes this later.",
+        ],
+        first_run::Step::Appearance => {
+            &["Each choice applies at once, and Settings > Appearance changes it later."]
+        }
+        first_run::Step::Import => &[
+            "Import adds the labels, notes and lists of a notebook file that Sniffer exported.",
+            "A new notebook needs no import.",
+        ],
+        first_run::Step::Finish => &[
+            "These keys work anywhere in the window.",
+            "Settings > Shortcuts lists every key, and the palette opens first run again.",
+        ],
+    }
+}
+
+pub(crate) fn step_selector(name: &str, is_current: bool) -> String {
+    if is_current {
+        format!("Current step {name}")
+    } else {
+        format!("Step {name}")
+    }
+}
+
+pub(crate) fn check(check: Check) -> &'static str {
+    match check {
+        Check::Npcap => "Npcap installed",
+        Check::Adapter => "Adapter found",
+        Check::Sharing => "Console traffic passes through this PC",
+    }
+}
+
+pub(crate) fn mark(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Met => "Met",
+        Mark::Waiting => "Waiting",
+        Mark::Unmet => "Not met",
+    }
+}
+
+pub(crate) fn npcap_found(version: Version) -> String {
+    format!("Npcap {version} is installed.")
+}
+
+pub(crate) fn unlisted(failure: &ListFailure) -> String {
+    match failure {
+        ListFailure::Npcap(_) => format!(
+            "Npcap can\u{2019}t list the network adapters. Reinstall Npcap from {NPCAP_DOWNLOAD}, and then open Sniffer again."
+        ),
+        ListFailure::ConsoleNetmask { adapter, .. } => format!(
+            "Sniffer can\u{2019}t read the IPv4 settings of {}. Check them in Windows, and then open Sniffer again.",
+            text::shown(adapter)
+        ),
+    }
+}
+
+pub(crate) fn captures_on(adapter: &str) -> String {
+    format!("Sniffer captures on {}.", text::shown(adapter))
+}
+
+pub(crate) fn shares(adapter: &str, sharing: Sharing) -> String {
+    let how = origin(Origin::Console(sharing)).unwrap_or_default();
+    format!(
+        "{} gets the console\u{2019}s traffic through {how}.",
+        text::shown(adapter)
+    )
+}
+
+pub(crate) fn chosen_adapter(adapter: &str) -> String {
+    format!(
+        "You chose {}, so Sniffer doesn\u{2019}t check how its traffic reaches this PC.",
+        text::shown(adapter)
     )
 }

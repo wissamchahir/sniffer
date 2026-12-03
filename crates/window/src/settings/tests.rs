@@ -1,5 +1,5 @@
 use super::{Category, Facts, entries, found};
-use crate::choices::Choices;
+use crate::choices::{Choices, FirstRun};
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
 use crate::sidebar::Place;
@@ -177,6 +177,7 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
         saved,
         BTreeMap::from([
             (word("colorway-dark"), word("ember")),
+            (word("first-run"), word("seen")),
             (word("theme"), word("dark"))
         ])
     );
@@ -298,7 +299,10 @@ fn reset_layout_returns_the_sidebar_details_and_charts_to_their_defaults(app: &m
     click(window, "Reset layout");
     assert_eq!(
         shell.read_with(window, |view, _| view.window_choices()),
-        Choices::default()
+        Choices {
+            first_run: FirstRun::Seen,
+            ..Choices::default()
+        }
     );
     let saved = window_words(&shell, window);
     for (name, value) in [
@@ -514,7 +518,10 @@ fn stronger_rules_draws_every_rule_in_the_strong_color_and_stays(app: &mut TestA
     assert_eq!(border(window), thin.strong());
     assert_eq!(
         window_words(&shell, window),
-        BTreeMap::from([(word("rules"), word("stronger"))])
+        BTreeMap::from([
+            (word("first-run"), word("seen")),
+            (word("rules"), word("stronger"))
+        ])
     );
 }
 
@@ -568,6 +575,7 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
         window_words(&shell, window),
         BTreeMap::from([
             (word("animation"), word("snappy")),
+            (word("first-run"), word("seen")),
             (word("sidebar"), word("shown"))
         ]),
         "the choice stays for when the system animates again"
@@ -628,7 +636,10 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
     window.run_until_parked();
     assert_eq!(
         window_words(&shell, window),
-        BTreeMap::from([(word("font-interface"), word("4a6574427261696e73204d6f6e6f"))])
+        BTreeMap::from([
+            (word("first-run"), word("seen")),
+            (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
+        ])
     );
     let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     save(
@@ -655,6 +666,7 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
     assert_eq!(
         window_words(&last_shell, last),
         BTreeMap::from([
+            (word("first-run"), word("seen")),
             (word("font-figures"), word("4e6f205375636820466f6e74")),
             (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
         ]),

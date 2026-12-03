@@ -209,9 +209,17 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, the two fonts, Animation, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the two fonts, Animation, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
+First run, in `crates/window/src/first_run.rs`, covers the window with one page per step: Welcome, Capture, Console, Appearance, Import and Finish.
+It shows when the window opens with a notebook and the `first-run` window word isn't `seen`, so a replay never shows it.
+Return or Space goes to the next page, Escape and Skip setup leave it, and the step names and Back move between pages, so every page can be skipped.
+Leaving it from any page saves `first-run` as `seen`.
+Capture is a checklist read from the capture's snapshot on every draw, so each line ticks as the engine finds it met: Npcap installed, an adapter found, and the console's traffic passing through this PC through an adapter whose `Origin` is a console's.
+Capture also says how to turn on Mobile hotspot or Internet Connection Sharing, and first run never changes either.
+Console shows the Devices page's list, Appearance shows the Theme and colorway rows of Settings > Appearance with their previews, and Import runs Import saved people.
+Finish lists the keys for the palette, the capture, Find, Filter and Settings, as `Keys` writes them for the system.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
 While the window isn't active, the same alerts go to the system's notifications, through `toast::show` on Windows and through GPUI on a Mac.

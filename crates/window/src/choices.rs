@@ -536,6 +536,24 @@ impl Choice for OwnAddresses {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum FirstRun {
+    #[default]
+    Unseen,
+    Seen,
+}
+
+impl Choice for FirstRun {
+    const NAME: &'static str = "first-run";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Unseen => "unseen",
+            Self::Seen => "seen",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Developer {
     #[default]
     Off,
@@ -580,6 +598,7 @@ pub(crate) struct Choices {
     pub(crate) addresses: Addresses,
     pub(crate) own_addresses: OwnAddresses,
     pub(crate) developer: Developer,
+    pub(crate) first_run: FirstRun,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) widths: Widths,
     pub(crate) order: Order,
@@ -624,6 +643,7 @@ impl Choices {
             addresses: Addresses::read(saved),
             own_addresses: OwnAddresses::read(saved),
             developer: Developer::read(saved),
+            first_run: FirstRun::read(saved),
             hidden,
             widths: Widths::read(saved),
             order: Order::read(saved),

@@ -2,13 +2,14 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Animation, Charts, Choice as _, Choices, Details, FontRole, Resize, Rules, Sidebar,
-    Toward, WheelText, column_saved,
+    self, Animation, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Resize, Rules,
+    Sidebar, Toward, WheelText, column_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
+use crate::first_run;
 use crate::lists::{self, Arrange};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
@@ -121,6 +122,7 @@ pub(crate) struct Shell {
     is_zoomed: bool,
     wheel_pixels: f32,
     trail: Trail,
+    first_run: Option<first_run::Step>,
 }
 
 impl Shell {
@@ -253,6 +255,8 @@ impl Shell {
         let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
             Choices::read(&sniffer.window_choices())
         });
+        let opening = (choices.first_run == FirstRun::Unseen && engine.notebook().is_ok())
+            .then_some(first_run::Step::Welcome);
         let shell = Self {
             engine,
             system: Appearance::of(window.appearance()),
@@ -299,11 +303,39 @@ impl Shell {
             is_zoomed: false,
             wheel_pixels: 0.0,
             trail: Trail::default(),
+            first_run: opening,
         };
         shell.restyle(context);
         shell.say_missing_fonts(window, context);
         window.focus(&shell.focus, context);
         shell
+    }
+
+    pub(crate) fn go_to_step(&mut self, step: first_run::Step, context: &mut Context<'_, Self>) {
+        if step == first_run::Step::Console {
+            self.devices = self.neighbourhood();
+        }
+        self.first_run = Some(step);
+        context.notify();
+    }
+
+    pub(crate) fn next_step(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        match self.first_run.and_then(first_run::Step::next) {
+            Some(step) => self.go_to_step(step, context),
+            None => self.close_first_run(window, context),
+        }
+    }
+
+    pub(crate) fn close_first_run(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.first_run = None;
+        if self.choices.first_run != FirstRun::Seen && self.engine.notebook().is_ok() {
+            self.choices.first_run = FirstRun::Seen;
+            if let Some(value) = FirstRun::Seen.saved() {
+                self.submit(Edit::from(value), context);
+            }
+        }
+        window.focus(&self.focus, context);
+        context.notify();
     }
 
     fn offered(&self) -> Vec<Control> {
@@ -835,6 +867,15 @@ impl Shell {
         let is_typing = !self.focus.is_focused(window);
         let can_step = !is_typing && self.overlay.is_none() && self.import.is_none();
         let is_bare = !keystroke.modifiers.modified();
+        if self.first_run.is_some() && self.overlay.is_none() && self.import.is_none() {
+            match key {
+                "enter" | "space" if is_bare => self.next_step(window, context),
+                "escape" if is_bare => self.close_first_run(window, context),
+                _ => return,
+            }
+            context.stop_propagation();
+            return;
+        }
         match (key, &self.overlay) {
             ("escape", _) if is_bare => self.escape(is_typing, window, context),
             ("enter", Some(Overlay::Delete(asked, _))) if is_bare => {
@@ -2889,6 +2930,44 @@ impl Render for Shell {
                 context,
             ))
         };
+        let first_run_layer = self.first_run.map(|step| {
+            let body = match step {
+                first_run::Step::Console => self.engine.view().map(|view| {
+                    pages::devices(
+                        (&self.devices, self.choices.own()),
+                        view.capture.device_choice,
+                        (tokens, Inks::of(self.appearance())),
+                        icon_side,
+                        context,
+                    )
+                    .into_any_element()
+                }),
+                first_run::Step::Appearance => Some(
+                    settings::rows_of(
+                        &[Key::Theme, Key::Colorway(self.appearance())],
+                        &settings_shown,
+                        tokens,
+                        context,
+                    )
+                    .into_any_element(),
+                ),
+                first_run::Step::Welcome
+                | first_run::Step::Capture
+                | first_run::Step::Import
+                | first_run::Step::Finish => None,
+            };
+            first_run::layer(
+                first_run::Shown {
+                    step,
+                    capture: self.engine.view().map(|view| &view.capture),
+                    unstarted: self.engine.unstarted(),
+                    body,
+                    icon_side,
+                },
+                tokens,
+                context,
+            )
+        });
         let import_layer = self
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
@@ -3179,6 +3258,7 @@ impl Render for Shell {
                 },
             ))
             .relative()
+            .children(first_run_layer)
             .children(menu_layer)
             .children(import_layer)
             .flex()

@@ -2,6 +2,7 @@ use super::Shell;
 use crate::engine::{Engine, Unstarted};
 use crate::palette::{Keys, System};
 use crate::sidebar::Place;
+use crate::tests::past_first_run;
 use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save};
 use crate::tokens::Appearance;
 use crate::wording;
@@ -39,6 +40,7 @@ fn open_on(app: &mut TestAppContext, engine: Engine) -> (Entity<Shell>, &mut Vis
         .expect("the window is there")
         .expect("the window shows the shell");
     let window = VisualTestContext::from_window(root.into(), app).into_mut();
+    past_first_run(&shell, window);
     window.run_until_parked();
     (shell, window)
 }

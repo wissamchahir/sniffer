@@ -1051,6 +1051,21 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
         )
 }
 
+pub(crate) fn rows_of(
+    keys: &[Key],
+    shown: &Shown<'_>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Div {
+    div().flex().flex_col().children(
+        entries(shown.facts)
+            .iter()
+            .filter(|entry| keys.contains(&entry.key))
+            .zip(0_u64..)
+            .map(|(entry, order)| row(entry, order, (shown, false), tokens, context)),
+    )
+}
+
 fn row(
     entry: &Entry,
     order: u64,

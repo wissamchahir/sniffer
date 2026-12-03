@@ -12,6 +12,7 @@ mod columns;
 mod details;
 mod engine;
 mod filters;
+mod first_run;
 mod flags;
 mod lists;
 mod menu;
