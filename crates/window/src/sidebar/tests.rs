@@ -1,6 +1,8 @@
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::sidebar::Place;
 use crate::tests::{click, engine_keeping, is_drawn, open_on, right_click};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use sniffer_engine::testing::{Scratch, TestCapture};
 
 #[gpui::test]
@@ -75,4 +77,94 @@ fn a_heading_shows_its_buttons_on_hover_and_its_fold_stays_after_a_restart(
     assert!(is_drawn(reopened, "All saved"));
     click(reopened, "Session");
     assert!(is_drawn(reopened, "Joined"));
+}
+
+fn width_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .size
+            .width,
+    )
+}
+
+fn middle_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .center()
+            .x,
+    )
+}
+
+fn drag_edge(window: &mut VisualTestContext, by: f32) {
+    let start = window
+        .debug_bounds("Resize sidebar")
+        .expect("the sidebar's edge is drawn")
+        .center();
+    let end = point(px(f32::from(start.x) + by), start.y);
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn dragging_the_edge_resizes_the_sidebar_down_to_icons_and_the_width_stays_after_a_restart(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let note = middle_of(window, "Ready to capture");
+    drag_edge(window, 40.0);
+    assert_eq!(width_of(window, "Joined"), 248.0);
+    assert_eq!(middle_of(window, "Ready to capture"), note + 20.0);
+    drag_edge(window, -140.0);
+    assert_eq!(
+        width_of(window, "Joined"),
+        144.0,
+        "160 is the narrowest with names"
+    );
+    drag_edge(window, -100.0);
+    assert!(
+        !is_drawn(window, "Session"),
+        "a narrow sidebar has no headings"
+    );
+    for row in [
+        "Everyone",
+        "Joined",
+        "All saved",
+        "History",
+        "Devices",
+        "Settings",
+    ] {
+        assert_eq!(width_of(window, row), 28.0, "{row} shows as an icon");
+    }
+    click(window, "Joined");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Joined
+    );
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (_, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(width_of(reopened, "Joined"), 28.0);
+    drag_edge(reopened, 200.0);
+    assert_eq!(width_of(reopened, "Joined"), 228.0);
+}
+
+#[gpui::test]
+fn hiding_the_sidebar_keeps_the_window_width_and_gives_the_room_to_the_table(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let viewport = window.update(|drawn, _| drawn.viewport_size());
+    let note = middle_of(window, "Ready to capture");
+    window.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Joined"));
+    assert_eq!(window.update(|drawn, _| drawn.viewport_size()), viewport);
+    assert_eq!(middle_of(window, "Ready to capture"), note - 108.0);
 }

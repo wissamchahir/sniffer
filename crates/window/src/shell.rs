@@ -3,7 +3,7 @@ use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
     self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Reopen,
-    Resize, Rules, Sidebar, Toward, WheelText, column_saved, section_saved,
+    Resize, Rules, Sidebar, SidebarWidth, Toward, WheelText, column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, Field, Fields, Section};
@@ -94,6 +94,7 @@ pub(crate) struct Shell {
     installed_fonts: BTreeSet<String>,
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
+    sidebar_drag: Option<(f32, SidebarWidth)>,
     place: Place,
     before_settings: Place,
     spot: Spot,
@@ -340,6 +341,7 @@ impl Shell {
                 .collect(),
             choices,
             sidebar_opened: None,
+            sidebar_drag: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
             spot: Spot {
@@ -1694,10 +1696,12 @@ impl Shell {
             Change::ResetLayout => {
                 let first = Choices::default();
                 self.choices.sidebar = first.sidebar;
+                self.choices.sidebar_width = first.sidebar_width;
                 self.choices.details = first.details;
                 self.choices.charts = first.charts;
                 let values = [
                     first.sidebar.saved(),
+                    first.sidebar_width.saved(),
                     first.details.saved(),
                     first.charts.saved(),
                 ];
@@ -2897,12 +2901,43 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn grab_sidebar_edge(&mut self, x: f32, context: &mut Context<'_, Self>) {
+        self.sidebar_drag = Some((x, self.choices.sidebar_width));
+        context.notify();
+    }
+
+    fn drag_sidebar(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) -> bool {
+        let Some((from_x, from_width)) = self.sidebar_drag else {
+            return false;
+        };
+        if event.pressed_button == Some(MouseButton::Left) {
+            let moved = f32::from(event.position.x) - from_x;
+            self.choices.sidebar_width = SidebarWidth::dragged_to(from_width.pixels() + moved);
+        } else {
+            self.let_go_of_sidebar(context);
+        }
+        context.notify();
+        true
+    }
+
+    fn let_go_of_sidebar(&mut self, context: &Context<'_, Self>) {
+        if let Some((_, from_width)) = self.sidebar_drag.take()
+            && from_width != self.choices.sidebar_width
+            && let Some(value) = self.choices.sidebar_width.saved()
+        {
+            self.submit(Edit::from(value), context);
+        }
+    }
+
     pub(crate) fn drag_table(
         &mut self,
         event: &MouseMoveEvent,
         window: &Window,
         context: &mut Context<'_, Self>,
     ) {
+        if self.drag_sidebar(event, context) {
+            return;
+        }
         let layout = self.layout(window);
         let at = f32::from(event.position.x) - self.table_left();
         let before = self.pins.drag;
@@ -2918,6 +2953,7 @@ impl Shell {
     }
 
     fn end_drag(&mut self, context: &mut Context<'_, Self>) {
+        self.let_go_of_sidebar(context);
         let ended = self.pins.drag.take();
         self.finish_drag(ended, context);
         context.notify();
@@ -2995,8 +3031,10 @@ impl Shell {
     }
 
     fn table_left(&self) -> f32 {
-        let sidebar = if self.has_sidebar() {
+        let sidebar = if self.place == Place::Settings {
             tokens::SIDEBAR_WIDTH
+        } else if self.has_sidebar() {
+            self.choices.sidebar_width.pixels()
         } else {
             tokens::GAP
         };
@@ -3434,6 +3472,7 @@ impl Shell {
             Animation::Natural => (motion.duration_slow, motion.easing_move.clone()),
             Animation::Off => return drawn.into_any_element(),
         };
+        let width = self.choices.sidebar_width.pixels();
         let Some((at, count)) = self
             .sidebar_opened
             .filter(|(at, _)| at.elapsed() < duration)
@@ -3450,7 +3489,7 @@ impl Shell {
                 ElementId::NamedInteger("sidebar-opening".into(), count),
                 gpui::Animation::new(duration.saturating_sub(at.elapsed()))
                     .with_easing(move |progress| easing.sample(progress)),
-                |panel, progress| panel.w(px(tokens::SIDEBAR_WIDTH * progress)),
+                move |panel, progress| panel.w(px(width * progress)),
             )
             .into_any_element()
     }
@@ -3819,6 +3858,7 @@ impl Render for Shell {
                         lists_area: &self.lists_area,
                         hovered: self.hovered_heading,
                         folded: &self.choices.folded,
+                        width: self.choices.sidebar_width,
                     },
                     (self.engine.notebook().ok(), self.engine.lists()),
                     self.engine.view().map(|view| &view.sightings),

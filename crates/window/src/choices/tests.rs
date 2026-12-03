@@ -1,7 +1,7 @@
 use super::{
     Addresses, Animation, Bar, Charts, Choice as _, Choices, Colorways, Details, Developer,
     FirstRun, FontRole, Fonts, Order, OwnAddresses, Reopen, Resize, Rows, Rules, Scrollbars,
-    Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
+    Sidebar, SidebarWidth, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
     hidden_at_first,
 };
 use crate::details::Section;
@@ -44,6 +44,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         rules: Rules::Thin,
         scrollbars: Scrollbars::Thin,
         sidebar: Sidebar::Shown,
+        sidebar_width: SidebarWidth::Names(224),
         details: Details::Right,
         charts: Charts::Shown,
         sources: SourceLines::Hidden,
@@ -83,7 +84,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("details-group-history", "closed"),
             ("details-group-traffic", "open"),
             ("sidebar-group-saved", "closed"),
-            ("sidebar-group-browse", "open")
+            ("sidebar-group-browse", "open"),
+            ("sidebar-width", "icons")
         ])),
         Choices {
             theme: Theme::Dark,
@@ -97,6 +99,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             bar: Bar::OnHover,
             scrollbars: Scrollbars::Wider,
             sidebar: Sidebar::Hidden,
+            sidebar_width: SidebarWidth::Icons,
             details: Details::Below,
             charts: Charts::Hidden,
             sources: SourceLines::Shown,
@@ -115,7 +118,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         Choices::read(&saved(&[
             ("theme", "sepia"),
             ("accent", "acid"),
-            ("sidebar", "folded")
+            ("sidebar", "folded"),
+            ("sidebar-width", "wide")
         ])),
         Choices {
             colorways: Colorways {
@@ -359,4 +363,22 @@ fn own_addresses_are_covered_only_while_hide_addresses_is_on_too() {
         };
         assert_eq!(choices.own(), own, "{addresses:?} {own_addresses:?}");
     }
+}
+
+#[test]
+fn a_sidebar_width_keeps_names_down_to_the_narrowest_and_snaps_to_icons_below_halfway() {
+    assert_eq!(SidebarWidth::dragged_to(300.4), SidebarWidth::Names(300));
+    assert_eq!(SidebarWidth::dragged_to(900.0), SidebarWidth::Names(400));
+    assert_eq!(SidebarWidth::dragged_to(110.0), SidebarWidth::Names(160));
+    assert_eq!(SidebarWidth::dragged_to(101.0), SidebarWidth::Icons);
+    assert_eq!(SidebarWidth::dragged_to(-20.0), SidebarWidth::Icons);
+    assert_eq!(SidebarWidth::Icons.pixels(), 44.0);
+    assert_eq!(
+        Choices::read(&saved(&[("sidebar-width", "90")])).sidebar_width,
+        SidebarWidth::Icons
+    );
+    assert_eq!(
+        Choices::read(&saved(&[("sidebar-width", "250")])).sidebar_width,
+        SidebarWidth::Names(250)
+    );
 }

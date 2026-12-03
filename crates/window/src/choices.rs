@@ -23,6 +23,8 @@ const TEXT_SIZE: &str = "text-size";
 const THIN: &str = "thin";
 const SHIPPED: &str = "shipped";
 const HEX: u32 = 16;
+const ICONS: &str = "icons";
+const SIDEBAR_WIDTH: &str = "sidebar-width";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -424,6 +426,59 @@ impl Choice for Sidebar {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarWidth {
+    Icons,
+    Names(u16),
+}
+
+impl Default for SidebarWidth {
+    fn default() -> Self {
+        Self::Names(sidebar_pixels(tokens::SIDEBAR_WIDTH))
+    }
+}
+
+impl SidebarWidth {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        let Some((_, value)) = saved.iter().find(|(name, _)| name.text() == SIDEBAR_WIDTH) else {
+            return Self::default();
+        };
+        if value.text() == ICONS {
+            return Self::Icons;
+        }
+        value.text().parse::<u16>().map_or_else(
+            |_| Self::default(),
+            |width| Self::dragged_to(f32::from(width)),
+        )
+    }
+
+    pub(crate) fn dragged_to(pixels: f32) -> Self {
+        if pixels < f32::midpoint(tokens::SIDEBAR_ICONS_WIDTH, tokens::SIDEBAR_NARROWEST) {
+            Self::Icons
+        } else {
+            Self::Names(sidebar_pixels(pixels))
+        }
+    }
+
+    pub(crate) fn pixels(self) -> f32 {
+        match self {
+            Self::Icons => tokens::SIDEBAR_ICONS_WIDTH,
+            Self::Names(width) => f32::from(width),
+        }
+    }
+
+    pub(crate) fn saved(self) -> Option<SettingValue> {
+        let value = match self {
+            Self::Icons => ICONS.to_owned(),
+            Self::Names(width) => width.to_string(),
+        };
+        Some(SettingValue::Window {
+            name: WindowWord::parse(SIDEBAR_WIDTH)?,
+            value: WindowWord::parse(&value)?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Details {
     #[default]
@@ -644,6 +699,7 @@ pub(crate) struct Choices {
     pub(crate) rules: Rules,
     pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
+    pub(crate) sidebar_width: SidebarWidth,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
     pub(crate) sources: SourceLines,
@@ -693,6 +749,7 @@ impl Choices {
             rules: Rules::read(saved),
             scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),
+            sidebar_width: SidebarWidth::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),
             sources: SourceLines::read(saved),
@@ -856,6 +913,18 @@ impl Widths {
 )]
 fn whole(width: f32) -> u16 {
     width.clamp(NARROWEST, WIDEST).round() as u16
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the width is clamped to the sidebar's narrowest and widest first, which a u16 holds exactly"
+)]
+fn sidebar_pixels(width: f32) -> u16 {
+    width
+        .clamp(tokens::SIDEBAR_NARROWEST, tokens::SIDEBAR_WIDEST)
+        .round() as u16
 }
 
 fn colorway_name(appearance: Appearance) -> String {

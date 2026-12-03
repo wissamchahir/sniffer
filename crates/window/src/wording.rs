@@ -150,6 +150,7 @@ pub(crate) const THEME_DOES: &str =
 pub(crate) const SIDEBAR: &str = "Sidebar";
 pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages beside the table.";
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
+pub(crate) const RESIZE_SIDEBAR: &str = "Resize sidebar";
 pub(crate) const SHOW_SIDEBAR: &str = "Show sidebar";
 pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
 pub(crate) const DETAILS: &str = "Details";

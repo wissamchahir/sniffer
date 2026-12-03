@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::Sidebar;
+use crate::choices::{Sidebar, SidebarWidth};
 use crate::lists::Dragged;
 use crate::menu;
 use crate::palette::Command;
@@ -172,6 +172,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) lists_area: &'shell Area,
     pub(crate) hovered: Option<Group>,
     pub(crate) folded: &'shell BTreeSet<Group>,
+    pub(crate) width: SidebarWidth,
 }
 
 pub(crate) fn sidebar(
@@ -213,9 +214,8 @@ pub(crate) fn sidebar(
                 (place, order),
                 mark,
                 count,
-                shown.chosen,
-                tokens,
-                icon_side,
+                shown,
+                (tokens, icon_side),
                 context,
             )
         });
@@ -227,6 +227,7 @@ pub(crate) fn sidebar(
     let browse: Vec<_> = entries.collect();
     let (settings_icon, settings_hue) = Place::Settings.mark(tokens, None);
     let settings = (settings_icon, settings_hue, None);
+    let is_icons = shown.width == SidebarWidth::Icons;
     let groups = [
         (Group::Session, session),
         (Group::Saved, saved),
@@ -234,6 +235,20 @@ pub(crate) fn sidebar(
     ]
     .into_iter()
     .map(|(group, rows)| {
+        if is_icons {
+            return div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .when(group != Group::Session, |later| {
+                    later
+                        .mt(px(tokens::GAP))
+                        .border_t_1()
+                        .border_color(tokens.rule)
+                })
+                .pt(px(tokens::GAP))
+                .children(rows);
+        }
         let is_folded = shown.folded.contains(&group);
         let is_hovered = shown.hovered == Some(group);
         let mut drawn = heading(group, (is_folded, is_hovered), (tokens, icon_side), context);
@@ -256,7 +271,8 @@ pub(crate) fn sidebar(
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(tokens::SIDEBAR_WIDTH))
+        .relative()
+        .w(px(shown.width.pixels()))
         .h_full()
         .pb(px(tokens::GAP))
         .child(
@@ -273,11 +289,31 @@ pub(crate) fn sidebar(
             (Place::Settings, u64::MAX),
             settings,
             None,
-            shown.chosen,
-            tokens,
-            icon_side,
+            shown,
+            (tokens, icon_side),
             context,
         ))
+        .child(edge(context))
+}
+
+fn edge(context: &Context<'_, Shell>) -> Stateful<Div> {
+    div()
+        .id("sidebar-edge")
+        .debug_selector(|| wording::RESIZE_SIDEBAR.to_owned())
+        .role(Role::Splitter)
+        .aria_label(wording::RESIZE_SIDEBAR)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(tokens::SIDEBAR_EDGE))
+        .cursor_col_resize()
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, event: &MouseDownEvent, _, shell_context| {
+                shell.grab_sidebar_edge(f32::from(event.position.x), shell_context);
+            }),
+        )
 }
 
 fn heading(
@@ -370,11 +406,12 @@ fn item(
     (place, order): (Place, u64),
     (icon, color, mark_word): (Icon, Hsla, Option<&'static str>),
     count: Option<usize>,
-    chosen: &Place,
-    tokens: Tokens,
-    icon_side: f32,
+    shown: &Shown<'_>,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
+    let chosen = shown.chosen;
+    let is_icons = shown.width == SidebarWidth::Icons;
     let name = place.name();
     let list = match &place {
         Place::List(text) => ListName::parse(text).ok(),
@@ -393,8 +430,8 @@ fn item(
     let is_chosen = place == *chosen;
     let selector = name.to_string();
     let counted = count
-        .filter(|&shown| shown > 0 && !is_chosen)
-        .map(|shown| (shown.to_string(), format!("{name} {shown}")));
+        .filter(|&people| people > 0 && !is_chosen)
+        .map(|people| (people.to_string(), format!("{name} {people}")));
     div()
         .id(ElementId::NamedInteger("place".into(), order))
         .debug_selector(|| selector)
@@ -415,9 +452,12 @@ fn item(
             other.hover(move |style| style.bg(tokens.hover))
         })
         .focus_visible(move |style| style.bg(tokens.selected))
+        .when(is_icons, |icon_only| icon_only.px_0().justify_center())
         .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
-        .child(div().flex_1().min_w_0().truncate().child(name))
-        .children(counted.map(|(text, count_selector)| {
+        .when(!is_icons, |named| {
+            named.child(div().flex_1().min_w_0().truncate().child(name.clone()))
+        })
+        .children(counted.filter(|_| !is_icons).map(|(text, count_selector)| {
             div()
                 .debug_selector(|| count_selector)
                 .flex_none()
