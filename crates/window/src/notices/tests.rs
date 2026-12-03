@@ -1,6 +1,7 @@
 use super::raise;
 use crate::choices::Addresses;
 use crate::engine::{Control, LOOK_INTERVAL, News};
+use crate::palette::{Keys, System};
 use crate::shell::Shell;
 use crate::tests::{engine_keeping, hearing, is_drawn, open_on, refresh, save};
 use crate::tokens::{Accent, Appearance, Tokens};
@@ -191,5 +192,35 @@ fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext
     assert!(is_drawn(
         window,
         "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+    ));
+}
+
+#[gpui::test]
+fn the_dismiss_key_closes_a_notice_that_would_stay(app: &mut TestAppContext) {
+    let claims = [ROUTER_HARDWARE, PHONE_HARDWARE]
+        .into_iter()
+        .map(|hardware| {
+            Observation::Arp(Claim::new(ROUTER, hardware).expect("a claim of a device"))
+        })
+        .collect();
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(
+        app,
+        engine_keeping(
+            &scratch,
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(claims)),
+        ),
+    );
+    start(&shell, window, 0);
+    tick(window, SETTLED);
+    assert!(is_drawn(
+        window,
+        "Someone on this network may be ARP spoofing"
+    ));
+    window.simulate_keystrokes(Keys::Dismiss.binding(System::CURRENT));
+    tick(window, SETTLED);
+    assert!(!is_drawn(
+        window,
+        "Someone on this network may be ARP spoofing"
     ));
 }

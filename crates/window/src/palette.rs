@@ -17,9 +17,9 @@ use gpui_component::input::{Input, InputState};
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    CopyAddress, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers, FindPeer,
-    ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp, ListPrevious,
-    PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
+    CopyAddress, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson, FilterPeers,
+    FindPeer, ImportNotebook, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp,
+    ListPrevious, PauseCapture, Quit, ShowPalette, ShowSettings, ToggleCapture, ToggleSidebar,
 };
 
 #[cfg(test)]
@@ -127,6 +127,7 @@ pub(crate) enum Command {
     ClearFilters,
     Columns,
     Copy,
+    DismissNotice,
     Source,
     Import,
     Export,
@@ -161,6 +162,7 @@ pub(crate) enum Keys {
     Pause,
     Copy,
     Sidebar,
+    Dismiss,
 }
 
 impl Command {
@@ -173,6 +175,7 @@ impl Command {
             Self::Filter => Some(Keys::Filter),
             Self::Copy => Some(Keys::Copy),
             Self::Sidebar(_) => Some(Keys::Sidebar),
+            Self::DismissNotice => Some(Keys::Dismiss),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::ClearFilters
             | Self::Columns
@@ -209,6 +212,8 @@ impl Keys {
             (Self::Copy, System::Windows) => "ctrl-c",
             (Self::Sidebar, System::Mac) => "cmd-/",
             (Self::Sidebar, System::Windows) => "ctrl-/",
+            (Self::Dismiss, System::Mac) => "cmd-shift-.",
+            (Self::Dismiss, System::Windows) => "ctrl-shift-.",
         }
     }
 
@@ -222,6 +227,7 @@ impl Keys {
             Self::Pause => ("E", true),
             Self::Copy => ("C", false),
             Self::Sidebar => ("/", false),
+            Self::Dismiss => (".", true),
         };
         match (system, has_shift) {
             (System::Mac, false) => format!("\u{2318}{key}"),
@@ -251,6 +257,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
         KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
+        KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
     ]);
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
@@ -300,6 +307,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::Capture(Control::Pause),
         Command::Copy,
         Command::Sidebar(Sidebar::Hidden),
+        Command::DismissNotice,
     ]
     .iter()
     .filter_map(|command| {
@@ -339,6 +347,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         ])
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([
+            Command::DismissNotice,
             Command::Source,
             Command::Import,
             Command::Export,

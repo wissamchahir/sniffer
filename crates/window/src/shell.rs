@@ -31,6 +31,7 @@ use gpui::{
     Render, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString, Stateful,
     UniformListScrollHandle, Window, canvas, div, prelude::*, px,
 };
+use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::hiding::{HideError, Refusal, Target};
@@ -370,6 +371,13 @@ impl Shell {
                 if let Some(address) = self.selected() {
                     let shown = wording::address(address, self.choices.addresses);
                     context.write_to_clipboard(ClipboardItem::new_string(shown));
+                }
+            }
+            Command::DismissNotice => {
+                if let Some(newest) = window.notifications(context).last() {
+                    newest.update(context, |notice, notice_context| {
+                        notice.dismiss(window, notice_context);
+                    });
                 }
             }
             Command::Source => self.open_picker(window, context),
@@ -2349,6 +2357,11 @@ impl Render for Shell {
                     } else {
                         shell.run(Command::Show(Place::Settings), action_window, shell_context);
                     }
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::DismissNotice, action_window, shell_context| {
+                    shell.run(Command::DismissNotice, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(

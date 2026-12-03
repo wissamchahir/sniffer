@@ -1180,6 +1180,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::ClearFilters => CLEAR_FILTERS.to_owned(),
         Command::Columns => CHOOSE_COLUMNS.to_owned(),
         Command::Copy => COPY_ADDRESS.to_owned(),
+        Command::DismissNotice => "Dismiss notice".to_owned(),
         Command::Source => "Choose adapter and device".to_owned(),
         Command::Import => IMPORT_TITLE.to_owned(),
         Command::Export => EXPORT_TITLE.to_owned(),
@@ -1212,6 +1213,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::ClearFilters
         | Command::Columns
         | Command::Copy
+        | Command::DismissNotice
         | Command::Source
         | Command::Import
         | Command::Export

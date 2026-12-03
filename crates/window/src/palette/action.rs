@@ -19,6 +19,7 @@ gpui::actions!(
         ExportTableCsv,
         ExportTableJson,
         Quit,
+        DismissNotice,
         ListNext,
         ListPrevious,
         ListPageDown,
