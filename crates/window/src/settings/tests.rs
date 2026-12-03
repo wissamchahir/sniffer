@@ -6,7 +6,7 @@ use crate::sidebar::Place;
 use crate::tests::{
     capturing, click, engine, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
 };
-use crate::tokens::{Accent, Appearance};
+use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
@@ -59,6 +59,10 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     assert_eq!(
         names(found(all.clone(), Category::Appearance, "")),
         ["Theme", "Light colorway", "Dark colorway"]
+    );
+    assert_eq!(
+        names(found(all.clone(), Category::Interface, "")),
+        ["Stronger rules", "Wider scrollbars"]
     );
     assert_eq!(
         names(found(all.clone(), Category::General, "")),
@@ -480,6 +484,30 @@ fn about_shows_the_version_and_each_license_that_ships_with_sniffer(app: &mut Te
         .map(|entry| entry.name.to_string())
         .collect();
     assert_eq!(names, ["Inter", "JetBrains Mono"]);
+}
+
+#[gpui::test]
+fn stronger_rules_draws_every_rule_in_the_strong_color_and_stays(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let border =
+        |shown: &mut VisualTestContext| shown.update(|_, opened| Theme::global(opened).border);
+    let thin = Tokens::of(Appearance::Light, Accent::default());
+    assert_eq!(border(window), thin.rule);
+    click(window, "Settings");
+    click(window, "Interface");
+    assert!(is_drawn(window, "Title Interface"));
+    assert!(is_drawn(
+        window,
+        "Draws the lines between panels, rows and fields darker in the light theme and brighter in the dark theme."
+    ));
+    click(window, "Stronger rules Off");
+    assert!(is_drawn(window, "Stronger rules On"));
+    assert_eq!(border(window), thin.strong());
+    assert_eq!(
+        window_words(&shell, window),
+        BTreeMap::from([(word("rules"), word("stronger"))])
+    );
 }
 
 #[gpui::test]

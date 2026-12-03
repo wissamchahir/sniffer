@@ -1,6 +1,6 @@
 use crate::assets::Icon;
-use crate::choices::Widths;
 use crate::choices::{Addresses, TextSize};
+use crate::choices::{Scrollbars, Widths};
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
 use crate::peers::{self, Column, Sort, Status};
@@ -36,7 +36,6 @@ const PULL_REACH: f32 = 12.0;
 const DIVIDER_HIT: f32 = 11.0;
 const EDGE_HIT: f32 = 7.0;
 const DIVIDER_HANDLE: f32 = 20.0;
-const THUMB_TRACK: f32 = 12.0;
 const THUMB_HEIGHT: f32 = 5.0;
 const SHORTEST_THUMB: f32 = 32.0;
 const NARROW_TRAFFIC_ROOM: f32 = 1_000.0;
@@ -265,6 +264,7 @@ pub(crate) struct Shown {
     pub(crate) sort: Option<Sort>,
     pub(crate) pins: Pins,
     pub(crate) scale: f32,
+    pub(crate) scrollbars: Scrollbars,
 }
 
 pub(crate) struct Lifted {
@@ -350,6 +350,7 @@ pub(crate) fn table(
         sort,
         pins,
         scale,
+        scrollbars,
     } = shown;
     if rows.is_empty() {
         return None;
@@ -403,7 +404,7 @@ pub(crate) fn table(
             .child(wheel(context))
             .child(header)
             .child(list)
-            .children(thumb(layout, across, pins, tokens, context))
+            .children(thumb(layout, (across, scrollbars), pins, tokens, context))
             .when(!layout.left.is_empty(), |pinned| {
                 pinned.child(
                     div()
@@ -534,7 +535,7 @@ fn divider(
 
 fn thumb(
     layout: &Layout,
-    across: f32,
+    (across, scrollbars): (f32, Scrollbars),
     pins: Pins,
     tokens: Tokens,
     context: &Context<'_, Shell>,
@@ -553,9 +554,9 @@ fn thumb(
         .aria_label(wording::SCROLL_COLUMNS)
         .absolute()
         .left(px(place))
-        .top(px((THUMB_TRACK - THUMB_HEIGHT) / 2.0))
+        .top(px((scrollbars.track() - scrollbars.thumb()) / 2.0))
         .w(px(length))
-        .h(px(THUMB_HEIGHT))
+        .h(px(scrollbars.thumb()))
         .bg(if is_held { tokens.muted } else { tokens.rule })
         .hover(move |style| style.bg(tokens.muted))
         .on_mouse_down(
@@ -575,7 +576,7 @@ fn thumb(
         div()
             .flex_none()
             .w_full()
-            .h(px(THUMB_TRACK))
+            .h(px(scrollbars.track()))
             .border_t_1()
             .border_color(tokens.rule)
             .child(track),

@@ -212,6 +212,13 @@ impl Tokens {
         }
     }
 
+    pub(crate) fn stronger(self) -> Self {
+        Self {
+            rule: self.strong(),
+            ..self
+        }
+    }
+
     pub(crate) fn strong(self) -> Hsla {
         strong(self.appearance)
     }

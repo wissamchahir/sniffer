@@ -2,7 +2,8 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Charts, Choice as _, Choices, Details, Resize, Sidebar, Toward, WheelText, column_saved,
+    self, Charts, Choice as _, Choices, Details, Resize, Rules, Sidebar, Toward, WheelText,
+    column_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
@@ -968,6 +969,14 @@ impl Shell {
             Change::Colorway(mode, accent) => {
                 self.choices.colorways.set(mode, accent);
                 self.choices.colorways.saved(mode)
+            }
+            Change::Rules(rules) => {
+                self.choices.rules = rules;
+                rules.saved()
+            }
+            Change::Scrollbars(scrollbars) => {
+                self.choices.scrollbars = scrollbars;
+                scrollbars.saved()
             }
             Change::Rows(rows) => {
                 self.choices.rows = rows;
@@ -2328,6 +2337,7 @@ impl Shell {
                 sort: self.sort,
                 pins: self.pins,
                 scale: window.scale_factor(),
+                scrollbars: self.choices.scrollbars,
             },
             tokens,
             context,
@@ -2416,7 +2426,11 @@ impl Shell {
 
     fn tokens(&self) -> Tokens {
         let appearance = self.appearance();
-        Tokens::of(appearance, self.choices.colorways.of(appearance))
+        let tokens = Tokens::of(appearance, self.choices.colorways.of(appearance));
+        match self.choices.rules {
+            Rules::Thin => tokens,
+            Rules::Stronger => tokens.stronger(),
+        }
     }
 
     pub(crate) fn selected(&self) -> Option<IpAddr> {

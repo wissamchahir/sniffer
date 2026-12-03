@@ -466,6 +466,27 @@ fn dragging_the_scroll_thumb_moves_the_columns_with_the_pointer(app: &mut TestAp
 }
 
 #[gpui::test]
+fn wider_scrollbars_doubles_the_thumb_and_its_track(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    let thickness = |shown: &mut VisualTestContext| {
+        f32::from(
+            shown
+                .debug_bounds("across")
+                .expect("the thumb is drawn")
+                .size
+                .height,
+        )
+    };
+    assert!((thickness(window) - 5.0).abs() < 0.5);
+    click(window, "Settings");
+    click(window, "Interface");
+    click(window, "Wider scrollbars Off");
+    assert!(is_drawn(window, "Wider scrollbars On"));
+    click(window, "Back");
+    assert!((thickness(window) - 10.0).abs() < 0.5);
+}
+
+#[gpui::test]
 fn dragging_a_heading_onto_another_moves_its_column_there_and_keeps_the_order(
     app: &mut TestAppContext,
 ) {

@@ -14,6 +14,7 @@ const NARROWEST: f32 = 48.0;
 const WIDEST: f32 = 600.0;
 const SHOWN: &str = "shown";
 const TEXT_SIZE: &str = "text-size";
+const THIN: &str = "thin";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -224,6 +225,74 @@ impl Choice for WheelText {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Rules {
+    #[default]
+    Thin,
+    Stronger,
+}
+
+impl Rules {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Thin => Self::Stronger,
+            Self::Stronger => Self::Thin,
+        }
+    }
+}
+
+impl Choice for Rules {
+    const NAME: &'static str = "rules";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Thin => THIN,
+            Self::Stronger => "stronger",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Scrollbars {
+    #[default]
+    Thin,
+    Wider,
+}
+
+impl Scrollbars {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Thin => Self::Wider,
+            Self::Wider => Self::Thin,
+        }
+    }
+
+    pub(crate) fn thumb(self) -> f32 {
+        match self {
+            Self::Thin => 5.0,
+            Self::Wider => 10.0,
+        }
+    }
+
+    pub(crate) fn track(self) -> f32 {
+        match self {
+            Self::Thin => 12.0,
+            Self::Wider => 18.0,
+        }
+    }
+}
+
+impl Choice for Scrollbars {
+    const NAME: &'static str = "scrollbars";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Thin => THIN,
+            Self::Wider => "wider",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Sidebar {
     #[default]
     Shown,
@@ -419,6 +488,8 @@ pub(crate) struct Choices {
     pub(crate) rows: Rows,
     pub(crate) text: TextSize,
     pub(crate) wheel: WheelText,
+    pub(crate) rules: Rules,
+    pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
@@ -459,6 +530,8 @@ impl Choices {
             rows: Rows::read(saved),
             text: TextSize::read(saved),
             wheel: WheelText::read(saved),
+            rules: Rules::read(saved),
+            scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),

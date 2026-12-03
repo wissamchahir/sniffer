@@ -1,7 +1,7 @@
 use super::{
     Addresses, Charts, Choice as _, Choices, Colorways, Details, Developer, Order, OwnAddresses,
-    Resize, Rows, Sidebar, SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved,
-    hidden_at_first,
+    Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, Toward, WheelText,
+    Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -34,6 +34,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         rows: Rows::Compact,
         text: TextSize::default(),
         wheel: WheelText::On,
+        rules: Rules::Thin,
+        scrollbars: Scrollbars::Thin,
         sidebar: Sidebar::Shown,
         details: Details::Right,
         charts: Charts::Shown,
@@ -52,6 +54,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("theme", "dark"),
             ("accent", "ember"),
             ("rows", "comfortable"),
+            ("rules", "stronger"),
+            ("scrollbars", "wider"),
             ("sidebar", "hidden"),
             ("details", "below"),
             ("charts", "hidden"),
@@ -68,6 +72,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
                 dark: Accent::Ember,
             },
             rows: Rows::Comfortable,
+            rules: Rules::Stronger,
+            scrollbars: Scrollbars::Wider,
             sidebar: Sidebar::Hidden,
             details: Details::Below,
             charts: Charts::Hidden,

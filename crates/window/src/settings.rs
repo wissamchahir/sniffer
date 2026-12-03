@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows, Sidebar,
-    SourceLines, TextSize, Theme, WheelText,
+    Addresses, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows, Rules,
+    Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -51,6 +51,7 @@ pub(crate) enum Category {
     #[default]
     General,
     Appearance,
+    Interface,
     Layout,
     Table,
     Capture,
@@ -68,6 +69,7 @@ impl Category {
         match self {
             Self::General => Icon::Gear,
             Self::Appearance => Icon::Theme,
+            Self::Interface => Icon::Play,
             Self::Layout => Icon::Sidebar,
             Self::Table => Icon::Columns,
             Self::Capture => Icon::Radar,
@@ -101,6 +103,8 @@ pub(crate) enum Level {
 pub(crate) enum Key {
     Theme,
     Colorway(Appearance),
+    Rules,
+    Scrollbars,
     Sidebar,
     Details,
     Charts,
@@ -137,6 +141,8 @@ impl Key {
             Self::Mirroring => Level::Developer,
             Self::Theme
             | Self::Colorway(_)
+            | Self::Rules
+            | Self::Scrollbars
             | Self::Sidebar
             | Self::Details
             | Self::Charts
@@ -170,6 +176,7 @@ impl Key {
                 Category::General
             }
             Self::Theme | Self::Colorway(_) => Category::Appearance,
+            Self::Rules | Self::Scrollbars => Category::Interface,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
                 Category::Table
@@ -221,6 +228,8 @@ pub(crate) struct Next {
 pub(crate) enum Change {
     Theme(Theme),
     Colorway(Appearance, Accent),
+    Rules(Rules),
+    Scrollbars(Scrollbars),
     Rows(Rows),
     TextSize(TextSize),
     Wheel(WheelText),
@@ -412,6 +421,24 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         )
     }));
     all.extend([
+        entry(
+            Key::Rules,
+            wording::STRONGER_RULES,
+            wording::STRONGER_RULES_DOES,
+            Control::Switch(
+                choices.rules == Rules::Stronger,
+                Change::Rules(choices.rules.other()),
+            ),
+        ),
+        entry(
+            Key::Scrollbars,
+            wording::WIDER_SCROLLBARS,
+            wording::WIDER_SCROLLBARS_DOES,
+            Control::Switch(
+                choices.scrollbars == Scrollbars::Wider,
+                Change::Scrollbars(choices.scrollbars.other()),
+            ),
+        ),
         entry(
             Key::Sidebar,
             wording::SIDEBAR,
@@ -679,6 +706,11 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
+        Key::Rules => differs(choices.rules != first.rules, Change::Rules(first.rules)),
+        Key::Scrollbars => differs(
+            choices.scrollbars != first.scrollbars,
+            Change::Scrollbars(first.scrollbars),
+        ),
         Key::Sources => differs(
             choices.sources != first.sources,
             Change::Sources(first.sources),

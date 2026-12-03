@@ -107,6 +107,11 @@ pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+pub(crate) const STRONGER_RULES: &str = "Stronger rules";
+pub(crate) const STRONGER_RULES_DOES: &str = "Draws the lines between panels, rows and fields darker in the light theme and brighter in the dark theme.";
+pub(crate) const WIDER_SCROLLBARS: &str = "Wider scrollbars";
+pub(crate) const WIDER_SCROLLBARS_DOES: &str =
+    "Doubles the thickness of the table\u{2019}s scrollbar so it\u{2019}s easier to grab.";
 pub(crate) const VERSION: &str = "Version";
 pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
@@ -845,6 +850,7 @@ pub(crate) fn category(category: Category) -> &'static str {
     match category {
         Category::General => "General",
         Category::Appearance => "Appearance",
+        Category::Interface => "Interface",
         Category::Layout => "Layout",
         Category::Table => "Table",
         Category::Capture => "Capture",
@@ -931,6 +937,15 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
+        Key::Rules => &[
+            "contrast",
+            "borders",
+            "lines",
+            "dividers",
+            "accessibility",
+            "visibility",
+        ],
+        Key::Scrollbars => &["scroll bar", "thumb", "thicker", "accessibility", "target"],
         Key::Sidebar => &["navigation", "sessions", "pages", "panel"],
         Key::Details => &["inspector", "pane", "right", "below", "bottom", "info"],
         Key::Charts => &["graphs", "packets", "players", "ping", "plots"],

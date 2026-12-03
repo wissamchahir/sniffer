@@ -178,9 +178,10 @@ The search field narrows History as it narrows the peer table, with the history'
 Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
 As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
-Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
+Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Interface, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
+Interface holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the table's scroll thumb from 5 to 10 pixels.
 About shows the version from Cargo and the license of flag-icons, Inter and JetBrains Mono, read from the files beside them in `crates/window/assets/`.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
 A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.
@@ -201,7 +202,7 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
