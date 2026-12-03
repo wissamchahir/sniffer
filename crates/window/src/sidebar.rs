@@ -99,7 +99,7 @@ impl Place {
 }
 
 pub(crate) fn sidebar(
-    (chosen, lists_area): (&Place, &Area),
+    (chosen, lists_area, is_saved_heading_hovered): (&Place, &Area, bool),
     (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
     sightings: Option<&Sightings>,
     tokens: Tokens,
@@ -170,10 +170,10 @@ pub(crate) fn sidebar(
                 .child(heading(wording::SESSION, tokens))
                 .children(session)
                 .child(
-                    heading(wording::SAVED, tokens)
-                        .mt(px(tokens::GAP))
-                        .pr(px(tokens::GAP))
-                        .child(new_list(lists_area, tokens, icon_side, context)),
+                    saved_heading(lists_area, tokens, context)
+                        .when(is_saved_heading_hovered, |hovered| {
+                            hovered.child(new_list(tokens, icon_side, context))
+                        }),
                 )
                 .children(saved)
                 .child(heading(wording::BROWSE, tokens).mt(px(tokens::GAP)))
@@ -208,16 +208,12 @@ fn heading(text: &'static str, tokens: Tokens) -> Div {
         )
 }
 
-fn new_list(
-    lists_area: &Area,
-    tokens: Tokens,
-    icon_side: f32,
-    context: &Context<'_, Shell>,
-) -> Stateful<Div> {
+fn saved_heading(lists_area: &Area, tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
     let tracked = Rc::clone(lists_area);
-    parts::icon_button(wording::NEW_LIST, Icon::Plus, icon_side, tokens)
-        .h(px(tokens::HEADING_HEIGHT))
-        .w(px(tokens::HEADING_HEIGHT))
+    heading(wording::SAVED, tokens)
+        .id("saved-heading")
+        .mt(px(tokens::GAP))
+        .pr(px(tokens::GAP))
         .relative()
         .child(
             canvas(
@@ -227,6 +223,17 @@ fn new_list(
             .absolute()
             .size_full(),
         )
+        .on_hover(
+            context.listener(|shell, is_hovered: &bool, _, shell_context| {
+                shell.hover_saved_heading(*is_hovered, shell_context);
+            }),
+        )
+}
+
+fn new_list(tokens: Tokens, icon_side: f32, context: &Context<'_, Shell>) -> Stateful<Div> {
+    parts::icon_button(wording::NEW_LIST, Icon::Plus, icon_side, tokens)
+        .h(px(tokens::HEADING_HEIGHT))
+        .w(px(tokens::HEADING_HEIGHT))
         .on_click(
             context.listener(|shell, event: &ClickEvent, window, shell_context| {
                 shell.open_naming(Naming::New, event.position(), window, shell_context);

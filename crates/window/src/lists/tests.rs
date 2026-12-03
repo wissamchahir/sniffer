@@ -20,6 +20,15 @@ fn right_click(window: &mut VisualTestContext, text: &'static str) {
     window.run_until_parked();
 }
 
+fn reveal_new_list(window: &mut VisualTestContext) {
+    let heading = window
+        .debug_bounds("Saved")
+        .expect("the Saved heading is drawn")
+        .center();
+    window.simulate_mouse_move(heading, None, Modifiers::none());
+    window.run_until_parked();
+}
+
 fn name_list(shell: &Entity<Shell>, window: &mut VisualTestContext, name: &str) {
     window.simulate_input(name);
     window.simulate_keystrokes("enter");
@@ -54,6 +63,7 @@ fn stop(shell: &Entity<Shell>, window: &mut VisualTestContext) {
 fn the_plus_beside_saved_makes_an_empty_list_that_stays_after_a_restart(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    reveal_new_list(window);
     click(window, "New list");
     assert!(is_drawn(window, "Field List name"));
     name_list(&shell, window, "Crew");
@@ -88,12 +98,14 @@ fn a_name_another_list_has_is_refused_with_a_message(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
+    reveal_new_list(window);
     click(window, "New list");
     name_list(&shell, window, "Friends");
     assert!(is_drawn(
         window,
         "Sniffer didn't save your change. A list with that name already exists."
     ));
+    reveal_new_list(window);
     click(window, "New list");
     name_list(&shell, window, "  ");
     assert!(is_drawn(
@@ -200,6 +212,7 @@ fn an_empty_list_goes_at_once_and_return_confirms_a_full_one(app: &mut TestAppCo
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
+    reveal_new_list(window);
     click(window, "New list");
     assert!(is_drawn(window, "Create list"));
     name_list(&shell, window, "Crew");
@@ -219,4 +232,20 @@ fn an_empty_list_goes_at_once_and_return_confirms_a_full_one(app: &mut TestAppCo
     window.run_until_parked();
     refresh(&shell, window);
     assert_eq!(list_names(&shell, window), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn new_list_shows_only_while_the_pointer_is_on_the_saved_heading(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(!is_drawn(window, "New list"));
+    reveal_new_list(window);
+    assert!(is_drawn(window, "New list"));
+    let away = window
+        .debug_bounds("Settings")
+        .expect("Settings is drawn")
+        .center();
+    window.simulate_mouse_move(away, None, Modifiers::none());
+    window.run_until_parked();
+    assert!(!is_drawn(window, "New list"));
 }

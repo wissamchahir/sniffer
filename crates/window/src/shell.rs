@@ -89,6 +89,7 @@ pub(crate) struct Shell {
     rows_scroll: UniformListScrollHandle,
     list_name: Entity<InputState>,
     lists_area: Area,
+    is_saved_heading_hovered: bool,
     selected: Option<Selection>,
     sort: Option<Sort>,
     pins: Pins,
@@ -263,6 +264,7 @@ impl Shell {
             rows_scroll: UniformListScrollHandle::new(),
             list_name,
             lists_area: Area::default(),
+            is_saved_heading_hovered: false,
             selected: None,
             sort: None,
             pins: Pins::default(),
@@ -869,6 +871,15 @@ impl Shell {
                 });
             })
             .detach();
+    }
+
+    pub(crate) fn hover_saved_heading(
+        &mut self,
+        is_hovered: bool,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.is_saved_heading_hovered = is_hovered;
+        context.notify();
     }
 
     pub(crate) fn hover_chart(&mut self, hover: Option<Hover>, context: &mut Context<'_, Self>) {
@@ -2207,7 +2218,7 @@ impl Render for Shell {
             ))
         } else {
             Some(sidebar::sidebar(
-                (&self.place, &self.lists_area),
+                (&self.place, &self.lists_area, self.is_saved_heading_hovered),
                 (self.engine.notebook().ok(), self.engine.lists()),
                 self.engine.view().map(|view| &view.sightings),
                 tokens,
