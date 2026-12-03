@@ -116,7 +116,8 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         [
             Command::Capture(Control::Pause),
             Command::Capture(Control::Stop),
-            Command::Category(Category::Capture)
+            Command::Category(Category::Capture),
+            Command::CheckCaptureSetup
         ]
     );
     assert_eq!(commands(&offered(false), "copy"), []);
@@ -466,14 +467,17 @@ fn the_palette_key_closes_the_palette_again(app: &mut TestAppContext) {
 fn every_list_key_picks_the_row_it_names(app: &mut TestAppContext) {
     let (shell, window) = open_on(app, engine(TestCapture::opened()));
     for (keys, expected) in [
-        (vec![TO_THE_END], Place::Settings),
-        (vec![TO_THE_END, "ctrl-p"], Place::Devices),
-        (vec!["tab"], Place::Devices),
-        (vec![TO_THE_END, "shift-tab", "ctrl-k"], Place::History),
-        (vec!["ctrl-j", "ctrl-n"], Place::Settings),
-        (vec!["alt-down"], Place::Settings),
-        (vec![TO_THE_END, "alt-up"], Place::History),
-        (vec![TO_THE_END, TO_THE_START], Place::History),
+        (vec![TO_THE_END], None),
+        (vec![TO_THE_END, "ctrl-p"], Some(Place::Settings)),
+        (vec!["tab"], Some(Place::Devices)),
+        (
+            vec![TO_THE_END, "shift-tab", "ctrl-k"],
+            Some(Place::Devices),
+        ),
+        (vec!["ctrl-j", "ctrl-n"], Some(Place::Settings)),
+        (vec!["alt-down"], None),
+        (vec![TO_THE_END, "alt-up"], Some(Place::History)),
+        (vec![TO_THE_END, TO_THE_START], Some(Place::History)),
     ] {
         press(window, Keys::Palette);
         window.simulate_input("open");
@@ -482,11 +486,16 @@ fn every_list_key_picks_the_row_it_names(app: &mut TestAppContext) {
             key(window, typed);
         }
         key(window, "enter");
-        assert_eq!(
-            shell.read_with(window, |view, _| view.place().clone()),
-            expected,
-            "{keys:?}"
-        );
+        if let Some(place) = expected {
+            assert_eq!(
+                shell.read_with(window, |view, _| view.place().clone()),
+                place,
+                "{keys:?}"
+            );
+        } else {
+            assert!(is_drawn(window, "Current step Welcome"), "{keys:?}");
+            key(window, "escape");
+        }
     }
 }
 

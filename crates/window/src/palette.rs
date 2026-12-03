@@ -161,6 +161,8 @@ pub(crate) enum Command {
     Navigate(Way),
     SwitchAppearance,
     ChangeColorway,
+    OpenFirstRun,
+    CheckCaptureSetup,
 }
 
 pub(crate) struct Offered<'shell> {
@@ -240,7 +242,9 @@ impl Command {
             | Self::Addresses(_)
             | Self::Setting(_)
             | Self::SwitchAppearance
-            | Self::ChangeColorway => None,
+            | Self::ChangeColorway
+            | Self::OpenFirstRun
+            | Self::CheckCaptureSetup => None,
         }
     }
 }
@@ -495,6 +499,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         ])
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
+        .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
         .filter(|command| question::matches(&wording::searched(command), query))
         .collect()
 }

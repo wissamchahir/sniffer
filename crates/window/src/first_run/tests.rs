@@ -236,3 +236,30 @@ fn the_window_opens_without_first_run_once_it_was_seen(app: &mut TestAppContext)
     past_first_run(&shell, window);
     assert_eq!(saved_first_run(&shell, window).as_deref(), Some("seen"));
 }
+
+#[gpui::test]
+fn the_palette_opens_first_run_again_or_its_capture_checks(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    for (typed, title, step) in [
+        (
+            "first run",
+            "Command Open first run\u{2026}",
+            "Current step Welcome",
+        ),
+        (
+            "check capture",
+            "Command Check capture setup\u{2026}",
+            "Current step Capture",
+        ),
+    ] {
+        window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+        window.simulate_input(typed);
+        window.run_until_parked();
+        assert!(is_drawn(window, title), "{title} is drawn");
+        key(window, "enter");
+        assert!(is_drawn(window, step), "{step} is drawn");
+        key(window, "escape");
+        assert!(!is_drawn(window, step), "first run closed");
+    }
+}

@@ -152,6 +152,7 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - the picker, import, export and the two table exports
 - New list, every view and page, and each Settings category
 - Switch appearance, and Change colorway…, which lists the colorways for the theme on screen with the current one marked
+- Open first run… and Check capture setup…, which open first run on Welcome or on Capture
 
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.

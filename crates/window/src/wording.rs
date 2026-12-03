@@ -247,6 +247,8 @@ pub(crate) const NO_ANSWER: &str = "No answer";
 pub(crate) const CONTINUE: &str = "Continue";
 pub(crate) const DONE: &str = "Done";
 pub(crate) const SKIP_SETUP: &str = "Skip setup";
+pub(crate) const OPEN_FIRST_RUN: &str = "Open first run\u{2026}";
+pub(crate) const CHECK_CAPTURE_SETUP: &str = "Check capture setup\u{2026}";
 pub(crate) const NOT_RUNNING: &str =
     "Sniffer\u{2019}s engine isn\u{2019}t running, so it can\u{2019}t check the capture.";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
@@ -1558,6 +1560,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Navigate(Way::Forward) => "Navigate forward".to_owned(),
         Command::SwitchAppearance => "Switch appearance".to_owned(),
         Command::ChangeColorway => "Change colorway".to_owned(),
+        Command::OpenFirstRun => OPEN_FIRST_RUN.to_owned(),
+        Command::CheckCaptureSetup => CHECK_CAPTURE_SETUP.to_owned(),
     }
 }
 
@@ -1588,7 +1592,9 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::TextSize(_)
         | Command::Navigate(_)
         | Command::SwitchAppearance
-        | Command::ChangeColorway => self::command(command),
+        | Command::ChangeColorway
+        | Command::OpenFirstRun
+        | Command::CheckCaptureSetup => self::command(command),
     }
 }
 

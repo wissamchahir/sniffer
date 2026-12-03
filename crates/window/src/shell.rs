@@ -666,6 +666,8 @@ impl Shell {
                 self.change_setting(Change::Theme(theme), window, context);
             }
             Command::ChangeColorway => self.ask_colorway(window, context),
+            Command::OpenFirstRun => self.go_to_step(first_run::Step::Welcome, context),
+            Command::CheckCaptureSetup => self.go_to_step(first_run::Step::Capture, context),
         }
         context.notify();
     }
