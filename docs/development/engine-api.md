@@ -70,6 +70,9 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - `Sniffer::choose(choice)` sets the adapter for the next start without restarting a run.
   `assemble` copies the saved choice into the capture once, so a front end saves a choice through `StorageOnly::edit` and calls `choose` too.
 - `Sniffer::choose_device`, `choose_process` and `choose_mirroring` set which device, which program and which mirroring the capture counts, without restarting a run.
+- `Sniffer::adapters()` gives each adapter its `adapter::Medium`, read from the physical medium that `GetIfTable2` reports.
+  An 802.3 medium is `Ethernet`, a native 802.11 or wireless LAN medium is `WiFi`, and every other medium is `Other`.
+  An adapter with no interface row, such as a replay's, keeps `Unread`.
   `assemble` copies the saved device choice and mirroring once, as it does the adapter.
 - `Sniffer::pause()` closes the run, and `Sniffer::resume()` opens a new one on the paused adapter.
   Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.

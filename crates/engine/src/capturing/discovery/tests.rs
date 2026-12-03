@@ -1,4 +1,4 @@
-use crate::adapter::{Absence, Adapter, AdapterId, Choice, Link, ListFailure};
+use crate::adapter::{Absence, Adapter, AdapterId, Choice, Link, ListFailure, Medium};
 use crate::capture::NpcapError;
 use crate::message::Message;
 use crate::npcap::Defect;
@@ -60,6 +60,7 @@ fn cannot_start_on_a_chosen_adapter_that_is_not_there() {
 fn cannot_start_on_a_chosen_adapter_without_an_address() {
     let bluetooth = Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: BLUETOOTH.to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),
@@ -149,6 +150,7 @@ fn answers_why_a_start_was_refused_and_which_run_it_started() {
     let wifi_id = AdapterId::of(WIFI);
     let mut addressless = ready(vec![Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: WIFI.to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

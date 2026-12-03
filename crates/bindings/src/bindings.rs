@@ -3685,6 +3685,9 @@ pub type NL_ROUTE_ORIGIN = i32;
 pub type NL_ROUTE_PROTOCOL = i32;
 pub type NL_SUFFIX_ORIGIN = i32;
 pub const NO_ERROR: i32 = 0;
+pub const NdisPhysicalMedium802_3: NDIS_PHYSICAL_MEDIUM = 14;
+pub const NdisPhysicalMediumNative802_11: NDIS_PHYSICAL_MEDIUM = 9;
+pub const NdisPhysicalMediumWirelessLan: NDIS_PHYSICAL_MEDIUM = 1;
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetworkAdapter(windows_core::IUnknown);

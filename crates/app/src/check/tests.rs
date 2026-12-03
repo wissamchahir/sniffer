@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 use std::time::Instant;
 
-use sniffer_engine::adapter::{Adapter, Link, ListFailure, NetmaskProblem};
+use sniffer_engine::adapter::{Adapter, Link, ListFailure, Medium, NetmaskProblem};
 use sniffer_engine::capture::{Fault, NpcapError, Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
@@ -303,6 +303,7 @@ fn says_when_the_adapter_you_chose_is_not_there() {
 fn says_when_the_adapter_you_chose_has_no_ipv4_address() {
     let bluetooth = Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

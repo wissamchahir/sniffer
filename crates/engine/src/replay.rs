@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
+use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure, Medium};
 use crate::block::Subnet;
 use crate::capture::{NpcapError, Observation, Unopened};
 use crate::capturing::{CaptureSystem, LoadedCapture};
@@ -150,6 +150,7 @@ fn adapter(
     ))?;
     Ok(Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: ADAPTER_NAME.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
