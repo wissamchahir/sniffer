@@ -22,6 +22,7 @@ use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
 use crate::picker::{self, Act, Pick, Picker};
+use crate::resume::Resume;
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
@@ -133,6 +134,7 @@ pub(crate) struct Shell {
     wheel_pixels: f32,
     trail: Trail,
     first_run: Option<first_run::Step>,
+    kept: Resume,
 }
 
 impl Shell {
@@ -291,9 +293,11 @@ impl Shell {
             .map_or_else(BTreeMap::new, Sniffer::window_choices);
         let choices = Choices::read(&saved);
         keymap::bind(context, Keymap::read(&saved));
+        let kept = Resume::read(&saved, engine.lists(), &choices.hidden);
+        context.observe_self(Self::keep).detach();
         let opening = (choices.first_run == FirstRun::Unseen && engine.notebook().is_ok())
             .then_some(first_run::Step::Welcome);
-        let shell = Self {
+        let mut shell = Self {
             engine,
             system: Appearance::of(window.appearance()),
             motion: effects::motion().unwrap_or(Motion::Animated),
@@ -307,7 +311,10 @@ impl Shell {
             sidebar_opened: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
-            spot: Spot::default(),
+            spot: Spot {
+                category: kept.category,
+                ..Spot::default()
+            },
             settings_search,
             line_target,
             command_search,
@@ -317,14 +324,17 @@ impl Shell {
             lists_area: Area::default(),
             is_saved_heading_hovered: false,
             selected: None,
-            sort: None,
-            pins: Pins::default(),
+            sort: kept.sort,
+            pins: Pins {
+                pinned: kept.pinned,
+                ..Pins::default()
+            },
             focus: context.focus_handle(),
             recorder: context.focus_handle(),
             fields,
             overlay: None,
             source_area: Area::default(),
-            filters: Filters::default(),
+            filters: kept.filters.clone(),
             filter_area: Area::default(),
             columns_area: Area::default(),
             width: f32::from(window.viewport_size().width),
@@ -346,11 +356,37 @@ impl Shell {
             wheel_pixels: 0.0,
             trail: Trail::default(),
             first_run: opening,
+            kept,
         };
+        shell.choose(shell.kept.place.clone(), context);
         shell.restyle(context);
         shell.say_missing_fonts(window, context);
         window.focus(&shell.focus, context);
         shell
+    }
+
+    fn resume(&self) -> Resume {
+        Resume {
+            place: if self.place == Place::Settings {
+                self.before_settings.clone()
+            } else {
+                self.place.clone()
+            },
+            sort: self.sort,
+            pinned: self.pins.pinned,
+            filters: self.filters.clone(),
+            category: self.spot.category,
+        }
+    }
+
+    fn keep(&mut self, context: &mut Context<'_, Self>) {
+        let now = self.resume();
+        if now == self.kept || self.engine.notebook().is_err() {
+            return;
+        }
+        let changes = now.changed_since(&self.kept);
+        self.kept = now;
+        self.submit(Edit::Set(changes), context);
     }
 
     pub(crate) fn go_to_step(&mut self, step: first_run::Step, context: &mut Context<'_, Self>) {

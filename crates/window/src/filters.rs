@@ -34,6 +34,18 @@ pub(crate) enum Field {
 }
 
 impl Field {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Country => "country",
+            Self::Network => "network",
+            Self::Type => "type",
+            Self::Version => "version",
+            Self::Port => "port",
+            Self::List => "list",
+            Self::Seen => "seen",
+        }
+    }
+
     pub(crate) fn values(
         self,
         sighting: &Sighting,
@@ -112,6 +124,10 @@ impl Filters {
 
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+
+    pub(crate) fn chosen(&self, field: Field) -> impl Iterator<Item = &String> {
+        self.0.get(&field).into_iter().flatten()
     }
 
     fn count(&self, field: Field) -> usize {

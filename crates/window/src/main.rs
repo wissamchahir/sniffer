@@ -25,6 +25,7 @@ mod panel;
 mod parts;
 mod peers;
 mod picker;
+mod resume;
 mod saved;
 mod search;
 mod selection;

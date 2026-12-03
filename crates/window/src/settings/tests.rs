@@ -184,6 +184,7 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
         BTreeMap::from([
             (word("colorway-dark"), word("ember")),
             (word("first-run"), word("seen")),
+            (word("settings-page"), word("appearance")),
             (word("theme"), word("dark"))
         ])
     );
@@ -526,7 +527,8 @@ fn stronger_rules_draws_every_rule_in_the_strong_color_and_stays(app: &mut TestA
         window_words(&shell, window),
         BTreeMap::from([
             (word("first-run"), word("seen")),
-            (word("rules"), word("stronger"))
+            (word("rules"), word("stronger")),
+            (word("settings-page"), word("interface"))
         ])
     );
 }
@@ -582,6 +584,7 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
         BTreeMap::from([
             (word("animation"), word("snappy")),
             (word("first-run"), word("seen")),
+            (word("settings-page"), word("interface")),
             (word("sidebar"), word("shown"))
         ]),
         "the choice stays for when the system animates again"
@@ -644,7 +647,8 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
         window_words(&shell, window),
         BTreeMap::from([
             (word("first-run"), word("seen")),
-            (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
+            (word("font-interface"), word("4a6574427261696e73204d6f6e6f")),
+            (word("settings-page"), word("appearance"))
         ])
     );
     let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
@@ -674,7 +678,8 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
         BTreeMap::from([
             (word("first-run"), word("seen")),
             (word("font-figures"), word("4e6f205375636820466f6e74")),
-            (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
+            (word("font-interface"), word("4a6574427261696e73204d6f6e6f")),
+            (word("settings-page"), word("appearance"))
         ]),
         "a missing font stays chosen for when it's installed again"
     );
@@ -730,6 +735,7 @@ fn the_title_bar_shows_always_on_hover_or_only_when_revealed_and_stays(app: &mut
         window_words(&shell, window),
         BTreeMap::from([
             (word("first-run"), word("seen")),
+            (word("settings-page"), word("interface")),
             (word("title-bar"), word("hidden"))
         ])
     );

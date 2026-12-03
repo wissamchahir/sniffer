@@ -66,6 +66,24 @@ pub(crate) enum Category {
 }
 
 impl Category {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Interface => "interface",
+            Self::Layout => "layout",
+            Self::Table => "table",
+            Self::Capture => "capture",
+            Self::Alerts => "alerts",
+            Self::Rules => "rules",
+            Self::Privacy => "privacy",
+            Self::Data => "data",
+            Self::Shortcuts => "shortcuts",
+            Self::Developer => "developer",
+            Self::About => "about",
+        }
+    }
+
     fn icon(self) -> Icon {
         match self {
             Self::General => Icon::Gear,

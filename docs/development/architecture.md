@@ -279,6 +279,11 @@ The line target saves when you press Enter or leave its field, and Sniffer says 
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
 The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
+The page, the selected list, the table's sort, the pinned columns, the filters and the Settings page are kept too, in `crates/window/src/resume.rs`.
+After each change the window compares them with what it last saved and writes only the words that changed, so no control has to save them itself.
+Settings isn't kept as the page, so the window reopens on the page Settings returns to, and Settings opens on General until you choose another page.
+A word the window can't show, such as a list that no longer exists or a sort on a hidden column, falls back to its default.
+A filter keeps each value as its UTF-8 bytes in hexadecimal, joined by hyphens, and `all` means no filter on that field.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 First run, in `crates/window/src/first_run.rs`, covers the window with one page per step: Welcome, Capture, Console, Appearance, Import and Finish.
 It shows when the window opens with a notebook and the `first-run` window word isn't `seen`, so a replay never shows it.
