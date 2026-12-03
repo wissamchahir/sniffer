@@ -36,6 +36,7 @@ const ROW_HEIGHT: f32 = 32.0;
 const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
+pub(crate) const WINDOW_CONTEXT: &str = "window";
 const ROWS_SHOWN: u16 = 12;
 const LARGER_WITH_SHIFT: &str = if cfg!(target_os = "macos") {
     "cmd-shift-="
@@ -366,7 +367,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::Filter), FilterPeers, None),
         KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
         KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
-        KeyBinding::new(binding(Keys::Copy), CopyAddress, None),
+        KeyBinding::new(binding(Keys::Copy), CopyAddress, Some(WINDOW_CONTEXT)),
         KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
         KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
         KeyBinding::new(binding(Keys::Zoom), ZoomTable, None),

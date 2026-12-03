@@ -3155,6 +3155,7 @@ impl Render for Shell {
             ),
         });
         div()
+            .key_context(palette::WINDOW_CONTEXT)
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
             .on_action(

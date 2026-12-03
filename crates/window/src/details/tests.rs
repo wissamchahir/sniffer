@@ -14,6 +14,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::details::Fact;
 use crate::engine::Engine;
+use crate::palette::{Keys, System};
 use crate::shell::Shell;
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
@@ -213,6 +214,25 @@ fn the_more_button_opens_the_row_menu_for_the_shown_peer(app: &mut TestAppContex
         shell.read_with(window, |view, _| view.selected()),
         Some(RESOLVER)
     );
+}
+
+#[gpui::test]
+fn the_copy_keys_copy_the_selected_row_but_text_in_a_field(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    window.simulate_keystrokes(Keys::Copy.binding(System::CURRENT));
+    window.run_until_parked();
+    assert_eq!(copied(window).as_deref(), Some("8.8.8.8"));
+    click(window, "Field Label");
+    window.simulate_input("Rival");
+    window.simulate_keystrokes(match System::CURRENT {
+        System::Mac => "cmd-a",
+        System::Windows => "ctrl-a",
+    });
+    window.simulate_keystrokes(Keys::Copy.binding(System::CURRENT));
+    window.run_until_parked();
+    assert_eq!(copied(window).as_deref(), Some("Rival"));
 }
 
 #[gpui::test]
