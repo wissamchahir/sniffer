@@ -72,6 +72,23 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     assert!(found(all, Category::Data, "zzz").is_empty());
 }
 
+#[test]
+fn a_search_finds_a_setting_by_its_synonyms_or_an_old_name() {
+    let all = entries(&Facts::default());
+    let names = |query: &str| -> Vec<String> {
+        found(all.clone(), Category::Data, query)
+            .into_iter()
+            .map(|entry| entry.name.to_string())
+            .collect()
+    };
+    assert_eq!(names("night"), ["Theme"]);
+    assert_eq!(names("accent"), ["Color"]);
+    assert_eq!(names("whois"), ["Look up peers"]);
+    assert_eq!(names("STREAMING"), ["Hide addresses"]);
+    assert_eq!(names("packet loss"), ["Line loss"]);
+    assert_eq!(names("density"), ["Rows"]);
+}
+
 #[gpui::test]
 fn settings_open_on_appearance_and_go_back_to_the_peers(app: &mut TestAppContext) {
     let scratch = Scratch::new();
@@ -306,6 +323,12 @@ fn searching_settings_shows_matches_from_every_category_or_says_none_match(
     assert!(is_drawn(window, "Setting City"));
     assert!(is_drawn(window, "Setting Region"));
     assert!(!is_drawn(window, "Setting Theme"));
+    type_into(window, "Field Search settings", "night");
+    assert!(is_drawn(window, "Setting Theme"));
+    assert!(
+        !is_drawn(window, "night"),
+        "a synonym matches but never shows"
+    );
     type_into(window, "Field Search settings", "zzz");
     assert!(is_drawn(window, "No settings match."));
     click(window, "Alerts");

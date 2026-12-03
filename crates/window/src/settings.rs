@@ -60,6 +60,55 @@ impl Category {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    Theme,
+    Color,
+    Sidebar,
+    Details,
+    Charts,
+    ResetLayout,
+    Rows,
+    Columns,
+    Sources,
+    Addresses,
+    Place(PlaceColumn),
+    Source,
+    Lookups,
+    Mirroring,
+    Npcap,
+    Access,
+    LineTarget,
+    Alert(AlertKind),
+    Rule(RuleId),
+    Import,
+    Export,
+    ExportTable(Format),
+    Shortcut(usize),
+}
+
+impl Key {
+    pub(crate) fn category(self) -> Category {
+        match self {
+            Self::Theme | Self::Color => Category::Appearance,
+            Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
+            Self::Rows | Self::Columns | Self::Sources | Self::Addresses | Self::Place(_) => {
+                Category::Table
+            }
+            Self::Source
+            | Self::Lookups
+            | Self::Mirroring
+            | Self::Npcap
+            | Self::Access
+            | Self::LineTarget => Category::Capture,
+            Self::Alert(_) => Category::Alerts,
+            Self::Rule(_) => Category::Rules,
+            Self::Import | Self::Export | Self::ExportTable(_) => Category::Data,
+            Self::Shortcut(_) => Category::Shortcuts,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Theme(Theme),
@@ -98,7 +147,7 @@ pub(crate) enum Control {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
-    pub(crate) category: Category,
+    pub(crate) key: Key,
     pub(crate) name: SharedString,
     pub(crate) text: SharedString,
     pub(crate) control: Control,
@@ -126,8 +175,8 @@ pub(crate) struct Shown<'shell> {
 }
 
 pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
-    let entry = |category, name: &str, text: &str, control| Entry {
-        category,
+    let entry = |key, name: &str, text: &str, control| Entry {
+        key,
         name: SharedString::from(name.to_owned()),
         text: SharedString::from(text.to_owned()),
         control,
@@ -197,55 +246,55 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         .collect();
     let mut all = vec![
         entry(
-            Category::Appearance,
+            Key::Theme,
             wording::THEME,
             wording::THEME_DOES,
             segments(&theme),
         ),
         entry(
-            Category::Appearance,
+            Key::Color,
             wording::COLOR,
             wording::COLOR_DOES,
             Control::Swatches(swatches),
         ),
         entry(
-            Category::Layout,
+            Key::Sidebar,
             wording::SIDEBAR,
             wording::SIDEBAR_DOES,
             segments(&sidebar),
         ),
         entry(
-            Category::Layout,
+            Key::Details,
             wording::DETAILS,
             wording::DETAILS_DOES,
             segments(&details),
         ),
         entry(
-            Category::Layout,
+            Key::Charts,
             wording::CHARTS,
             wording::CHARTS_DOES,
             segments(&charts),
         ),
         entry(
-            Category::Layout,
+            Key::ResetLayout,
             wording::RESET_LAYOUT,
             wording::RESET_LAYOUT_DOES,
             Control::Button(wording::RESET, Change::ResetLayout),
         ),
         entry(
-            Category::Table,
+            Key::Rows,
             wording::ROWS,
             wording::ROWS_DOES,
             segments(&rows),
         ),
         entry(
-            Category::Table,
+            Key::Columns,
             wording::COLUMNS,
             wording::COLUMNS_DOES,
             Control::Button(wording::CHOOSE, Change::ChooseColumns),
         ),
         entry(
-            Category::Table,
+            Key::Sources,
             wording::SHOW_SOURCES,
             wording::SHOW_SOURCES_DOES,
             Control::Switch(
@@ -254,7 +303,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             ),
         ),
         entry(
-            Category::Table,
+            Key::Addresses,
             wording::HIDE_ADDRESSES,
             wording::HIDE_ADDRESSES_DOES,
             Control::Switch(
@@ -266,7 +315,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {
         let is_shown = facts.places.is_shown(column);
         entry(
-            Category::Table,
+            Key::Place(column),
             wording::place_column(column),
             wording::place_column_does(column),
             Control::Switch(is_shown, Change::Place(column, !is_shown)),
@@ -282,13 +331,13 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     let (access_value, access_text) = wording::capture_access(facts.npcap);
     all.extend([
         entry(
-            Category::Capture,
+            Key::Source,
             wording::ADAPTER_AND_DEVICE,
             wording::ADAPTER_AND_DEVICE_DOES,
             Control::Button(wording::CHOOSE, Change::ChooseSource),
         ),
         entry(
-            Category::Capture,
+            Key::Lookups,
             wording::LOOK_UP_PEERS,
             wording::LOOK_UP_PEERS_DOES,
             Control::Switch(
@@ -297,25 +346,25 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             ),
         ),
         entry(
-            Category::Capture,
+            Key::Mirroring,
             wording::MIRRORING,
             wording::MIRRORING_DOES,
             Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
         ),
         entry(
-            Category::Capture,
+            Key::Npcap,
             wording::NPCAP_VERSION,
             &npcap_text,
             Control::Value(npcap_value),
         ),
         entry(
-            Category::Capture,
+            Key::Access,
             wording::CAPTURE_ACCESS,
             access_text,
             Control::Value(access_value.to_owned()),
         ),
         entry(
-            Category::Capture,
+            Key::LineTarget,
             wording::LINE_TARGET,
             wording::LINE_TARGET_DOES,
             Control::LineTarget,
@@ -324,7 +373,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     all.extend(AlertKind::VARIANTS.iter().map(|&kind| {
         let is_on = facts.alerts.is_enabled(kind);
         entry(
-            Category::Alerts,
+            Key::Alert(kind),
             wording::alert(kind),
             &wording::alert_does(kind),
             Control::Switch(is_on, Change::Alert(kind, !is_on)),
@@ -332,7 +381,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     }));
     all.extend(facts.rules.iter().map(|rule| {
         entry(
-            Category::Rules,
+            Key::Rule(rule.id),
             &wording::rule_target(&rule.target, choices.addresses),
             &wording::rule_number(rule.id),
             Control::Rule(rule.clone()),
@@ -340,13 +389,13 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     }));
     all.extend([
         entry(
-            Category::Data,
+            Key::Import,
             wording::IMPORT_TITLE,
             wording::IMPORT_DOES,
             Control::Button(wording::IMPORT, Change::Import),
         ),
         entry(
-            Category::Data,
+            Key::Export,
             wording::EXPORT_TITLE,
             wording::EXPORT_DOES,
             Control::Button(wording::EXPORT, Change::Export),
@@ -354,7 +403,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     ]);
     all.extend([Format::Csv, Format::Json].map(|format| {
         entry(
-            Category::Data,
+            Key::ExportTable(format),
             wording::export_table(format),
             wording::EXPORT_TABLE_DOES,
             Control::Button(wording::EXPORT, Change::ExportTable(format)),
@@ -364,7 +413,10 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         facts
             .shortcuts
             .iter()
-            .map(|(name, keys)| entry(Category::Shortcuts, name, "", Control::Value(keys.clone()))),
+            .enumerate()
+            .map(|(place, (name, keys))| {
+                entry(Key::Shortcut(place), name, "", Control::Value(keys.clone()))
+            }),
     );
     all
 }
@@ -375,13 +427,14 @@ pub(crate) fn found(entries: Vec<Entry>, category: Category, query: &str) -> Vec
         .into_iter()
         .filter(|entry| {
             if words.is_empty() {
-                return entry.category == category;
+                return entry.key.category() == category;
             }
             let text = format!(
-                "{} {} {}",
-                wording::category(entry.category),
+                "{} {} {} {}",
+                wording::category(entry.key.category()),
                 entry.name,
-                entry.text
+                entry.text,
+                wording::synonyms(entry.key).join(" ")
             )
             .to_lowercase();
             words.iter().all(|word| text.contains(word.as_str()))

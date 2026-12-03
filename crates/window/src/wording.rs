@@ -9,7 +9,7 @@ use crate::palette::Command;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
-use crate::settings::Category;
+use crate::settings::{Category, Key};
 use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Format, Outcome, Unread};
@@ -810,6 +810,72 @@ pub(crate) fn category(category: Category) -> &'static str {
         Category::Rules => "Hide rules",
         Category::Data => "Data",
         Category::Shortcuts => "Shortcuts",
+    }
+}
+
+pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
+    match key {
+        Key::Theme => &[
+            "appearance",
+            "color scheme",
+            "dark mode",
+            "light mode",
+            "night",
+            "system",
+            "auto",
+        ],
+        Key::Color => &["accent", "colour", "colorway", "highlight", "tint"],
+        Key::Sidebar => &["navigation", "sessions", "pages", "panel"],
+        Key::Details => &["inspector", "pane", "right", "below", "bottom", "info"],
+        Key::Charts => &["graphs", "packets", "players", "ping", "plots"],
+        Key::ResetLayout => &["restore", "defaults", "default layout"],
+        Key::Rows => &["density", "compact", "comfortable", "row height", "spacing"],
+        Key::Columns => &["fields", "reorder", "width", "show columns", "hide columns"],
+        Key::Sources => &["provenance", "origin", "attribution", "where from"],
+        Key::Addresses => &["ip", "mask", "blur", "privacy", "streaming", "screen share"],
+        Key::Place(PlaceColumn::City) => &["location", "geolocation", "town", "db-ip"],
+        Key::Place(PlaceColumn::Region) => &["location", "state", "province", "db-ip"],
+        Key::Place(PlaceColumn::Zone) => &["timezone", "local time", "clock", "db-ip"],
+        Key::Source => &[
+            "network",
+            "interface",
+            "nic",
+            "ethernet",
+            "wi-fi",
+            "console",
+            "device",
+        ],
+        Key::Lookups => &[
+            "rdap",
+            "whois",
+            "reverse dns",
+            "hostname",
+            "isp",
+            "network owner",
+            "privacy",
+        ],
+        Key::Mirroring => &["span", "switch", "mirror port", "monitor port"],
+        Key::Npcap => &["driver", "pcap", "winpcap", "version"],
+        Key::Access => &["administrator", "admin", "permissions", "rights", "uac"],
+        Key::LineTarget => &["ping target", "latency", "line", "connection quality"],
+        Key::Alert(AlertKind::NewPeer) => &["notification", "notify", "new player", "join"],
+        Key::Alert(AlertKind::ListedPeer) => &["notification", "notify", "friend", "joined"],
+        Key::Alert(AlertKind::ListedRejoin) => &[
+            "notification",
+            "notify",
+            "rejoin",
+            "reconnect",
+            "comes back",
+        ],
+        Key::Alert(AlertKind::NewDevice) => &["notification", "notify", "network", "arp"],
+        Key::Alert(AlertKind::LineLoss) => {
+            &["notification", "notify", "packet loss", "lag", "disconnect"]
+        }
+        Key::Rule(_) => &["hide rule", "ignore"],
+        Key::Import => &["restore", "backup", "json", "notebook", "file"],
+        Key::Export => &["backup", "json", "notebook", "file", "save"],
+        Key::ExportTable(_) => &["csv", "json", "spreadsheet", "save", "file"],
+        Key::Shortcut(_) => &["keys", "keyboard", "hotkey", "binding"],
     }
 }
 
