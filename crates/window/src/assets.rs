@@ -42,6 +42,7 @@ pub(crate) enum Icon {
     WindowRestore,
     Plus,
     Sidebar,
+    Play,
 }
 
 impl Icon {
@@ -89,6 +90,7 @@ impl Icon {
             Self::WindowRestore => "icons/window-restore.svg",
             Self::Plus => "icons/solid/plus.svg",
             Self::Sidebar => "icons/solid/sidebar.svg",
+            Self::Play => "icons/solid/play.svg",
         }
     }
 
@@ -128,6 +130,7 @@ impl Icon {
             Self::WindowRestore => include_bytes!("../assets/icons/window-restore.svg"),
             Self::Plus => include_bytes!("../assets/icons/solid/plus.svg"),
             Self::Sidebar => include_bytes!("../assets/icons/solid/sidebar.svg"),
+            Self::Play => include_bytes!("../assets/icons/solid/play.svg"),
         }
     }
 }

@@ -7,7 +7,7 @@ use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::storage::{Edit, ListName, NonEmptyText};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
 use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 pub(crate) fn engine(capture: TestCapture) -> Engine {
     Engine::running(
@@ -150,4 +150,16 @@ fn the_window_opens_at_1440_by_900(app: &mut TestAppContext) {
         .update_window(windows[0], |_, window, _| window.viewport_size())
         .expect("the window is there");
     assert_eq!(viewport, size(px(1440.0), px(900.0)));
+}
+
+#[gpui::test]
+fn start_is_the_solid_main_button_until_the_capture_runs(app: &mut TestAppContext) {
+    let address = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = open_on(app, engine(hearing(&[address])));
+    assert!(is_drawn(window, "Mark Start"), "Start shows its play mark");
+    click(window, "Start");
+    assert!(
+        !is_drawn(window, "Mark Start"),
+        "a running capture offers no Start"
+    );
 }

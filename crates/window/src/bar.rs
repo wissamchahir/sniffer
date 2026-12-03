@@ -8,7 +8,7 @@ use crate::settings::Change;
 use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Context, Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, ElementId, FontWeight, MouseButton, Role, Stateful, div, prelude::*, px};
 use gpui_component::TitleBar;
 use sniffer_engine::capturing::Snapshot;
 use strum::VariantArray as _;
@@ -44,7 +44,7 @@ pub(crate) fn bar(
         .iter()
         .copied()
         .filter(|control| control.is_offered(capture))
-        .map(|control| button(control, capture, tokens, context));
+        .map(|control| button(control, capture, (tokens, icon_side), context));
     title_bar.child(
         div()
             .flex()
@@ -70,11 +70,17 @@ pub(crate) fn bar(
 fn button(
     control: Control,
     capture: &Snapshot,
-    tokens: Tokens,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let name = wording::control(control);
     let can_act = control.can_act(capture);
+    let is_main = can_act && control == Control::Start;
+    let play = is_main.then(|| {
+        Icon::Play
+            .draw(tokens.on_solid, icon_side)
+            .debug_selector(|| format!("Mark {name}"))
+    });
     div()
         .id(ElementId::Name(name.into()))
         .debug_selector(|| name.to_owned())
@@ -90,18 +96,32 @@ fn button(
         .border_color(tokens.rule)
         .bg(tokens.background)
         .when(!can_act, |disabled| disabled.text_color(tokens.faint))
+        .when(is_main, |main| {
+            main.gap(px(tokens::FACT_INSET))
+                .border_color(tokens.solid)
+                .bg(tokens.solid)
+                .text_color(tokens.on_solid)
+                .font_weight(FontWeight::MEDIUM)
+        })
         .when_some(Command::Capture(control).keys(), |keyed, keys| {
             keyed.tooltip(parts::tooltip(name, keys, tokens))
         })
         .when(can_act, |enabled| {
             enabled
                 .cursor_pointer()
-                .hover(move |style| style.bg(tokens.hover))
+                .hover(move |style| {
+                    if is_main {
+                        style.opacity(tokens::SOLID_HOVER_OPACITY)
+                    } else {
+                        style.bg(tokens.hover)
+                    }
+                })
                 .on_click(context.listener(move |shell, _, _, shell_context| {
                     shell.act(control, shell_context);
                 }))
         })
         .focus_visible(move |style| style.bg(tokens.selected))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .children(play)
         .child(name)
 }
