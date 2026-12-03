@@ -391,10 +391,7 @@ impl Shell {
     }
 
     fn find(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        if matches!(
-            self.place,
-            Place::History | Place::Devices | Place::Settings
-        ) {
+        if matches!(self.place, Place::Devices | Place::Settings) {
             self.place = Place::Everyone;
         }
         self.overlay = None;

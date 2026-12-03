@@ -111,7 +111,9 @@ fn history_searches_its_peers_and_opens_one_after_the_capture_moved_on(app: &mut
     });
     refresh(&shell, window);
     click(window, "History");
-    search(window, "resolver");
+    window.simulate_keystrokes("cmd-f");
+    window.simulate_input("resolver");
+    window.run_until_parked();
     assert!(is_drawn(window, "History 9.9.9.9: Resolver, 2 sniffs"));
     assert!(!is_drawn(
         window,

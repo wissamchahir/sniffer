@@ -175,7 +175,7 @@ fn arrows_move_the_selection_and_escape_closes_the_details(app: &mut TestAppCont
 fn the_find_shortcut_types_into_the_search_box(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
-    click(window, "History");
+    click(window, "Devices");
     press(window, Keys::Find);
     window.simulate_input("9.9.9");
     window.run_until_parked();
