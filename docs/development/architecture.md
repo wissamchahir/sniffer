@@ -137,6 +137,7 @@ Enter on its Create list row makes an empty list.
 Add to list, in the row menu and in the palette while a peer is selected, asks in the palette with a tick beside each list that holds every selected peer.
 Return ticks or unticks a list, and typing a name no list has offers a new list with that name.
 Command Return or Ctrl Enter adds the selected peers to each ticked list and removes them from each list that started ticked and is now unticked.
+It saves these changes through `Sniffer::edit_together`, so one Undo reverses all of them.
 A list that holds only some of the selected peers starts unticked and stays as it is unless you tick it.
 Dragging a row from the table or a saved list onto a list in the sidebar adds the selected peers when the row is selected, and only that row's peer otherwise.
 The dragged rows show how many people they carry, and Escape cancels the drag so that letting go adds nobody.

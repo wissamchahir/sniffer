@@ -728,23 +728,25 @@ impl Shell {
         for typed in &picked.typed {
             ticked.push(ListName::parse(typed).map_err(|error| wording::edit_error(&error))?);
         }
-        for list in held.iter().filter(|list| !ticked.contains(list)) {
-            self.submit(
-                Edit::RemoveFromList {
-                    list: list.clone(),
-                    peers: peers.clone(),
-                },
-                context,
-            );
-        }
-        for list in ticked.into_iter().filter(|list| !held.contains(list)) {
-            self.submit(
-                Edit::AddToList {
-                    list,
-                    peers: peers.clone(),
-                },
-                context,
-            );
+        let removals = held
+            .iter()
+            .filter(|list| !ticked.contains(list))
+            .map(|list| Edit::RemoveFromList {
+                list: list.clone(),
+                peers: peers.clone(),
+            });
+        let additions = ticked
+            .iter()
+            .filter(|list| !held.contains(list))
+            .map(|list| Edit::AddToList {
+                list: list.clone(),
+                peers: peers.clone(),
+            });
+        let edits: Vec<Edit> = removals.chain(additions).collect();
+        if !edits.is_empty()
+            && let Some(pending) = self.engine.edit_together(edits)
+        {
+            Self::answer(pending, context);
         }
         Ok(())
     }

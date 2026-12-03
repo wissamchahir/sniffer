@@ -319,6 +319,13 @@ impl Engine {
         }
     }
 
+    pub(crate) fn edit_together(&self, edits: Vec<Edit>) -> Option<Pending<()>> {
+        match self {
+            Self::Running(running) => Some(running.sniffer.edit_together(edits)),
+            Self::Unstarted(_) | Self::Stopped => None,
+        }
+    }
+
     pub(crate) fn undo(&self) -> Option<Pending<()>> {
         match self {
             Self::Running(running) => Some(running.sniffer.undo()),

@@ -551,6 +551,33 @@ fn undo(shell: &Entity<Shell>, window: &mut VisualTestContext) {
 }
 
 #[gpui::test]
+fn undo_reverses_add_to_list_for_every_ticked_list_at_once(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(&shell, window, vec![listed(CREW, "Friends")]);
+    click(window, RESOLVER_ROW);
+    add_to_list_from_the_palette(window);
+    window.simulate_keystrokes("enter");
+    window.simulate_input("Crew");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Save lists 2 ticked"));
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Friends", "Crew"]);
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([CREW, RESOLVER])
+    );
+    undo(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Friends"]);
+    assert!(!is_drawn(window, "Sidebar Crew amber"));
+    assert_eq!(on_list(&shell, window, "Friends"), BTreeSet::from([CREW]));
+}
+
+#[gpui::test]
 fn undo_takes_dropped_rows_back_off_the_list(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
