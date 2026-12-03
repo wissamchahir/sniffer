@@ -266,6 +266,7 @@ impl ShownSession {
             last_seen: _,
             last_rejoin: _,
             stayed,
+            stay_started: _,
         } = *session;
         Self {
             kind,

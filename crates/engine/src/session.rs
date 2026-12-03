@@ -84,15 +84,17 @@ pub enum Stay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
     pub first_packet: SystemTime,
+    pub first_second: Second,
     pub last_packet: SystemTime,
     pub sent: Traffic,
     pub received: Traffic,
 }
 
 impl Join {
-    fn starting(datagram: &Datagram) -> Self {
+    fn starting(datagram: &Datagram, now: Duration) -> Self {
         Self {
             first_packet: datagram.time,
+            first_second: Second::of(now),
             last_packet: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
@@ -246,7 +248,7 @@ impl Track {
             longest_wait: 0,
             stream: Stream::starting(now, datagram.direction, false),
             presence: Presence::Joined,
-            latest: Join::starting(datagram),
+            latest: Join::starting(datagram, now),
             earlier: Vec::new(),
             returning: None,
         }
@@ -282,13 +284,13 @@ impl Track {
             return Stay::Outside;
         }
         if self.presence.is_left() {
-            return self.returned(datagram);
+            return self.returned(datagram, now);
         }
         self.latest.hear(datagram);
         Stay::Kept
     }
 
-    fn returned(&mut self, datagram: &Datagram) -> Stay {
+    fn returned(&mut self, datagram: &Datagram, now: Duration) -> Stay {
         let heard = self
             .returning
             .map_or(Heard::Only(datagram.direction), |returning| {
@@ -299,7 +301,7 @@ impl Track {
             return Stay::Outside;
         }
         self.returning = None;
-        let ended = mem::replace(&mut self.latest, Join::starting(datagram));
+        let ended = mem::replace(&mut self.latest, Join::starting(datagram, now));
         self.earlier.push(ended);
         self.latest.hear(datagram);
         self.presence = Presence::Joined;

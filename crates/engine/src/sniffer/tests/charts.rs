@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::capture::Observation;
 use crate::capturing::{PauseAnswer, ResumeAnswer};
-use crate::charts::{PEER_SECONDS, Packets, Second, Until};
+use crate::charts::{PEER_SECONDS, Packets, Second, Shown, Until};
 use crate::datagram::Datagram;
 use crate::recording::{self, Entry};
 use crate::service::Waited;
@@ -102,18 +102,19 @@ fn charts_every_kept_packet_and_the_players_of_a_replay() {
     assert_eq!(peer, charts.packets);
     let busiest = peer.values.iter().map(|second| second.received).max();
     let unknown = IpAddr::from(Ipv4Addr::new(192, 0, 2, 1));
+    let whole = Shown {
+        since: Second::default(),
+        until: Until::LastPacket,
+    };
     assert_eq!(
         Some(sniffer.busiest_received(
-            &[
-                (RECONNECTER.into(), Until::LastPacket),
-                (unknown, Until::LastPacket)
-            ],
+            &[(RECONNECTER.into(), whole), (unknown, whole)],
             PEER_SECONDS
         )),
         busiest
     );
     assert_eq!(
-        sniffer.busiest_received(&[(unknown, Until::LastPacket)], PEER_SECONDS),
+        sniffer.busiest_received(&[(unknown, whole)], PEER_SECONDS),
         0
     );
     let players = charts.players.expect("the session counts players");
@@ -128,6 +129,50 @@ fn charts_every_kept_packet_and_the_players_of_a_replay() {
     assert_eq!(
         sniffer.peer_seconds(Ipv4Addr::new(192, 0, 2, 1).into()),
         None
+    );
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn starts_a_returning_peer_s_stay_at_the_capture_second_of_its_return() {
+    let scratch = Scratch::new();
+    let clock = ManualClock::default();
+    let (sniffer, _) = replayed(
+        TestEngine::default()
+            .on(&clock)
+            .keeping(&scratch)
+            .with_session(
+                Numbers::read(REPORT).expect("the report reads"),
+                EveryAddressUnlisted,
+            ),
+    );
+    let session = sniffer
+        .sightings()
+        .rows
+        .iter()
+        .find(|row| row.address == IpAddr::from(RECONNECTER))
+        .and_then(|row| row.session)
+        .expect("the session knows the peer");
+    assert_eq!(session.rejoins, 1);
+    assert_eq!(session.stay_started, Second(66));
+    let seconds = sniffer
+        .peer_seconds(RECONNECTER.into())
+        .expect("the peer has seconds");
+    let stay = seconds.clone().since(session.stay_started);
+    assert_eq!(stay.first(), Some(Second(66)));
+    assert_eq!(stay.last, Second(67));
+    assert_eq!(
+        stay.values.as_slice(),
+        seconds.values.get(66..).unwrap_or_default()
+    );
+    let busiest_of_stay = stay.values.iter().map(|second| second.received).max();
+    let shown = Shown {
+        since: session.stay_started,
+        until: Until::LastPacket,
+    };
+    assert_eq!(
+        Some(sniffer.busiest_received(&[(RECONNECTER.into(), shown)], PEER_SECONDS)),
+        busiest_of_stay
     );
     assert_eq!(sniffer.stop(), Ok(()));
 }

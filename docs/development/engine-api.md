@@ -116,8 +116,12 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - `HopTrail` is live only and never stored in history.
 - Each peer keeps its packets received and sent in each second of capture time for its latest `charts::PEER_SECONDS`, and `Sniffer::peer_seconds` reads them as a `Timeline`.
 - A peer's seconds move only when it sends or receives, so a peer who left keeps them as they were, and a return adds the quiet seconds between, up to the limit.
+- `SessionSighting::stay_started` is the second of capture time when the peer's present stay began, or its last stay for a peer who left.
+  The session's clock runs on the same packet times and resumes as the capture's, so this second matches the peer's seconds.
+- `Timeline::since` drops the seconds before a stay, so a peer who returns starts a new chart.
 - `Sniffer::busiest_received` gives the most packets any of the given peers received in one second of the span its chart shows.
-  That span ends at the second `Until::Now` names, or at the peer's last packet with `Until::LastPacket`, so the rows share one scale without the window reading every peer.
+  That span starts no earlier than `Shown::since`, and ends at the second `Until::Now` names or at the peer's last packet with `Until::LastPacket`.
+  The rows then share one scale without the window reading every peer.
 
 ## Charts
 

@@ -421,6 +421,12 @@ pub(crate) struct Chart {
     pub(crate) label: String,
 }
 
+pub(crate) fn stay_started(sighting: &Sighting) -> Second {
+    sighting
+        .session
+        .map_or_else(Second::default, |session| session.stay_started)
+}
+
 pub(crate) fn peer_chart(
     chart: Chart,
     (tokens, inks): (Tokens, Inks),

@@ -1,4 +1,4 @@
-use super::{PEER_SECONDS, Packets, SESSION_SECONDS, Second, Series, Timeline, Until};
+use super::{PEER_SECONDS, Packets, SESSION_SECONDS, Second, Series, Shown, Timeline, Until};
 use crate::datagram::Direction;
 use crate::testing;
 
@@ -6,6 +6,13 @@ type Short = Series<Packets, 4>;
 
 fn packets(received: u32, sent: u32) -> Packets {
     Packets { received, sent }
+}
+
+fn every_second(until: Until) -> Shown {
+    Shown {
+        since: Second::default(),
+        until,
+    }
 }
 
 fn count(series: &mut Short, second: u64, direction: Direction) {
@@ -136,10 +143,64 @@ fn finds_the_busiest_received_second_in_the_span_a_chart_shows() {
     for _ in 0_u32..9 {
         count(&mut series, 12, Direction::Sent);
     }
-    assert_eq!(series.busiest_received(Until::LastPacket, 4), 5);
-    assert_eq!(series.busiest_received(Until::LastPacket, 3), 3);
-    assert_eq!(series.busiest_received(Until::Now(Second(14)), 4), 3);
-    assert_eq!(series.busiest_received(Until::Now(Second(40)), 4), 0);
-    assert_eq!(series.busiest_received(Until::Now(Second(12)), 4), 5);
-    assert_eq!(Short::default().busiest_received(Until::LastPacket, 4), 0);
+    assert_eq!(
+        series.busiest_received(every_second(Until::LastPacket), 4),
+        5
+    );
+    assert_eq!(
+        series.busiest_received(every_second(Until::LastPacket), 3),
+        3
+    );
+    assert_eq!(
+        series.busiest_received(every_second(Until::Now(Second(14))), 4),
+        3
+    );
+    assert_eq!(
+        series.busiest_received(every_second(Until::Now(Second(40))), 4),
+        0
+    );
+    assert_eq!(
+        series.busiest_received(every_second(Until::Now(Second(12))), 4),
+        5
+    );
+    assert_eq!(
+        Short::default().busiest_received(every_second(Until::LastPacket), 4),
+        0
+    );
+}
+
+#[test]
+fn leaves_the_seconds_before_a_stay_out_of_the_busiest_second() {
+    let mut series = Short::default();
+    for (second, received) in [(10_u64, 5_u32), (11, 2), (13, 3)] {
+        for _ in 0_u32..received {
+            count(&mut series, second, Direction::Received);
+        }
+    }
+    let since = |start| Shown {
+        since: Second(start),
+        until: Until::LastPacket,
+    };
+    assert_eq!(series.busiest_received(since(11), 4), 3);
+    assert_eq!(series.busiest_received(since(13), 4), 3);
+    assert_eq!(series.busiest_received(since(14), 4), 0);
+}
+
+#[test]
+fn keeps_only_the_seconds_of_a_stay() {
+    let timeline = Timeline {
+        last: Second(13),
+        values: vec![packets(5, 1), packets(2, 0), packets(0, 0), packets(3, 4)],
+    };
+    assert_eq!(timeline.clone().since(Second(0)), timeline);
+    assert_eq!(
+        timeline.clone().since(Second(12)),
+        Timeline {
+            last: Second(13),
+            values: vec![packets(0, 0), packets(3, 4)],
+        }
+    );
+    let later = timeline.since(Second(20));
+    assert_eq!(later.values, Vec::new());
+    assert_eq!(later.first(), None);
 }

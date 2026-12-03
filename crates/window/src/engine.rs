@@ -4,7 +4,7 @@ use sniffer_engine::alerts::Alert;
 use sniffer_engine::arp;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Snapshot};
-use sniffer_engine::charts::{Charts, Second, Until};
+use sniffer_engine::charts::{Charts, Second, Shown};
 use sniffer_engine::hiding::{HideError, Outcome, Target};
 use sniffer_engine::line::Quality;
 use sniffer_engine::recording::{Entry, entries};
@@ -498,15 +498,18 @@ fn replay(path: &Path) -> Result<Replay, Unstarted> {
 }
 
 fn busiest(sniffer: &Sniffer, view: &View, now: Second) -> u32 {
-    let rows: Vec<(IpAddr, Until)> = view
+    let rows: Vec<(IpAddr, Shown)> = view
         .sightings
         .rows
         .iter()
         .filter_map(|sighting| {
             let status = Status::of(sighting, &view.sightings);
             let look = Look::of(sighting, status, view.now);
-            look.sets_scale()
-                .then(|| (sighting.address, look.until(now)))
+            let shown = Shown {
+                since: sparkline::stay_started(sighting),
+                until: look.until(now),
+            };
+            look.sets_scale().then_some((sighting.address, shown))
         })
         .collect();
     sniffer.busiest_received(&rows, sparkline::ROW_SECONDS)

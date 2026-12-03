@@ -8,6 +8,7 @@ use super::{
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
+use crate::charts::Second;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::hops::HopTrail;
 use crate::json;
@@ -133,6 +134,7 @@ fn sighting(address: IpAddr) -> Sighting {
             last_seen: at(1_762_527_385),
             last_rejoin: Some(at(1_762_527_300)),
             stayed: Duration::from_secs(90),
+            stay_started: Second::default(),
         }),
         process: None,
         rate_factors: None,
@@ -882,6 +884,7 @@ fn names_a_relay_session() {
         last_seen: at(1_762_527_385),
         last_rejoin: None,
         stayed: Duration::ZERO,
+        stay_started: Second::default(),
     });
     let saved = csv(&with(vec![row]), at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "session_kind"), "relay");

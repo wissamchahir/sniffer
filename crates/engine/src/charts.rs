@@ -52,12 +52,27 @@ impl<T: Copy> Timeline<T> {
         let place = second.0.checked_sub(self.first()?.0)?;
         self.values.get(usize::try_from(place).ok()?).copied()
     }
+
+    #[must_use]
+    pub fn since(mut self, start: Second) -> Self {
+        let before = self.first().map_or(0, |first| {
+            usize::try_from(start.0.saturating_sub(first.0)).unwrap_or(usize::MAX)
+        });
+        self.values.drain(..before.min(self.values.len()));
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Until {
     Now(Second),
     LastPacket,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub since: Second,
+    pub until: Until,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,16 +167,16 @@ impl<T: Copy, const LIMIT: usize> Series<T, LIMIT> {
 }
 
 impl<const LIMIT: usize> Series<Packets, LIMIT> {
-    pub(crate) fn busiest_received(&self, until: Until, seconds: usize) -> u32 {
+    pub(crate) fn busiest_received(&self, shown: Shown, seconds: usize) -> u32 {
         let Some(last) = self.last() else {
             return 0;
         };
-        let end = match until {
+        let end = match shown.until {
             Until::Now(now) => now.max(last),
             Until::LastPacket => last,
         };
         let span = u64::try_from(seconds.saturating_sub(1)).unwrap_or(u64::MAX);
-        let from = end.0.saturating_sub(span);
+        let from = end.0.saturating_sub(span).max(shown.since.0);
         self.values
             .iter()
             .zip(self.first.0..)
