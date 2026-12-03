@@ -20,7 +20,7 @@ use crate::command::tests::reference;
 use crate::testing::{
     self, Opening, Outcome, Scratch, TestCapture, hotspot, run_creating, run_notifying, wi_fi,
 };
-use crate::toast::{Blocker, Notice, Refusal, Step};
+use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
 
 const NONE_ON: &str = "Alert          State  Tells you when\n\
     new-peer       off    a new peer appears\n\

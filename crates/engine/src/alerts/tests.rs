@@ -4,7 +4,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker, switch_of, switch_word,
+    Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker, grouped, switch_of,
+    switch_word,
 };
 use crate::VariantArray as _;
 use crate::capture::Observation;
@@ -679,4 +680,48 @@ fn measurements_names_the_time_away_before_a_rejoin_alert() {
         measurement("Away before a rejoin alert"),
         u64::try_from(SHORTEST_LEAVING_SILENCE.as_millis()).ok()
     );
+}
+
+#[test]
+fn groups_the_alerts_by_kind_in_the_order_the_kinds_come_and_skips_a_kind_with_none() {
+    let lost = |sent, lost| Alert::LineLoss {
+        target: IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+        at: SystemTime::UNIX_EPOCH,
+        lost,
+        sent,
+    };
+    let listed = Alert::ListedPeer {
+        address: IpAddr::V4(FRIEND),
+        lists: vec!["Avoid".to_owned()],
+    };
+    let alerts = [
+        lost(3, 1),
+        Alert::NewPeer {
+            address: IpAddr::V4(GOOGLE),
+        },
+        listed.clone(),
+        Alert::NewPeer {
+            address: IpAddr::V4(FRIEND),
+        },
+        lost(6, 3),
+    ];
+    assert_eq!(
+        grouped(&alerts),
+        [
+            (
+                AlertKind::NewPeer,
+                vec![
+                    &Alert::NewPeer {
+                        address: IpAddr::V4(GOOGLE)
+                    },
+                    &Alert::NewPeer {
+                        address: IpAddr::V4(FRIEND)
+                    }
+                ]
+            ),
+            (AlertKind::ListedPeer, vec![&listed]),
+            (AlertKind::LineLoss, vec![&lost(3, 1), &lost(6, 3)]),
+        ]
+    );
+    assert_eq!(grouped(&[]), []);
 }

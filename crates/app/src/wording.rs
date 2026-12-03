@@ -21,8 +21,8 @@ mod tests;
 mod traceroute;
 
 pub(crate) use alerts::{
-    ALERT_HEADINGS, ALERTS_COMMAND, alert, alert_state, alert_switched, alert_when, notice,
-    notice_refused,
+    ALERT_HEADINGS, ALERTS_COMMAND, alert, alert_state, alert_switched, alert_when, notice_refused,
+    notices,
 };
 pub(crate) use analysis::{lobbies, numbers, owner, report};
 pub(crate) use capture::{

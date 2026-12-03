@@ -200,6 +200,17 @@ impl Tracker {
 }
 
 #[must_use]
+pub fn grouped(alerts: &[Alert]) -> Vec<(AlertKind, Vec<&Alert>)> {
+    AlertKind::VARIANTS
+        .iter()
+        .filter_map(|&kind| {
+            let group: Vec<&Alert> = alerts.iter().filter(|alert| alert.kind() == kind).collect();
+            (!group.is_empty()).then_some((kind, group))
+        })
+        .collect()
+}
+
+#[must_use]
 pub fn switch_of(text: &str) -> Option<bool> {
     let trimmed_text = text.trim();
     if trimmed_text.eq_ignore_ascii_case(ON_WORD) {

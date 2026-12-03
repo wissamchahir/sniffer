@@ -1,4 +1,4 @@
-use sniffer_engine::alerts::{Alert, AlertKind, switch_word};
+use sniffer_engine::alerts::{Alert, AlertKind, grouped, switch_word};
 use sniffer_engine::devices::DeviceChoice;
 
 use super::general::{
@@ -8,7 +8,7 @@ use crate::command::{
     CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, LISTED_REJOIN_FLAG,
     NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
-use crate::toast::{Blocker, Notice, Refusal, Step};
+use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
 
 pub(crate) const ALERTS_COMMAND: CommandText = CommandText {
     usage: "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--listed-rejoin (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]",
@@ -125,6 +125,13 @@ pub(crate) fn alert(alert: &Alert) -> String {
     }
 }
 
+pub(crate) fn notices(alerts: &[Alert]) -> Vec<Notice> {
+    grouped(alerts)
+        .into_iter()
+        .map(|(kind, group)| notice(kind, &group))
+        .collect()
+}
+
 pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
     let count = alerts.len();
     let title = match (kind, count) {
@@ -238,8 +245,8 @@ mod tests {
     use sniffer_engine::alerts::{Alert, AlertKind};
     use sniffer_engine::message::Message;
 
-    use super::{alert, notice, notice_refused};
-    use crate::toast::{Blocker, Notice, Refusal, Step};
+    use super::{alert, notice, notice_refused, notices};
+    use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
 
     const PHONE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 31));
     const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
@@ -302,6 +309,46 @@ mod tests {
         for (given, wording) in cases {
             assert_eq!(alert(&given), wording);
         }
+    }
+
+    #[test]
+    fn makes_one_notice_for_each_kind_of_alert_in_the_order_the_kinds_come() {
+        let google = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+        let friend = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+        let lost = |sent, lost| Alert::LineLoss {
+            target: IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            at: SystemTime::UNIX_EPOCH,
+            lost,
+            sent,
+        };
+        let alerts = [
+            lost(3, 1),
+            Alert::NewPeer { address: google },
+            Alert::ListedPeer {
+                address: friend,
+                lists: vec!["Avoid".to_owned()],
+            },
+            Alert::NewPeer { address: friend },
+            lost(6, 3),
+        ];
+        assert_eq!(
+            notices(&alerts),
+            [
+                Notice {
+                    title: "2 new peers".to_owned(),
+                    body: "8.8.8.8, 203.0.113.7".to_owned(),
+                },
+                Notice {
+                    title: "Listed peer joined".to_owned(),
+                    body: "203.0.113.7 (Avoid)".to_owned(),
+                },
+                Notice {
+                    title: "Your line is losing packets".to_owned(),
+                    body: "An echo to 1.1.1.1 got no answer, 3 of 6 lost.".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(notices(&[]), []);
     }
 
     #[test]

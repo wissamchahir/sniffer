@@ -217,7 +217,7 @@ A command that needs one part opens that part alone, as `StorageOnly` opens the 
 - `watch::Watcher::look` reads a `View` and stamps it with a `Revision` that moves exactly when what the view shows changes, so the program renders a frame once per revision.
 - `Sniffer::check` joins the capture, the adapters, the console's devices and the uplink into findings, and changes nothing.
 - `Sniffer::alerts` joins the rows a front end already read into the alerts since its last call, reads only the alerts you switched on, and sends nothing.
-  The program, not the engine, raises each Windows notification.
+  Each front end words its own notifications and raises them on Windows through `toast::show`, which refuses one that Windows has turned off.
 - `Stored::readable` refuses a notebook that can't be opened in one place for every read, and `NotebookFile::export` reads its own text back as an import would.
 
 ## Games and platforms

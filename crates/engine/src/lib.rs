@@ -64,6 +64,7 @@ pub mod testing;
 pub mod text;
 mod time;
 pub mod times;
+pub mod toast;
 pub mod uplink;
 pub mod watch;
 

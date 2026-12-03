@@ -43,7 +43,6 @@ mod table;
 #[cfg(test)]
 mod testing;
 #[cfg(any(windows, test))]
-mod toast;
 #[cfg(any(windows, test))]
 mod traceroute;
 #[cfg(any(windows, test))]

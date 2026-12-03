@@ -1,7 +1,8 @@
-use std::io;
 use std::iter;
 use std::sync::OnceLock;
 
+use crate::apartment;
+use crate::message::Message;
 use sniffer_bindings::LSTATUS;
 use sniffer_bindings::{ACCESS_MASK, Error, HKEY, HKEY_CURRENT_USER, HSTRING, PCWSTR, w};
 use sniffer_bindings::{ERROR_SUCCESS, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
@@ -10,19 +11,15 @@ use sniffer_bindings::{
 };
 use sniffer_bindings::{RegCloseKey, RegCreateKeyExW, RegSetValueExW};
 use sniffer_bindings::{ToastNotificationManager, XmlDocument};
-use sniffer_engine::apartment;
-use sniffer_engine::message::Message;
 
-use super::{Blocker, Notice, Refusal, Step, toast_xml};
+use super::{APP_ID, APP_NAME, Blocker, Notice, Refusal, Step, xml};
 
-const APP_ID: &str = "rs.sniffer.Sniffer";
-const APP_NAME: &str = "Sniffer";
 const APP_KEY: PCWSTR = w!("Software\\Classes\\AppUserModelId\\rs.sniffer.Sniffer");
 const DISPLAY_NAME: PCWSTR = w!("DisplayName");
 
 static REGISTERED: OnceLock<Result<(), Message>> = OnceLock::new();
 
-pub(crate) fn show(notice: &Notice) -> Result<(), Refusal> {
+pub fn show(notice: &Notice) -> Result<(), Refusal> {
     deliver(notice, |notifier, toast| notifier.Show(toast))
 }
 
@@ -62,7 +59,7 @@ fn notify(
 
 fn toast_of(notice: &Notice) -> Result<ToastNotification, Error> {
     let document = XmlDocument::new()?;
-    document.LoadXml(&HSTRING::from(toast_xml(notice)))?;
+    document.LoadXml(&HSTRING::from(xml(notice)))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetNotificationMirroring(NotificationMirroring::Disabled)?;
     Ok(toast)
@@ -112,9 +109,7 @@ fn registry_status(status: LSTATUS) -> Result<(), Message> {
     if status.0 == ERROR_SUCCESS {
         Ok(())
     } else {
-        Err(Message::new(
-            io::Error::from_raw_os_error(status.0).to_string(),
-        ))
+        Err(Message::Code(status.0))
     }
 }
 
