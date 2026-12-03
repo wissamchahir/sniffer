@@ -1,4 +1,5 @@
 use crate::engine::Engine;
+use crate::palette::{Keys, System};
 use crate::shell::Shell;
 use crate::tests::{
     capturing, click, engine_keeping, is_drawn, label, open_on, refresh, save, search,
@@ -111,7 +112,7 @@ fn history_searches_its_peers_and_opens_one_after_the_capture_moved_on(app: &mut
     });
     refresh(&shell, window);
     click(window, "History");
-    window.simulate_keystrokes("cmd-f");
+    window.simulate_keystrokes(Keys::Find.binding(System::CURRENT));
     window.simulate_input("resolver");
     window.run_until_parked();
     assert!(is_drawn(window, "History 9.9.9.9: Resolver, 2 sniffs"));
