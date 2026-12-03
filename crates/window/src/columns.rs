@@ -1,6 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::{Resize, Toward};
-use crate::menu::{Effect, Entry, Listing, Part, Room};
+use crate::menu::{Effect, Entry, Listing, Part, Room, Stop};
 use crate::palette::Command;
 use crate::parts;
 use crate::peers::Column;
@@ -23,6 +23,23 @@ const LOCKED_OPACITY: f32 = 0.6;
 pub(crate) enum Pin {
     UpTo(usize),
     None,
+}
+
+fn switchable(columns: &[Column]) -> impl Iterator<Item = (usize, Column)> {
+    columns
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, column)| *column != Column::Address)
+}
+
+pub(crate) fn stops(columns: &[Column]) -> Vec<Stop> {
+    switchable(columns)
+        .map(|(row, column)| Stop {
+            text: wording::heading(column).to_owned(),
+            row,
+        })
+        .collect()
 }
 
 pub(crate) fn chooser(
@@ -78,6 +95,7 @@ pub(crate) fn chooser(
                             }))
                     })
             };
+            let stop = switchable(columns).position(|(row, _)| row == place);
             let switch = div()
                 .id(ElementId::NamedInteger("column".into(), order))
                 .debug_selector(|| selector)
@@ -119,7 +137,10 @@ pub(crate) fn chooser(
                         icon_side,
                     ),
                 )
-                .child(text);
+                .map(|row| match stop {
+                    Some(at) => room.stop(row, at).child(room.name(text, at)),
+                    None => row.child(text),
+                });
             div()
                 .flex()
                 .items_center()

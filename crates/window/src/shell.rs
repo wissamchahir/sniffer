@@ -14,7 +14,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
-use crate::menu::{self, Choice, Effect, Listing, Menu, Room};
+use crate::menu::{self, Choice, Effect, Listing, Menu, Room, Stop};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
 use crate::palette::{
@@ -121,6 +121,8 @@ pub(crate) struct Shell {
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
     menu_scroll: ScrollHandle,
+    menu_stops: Vec<FocusHandle>,
+    revealed: Option<usize>,
     source_search: Entity<InputState>,
     filter_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
@@ -167,6 +169,11 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
+        context
+            .on_focus_lost(window, |shell, lost_window, shell_context| {
+                lost_window.focus(&shell.focus, shell_context);
+            })
+            .detach();
         context
             .observe_window_appearance(window, Self::follow_system)
             .detach();
@@ -377,6 +384,8 @@ impl Shell {
             command_search,
             command_scroll: ScrollHandle::new(),
             menu_scroll: ScrollHandle::new(),
+            menu_stops: Vec::new(),
+            revealed: None,
             source_search,
             filter_search,
             rows_scroll: UniformListScrollHandle::new(),
@@ -1122,7 +1131,7 @@ impl Shell {
                     self.place = Place::Everyone;
                 }
                 window.focus(&self.focus, context);
-                self.open_columns(context);
+                self.open_columns(window, context);
             }
             Command::Undo => self.undo(window, context),
             Command::Copy => {
@@ -1496,6 +1505,18 @@ impl Shell {
             context.notify();
             return;
         }
+        let stops = self.stops(window);
+        if !stops.is_empty() {
+            if let Some(step) = Step::in_table(keystroke, System::CURRENT) {
+                self.move_highlight(step, window, context);
+                context.stop_propagation();
+                return;
+            }
+            if self.type_in_menu(keystroke, &stops, window, context) {
+                context.stop_propagation();
+                return;
+            }
+        }
         let is_typing = !self.focus.is_focused(window);
         let can_step = !is_typing && self.overlay.is_none() && self.import.is_none();
         let is_bare = !keystroke.modifiers.modified();
@@ -1626,7 +1647,17 @@ impl Shell {
         true
     }
 
-    fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
+    fn move_highlight(&mut self, step: Step, window: &mut Window, context: &mut Context<'_, Self>) {
+        let stops = self.stops(window).len();
+        if stops > 0 {
+            let next = match (menu::focused(&self.menu_stops, window), step) {
+                (Some(focused), _) => step.moved(focused, stops, palette::page()),
+                (None, Step::Previous | Step::PageUp | Step::Last) => stops.saturating_sub(1),
+                (None, Step::Next | Step::PageDown | Step::First) => 0,
+            };
+            self.focus_stop(next, window, context);
+            return;
+        }
         if let Some(Overlay::Filter(menu)) = &self.overlay {
             let count = self.filter_offered(*menu, context).len();
             if let Some(Overlay::Filter(moved)) = &mut self.overlay {
@@ -1927,7 +1958,7 @@ impl Shell {
                 None
             }
             Change::ChooseColumns => {
-                self.open_columns(context);
+                self.open_columns(window, context);
                 None
             }
             Change::ChooseSource => {
@@ -2427,6 +2458,7 @@ impl Shell {
         {
             self.select(address, window, context);
         }
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Row(Menu { address, position }));
         context.notify();
     }
@@ -2589,7 +2621,8 @@ impl Shell {
         context.notify();
     }
 
-    pub(crate) fn open_columns(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn open_columns(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Columns);
         context.notify();
     }
@@ -2598,8 +2631,10 @@ impl Shell {
         &mut self,
         column: Column,
         position: Point<Pixels>,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Heading(column, position));
         context.notify();
     }
@@ -2679,8 +2714,10 @@ impl Shell {
         &mut self,
         list: ListName,
         position: Point<Pixels>,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Arrange(list, position));
         context.notify();
     }
@@ -2689,8 +2726,10 @@ impl Shell {
         &mut self,
         place: Place,
         position: Point<Pixels>,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Place(place, position));
         context.notify();
     }
@@ -2766,8 +2805,59 @@ impl Shell {
         context.notify();
     }
 
+    fn stops(&self, window: &Window) -> Vec<Stop> {
+        if matches!(self.overlay, Some(Overlay::Columns)) {
+            columns::stops(self.choices.order.columns())
+        } else {
+            self.listing(window)
+                .map_or_else(Vec::new, |listing| listing.stops())
+        }
+    }
+
+    fn grow_stops(&mut self, count: usize, context: &Context<'_, Self>) {
+        for _ in self.menu_stops.len()..count {
+            self.menu_stops
+                .push(context.focus_handle().tab_index(0).tab_stop(true));
+        }
+    }
+
+    fn reveal_focused(&mut self, stops: &[Stop], window: &Window) {
+        let focused = menu::focused(&self.menu_stops, window);
+        if focused == self.revealed {
+            return;
+        }
+        self.revealed = focused;
+        if let Some(found) = focused.and_then(|stop| stops.get(stop)) {
+            self.menu_scroll.scroll_to_item(found.row);
+        }
+    }
+
+    fn focus_stop(&self, stop: usize, window: &mut Window, context: &mut Context<'_, Self>) {
+        if let Some(handle) = self.menu_stops.get(stop) {
+            handle.focus(window, context);
+        }
+    }
+
+    fn type_in_menu(
+        &self,
+        keystroke: &Keystroke,
+        stops: &[Stop],
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(letter) = menu::letter(keystroke) else {
+            return false;
+        };
+        let after = menu::focused(&self.menu_stops, window);
+        if let Some(stop) = menu::starting(stops, after, letter) {
+            self.focus_stop(stop, window, context);
+        }
+        true
+    }
+
     fn open_popup(&mut self, overlay: Overlay) {
         self.menu_scroll = ScrollHandle::new();
+        self.revealed = None;
         self.overlay = Some(overlay);
     }
 
@@ -3407,8 +3497,8 @@ impl Shell {
                         .absolute()
                         .size_full(),
                     )
-                    .on_click(context.listener(|shell, _, _, shell_context| {
-                        shell.open_columns(shell_context);
+                    .on_click(context.listener(|shell, _, window, shell_context| {
+                        shell.open_columns(window, shell_context);
                     }))
                     .into_any_element(),
             ];
@@ -3813,8 +3903,10 @@ impl Shell {
         &mut self,
         fact: Fact,
         position: Point<Pixels>,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        self.focus.focus(window, context);
         self.open_popup(Overlay::Fact(fact, position));
         context.notify();
     }
@@ -4215,8 +4307,11 @@ impl Render for Shell {
         let import_layer = self
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
+        let stops = self.stops(window);
+        self.grow_stops(stops.len(), context);
+        self.reveal_focused(&stops, window);
         let listing = self.listing(window);
-        let room = Room::of(window, &self.menu_scroll);
+        let room = Room::of(window, &self.menu_scroll, &self.menu_stops);
         let menu_layer = self.overlay.as_ref().and_then(|overlay| {
             Some(match overlay {
                 Overlay::Row(_)
@@ -4324,39 +4419,46 @@ impl Render for Shell {
             }
         }
         div()
-            .key_context(keymap::WINDOW_CONTEXT)
+            .key_context(
+                if self.stops(window).is_empty() {
+                    keymap::WINDOW_CONTEXT.to_owned()
+                } else {
+                    format!("{} {}", keymap::WINDOW_CONTEXT, menu::CONTEXT)
+                }
+                .as_str(),
+            )
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
-            .on_action(
-                context.listener(|shell, _: &palette::ListNext, _, shell_context| {
-                    shell.move_highlight(Step::Next, shell_context);
-                }),
-            )
-            .on_action(
-                context.listener(|shell, _: &palette::ListPrevious, _, shell_context| {
-                    shell.move_highlight(Step::Previous, shell_context);
-                }),
-            )
-            .on_action(
-                context.listener(|shell, _: &palette::ListPageDown, _, shell_context| {
-                    shell.move_highlight(Step::PageDown, shell_context);
-                }),
-            )
-            .on_action(
-                context.listener(|shell, _: &palette::ListPageUp, _, shell_context| {
-                    shell.move_highlight(Step::PageUp, shell_context);
-                }),
-            )
-            .on_action(
-                context.listener(|shell, _: &palette::ListFirst, _, shell_context| {
-                    shell.move_highlight(Step::First, shell_context);
-                }),
-            )
-            .on_action(
-                context.listener(|shell, _: &palette::ListLast, _, shell_context| {
-                    shell.move_highlight(Step::Last, shell_context);
-                }),
-            )
+            .on_action(context.listener(
+                |shell, _: &palette::ListNext, step_window, shell_context| {
+                    shell.move_highlight(Step::Next, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ListPrevious, step_window, shell_context| {
+                    shell.move_highlight(Step::Previous, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ListPageDown, step_window, shell_context| {
+                    shell.move_highlight(Step::PageDown, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ListPageUp, step_window, shell_context| {
+                    shell.move_highlight(Step::PageUp, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ListFirst, step_window, shell_context| {
+                    shell.move_highlight(Step::First, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::ListLast, step_window, shell_context| {
+                    shell.move_highlight(Step::Last, step_window, shell_context);
+                },
+            ))
             .on_action(context.listener(
                 |shell, pressed: &palette::Press, action_window, shell_context| {
                     shell.press(pressed.0, action_window, shell_context);

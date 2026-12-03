@@ -530,9 +530,11 @@ fn fact(
         .py(px(tokens::FACT_INSET))
         .on_mouse_down(
             MouseButton::Right,
-            context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
-                shell.open_fact_menu(shown_fact, event.position, shell_context);
-            }),
+            context.listener(
+                move |shell, event: &MouseDownEvent, window, shell_context| {
+                    shell.open_fact_menu(shown_fact, event.position, window, shell_context);
+                },
+            ),
         )
         .child(
             div()

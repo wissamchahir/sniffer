@@ -676,10 +676,12 @@ fn heading(
         )
         .on_mouse_down(
             MouseButton::Right,
-            context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
-                shell_context.stop_propagation();
-                shell.open_heading(column, event.position, shell_context);
-            }),
+            context.listener(
+                move |shell, event: &MouseDownEvent, window, shell_context| {
+                    shell_context.stop_propagation();
+                    shell.open_heading(column, event.position, window, shell_context);
+                },
+            ),
         )
 }
 

@@ -110,7 +110,11 @@ impl Step {
             .iter()
             .flat_map(|step| {
                 step.keys(System::CURRENT).iter().flat_map(|keys| {
-                    [FIELD_CONTEXT, PICKER_FIELD_CONTEXT].map(|field| step.binding(keys, field))
+                    let menu = (!keys.ends_with("tab")).then_some(menu::CONTEXT);
+                    [FIELD_CONTEXT, PICKER_FIELD_CONTEXT]
+                        .into_iter()
+                        .chain(menu)
+                        .map(|context| step.binding(keys, context))
                 })
             })
             .collect()

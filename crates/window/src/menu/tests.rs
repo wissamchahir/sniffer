@@ -3,8 +3,8 @@ use crate::tests::{
     refresh, save,
 };
 use gpui::{
-    Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    point, px, size,
+    Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::location::AsNumber;
@@ -595,9 +595,103 @@ fn a_long_filter_list_scrolls_the_highlighted_field_into_view(app: &mut TestAppC
 fn the_column_chooser_scrolls_under_its_buttons(app: &mut TestAppContext) {
     let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     window.simulate_resize(size(px(900.0), px(300.0)));
-    shell.update(window, Shell::open_columns);
+    shell.update_in(window, Shell::open_columns);
     window.run_until_parked();
     assert!(!is_inside_popup(window, "Column Note Off"));
     scroll_popup(window, -80.0);
     assert!(is_inside_popup(window, "Column Note Off"));
+}
+
+fn activate(window: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key GPUI reads");
+    window.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(KeyUpEvent { keystroke });
+    window.run_until_parked();
+}
+
+fn press(window: &mut VisualTestContext, keys: &str) {
+    window.simulate_keystrokes(keys);
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn typed_letters_jump_through_the_entries_that_start_with_them(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    press(window, "h");
+    assert!(is_drawn(window, "Highlighted Hide this address"));
+    press(window, "h");
+    assert!(is_drawn(window, "Highlighted Hide this network"));
+    press(window, "x");
+    assert!(is_drawn(window, "Highlighted Hide this network"));
+    press(window, "shift-h");
+    assert!(is_drawn(window, "Highlighted Hide this address"));
+    activate(window, "enter");
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Menu Hide this address"));
+    assert!(!is_drawn(window, "Count 1"));
+}
+
+#[gpui::test]
+fn the_arrows_and_the_list_keys_move_through_a_menu(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    for (keys, highlighted) in [
+        ("down", "Highlighted Copy address"),
+        ("down", "Highlighted Copy row"),
+        ("ctrl-n", "Highlighted Label"),
+        ("ctrl-p", "Highlighted Copy row"),
+        ("up", "Highlighted Copy address"),
+        ("end", "Highlighted Hide this network"),
+        ("home", "Highlighted Copy address"),
+    ] {
+        press(window, keys);
+        assert!(is_drawn(window, highlighted), "{keys}: {highlighted}");
+    }
+    press(window, "escape");
+    assert!(!is_drawn(window, "Menu Copy address"));
+    press(window, Keys::Copy.binding(System::CURRENT));
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("8.8.8.8".to_owned()),
+        "the keys work after the highlighted menu closes"
+    );
+    right_click(window, ROW);
+    press(window, "up");
+    assert!(is_drawn(window, "Highlighted Hide this network"));
+}
+
+#[gpui::test]
+fn a_letter_goes_to_a_menu_opened_while_typing_in_the_search_field(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, "Field Search");
+    shell.update_in(window, Shell::open_columns);
+    window.run_until_parked();
+    press(window, "n");
+    assert!(is_drawn(window, "Highlighted Network"));
+    activate(window, "space");
+    assert!(is_drawn(window, "Column Network Off"), "the chooser stays");
+    assert!(
+        is_drawn(window, "Address of 8.8.8.8: 8.8.8.8"),
+        "nothing is searched"
+    );
+}
+
+#[gpui::test]
+fn the_keyboard_scrolls_a_long_menu_to_the_highlighted_entry(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    window.simulate_resize(size(px(900.0), px(160.0)));
+    shell.update_in(window, |view, drawn, view_context| {
+        view.open_menu(RESOLVER, point(px(300.0), px(60.0)), drawn, view_context);
+    });
+    window.run_until_parked();
+    press(window, "end");
+    assert!(is_inside_popup(window, "Highlighted Hide this network"));
+    press(window, "c");
+    assert!(is_inside_popup(window, "Highlighted Copy address"));
 }

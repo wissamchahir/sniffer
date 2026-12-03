@@ -10,8 +10,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Edges, ElementId, IntoElement, MouseButton, Pixels, Point, Role,
-    ScrollHandle, Stateful, Window, anchored, deferred, div, prelude::*, px,
+    AnyElement, Context, Div, Edges, ElementId, FocusHandle, IntoElement, Keystroke, MouseButton,
+    Pixels, Point, Role, ScrollHandle, Stateful, Window, anchored, deferred, div, prelude::*, px,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::lists::ip_types::CompanyNetwork;
@@ -23,6 +23,7 @@ use std::net::IpAddr;
 mod tests;
 
 pub(crate) const MENU_WIDTH: f32 = 240.0;
+pub(crate) const CONTEXT: &str = "listing";
 const QUESTION_WIDTH: f32 = 320.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,14 +47,40 @@ pub(crate) struct Menu {
 pub(crate) struct Room<'shell> {
     pub(crate) scroll: &'shell ScrollHandle,
     pub(crate) height: Pixels,
+    handles: &'shell [FocusHandle],
+    focused: Option<usize>,
 }
 
 impl<'shell> Room<'shell> {
-    pub(crate) fn of(window: &Window, scroll: &'shell ScrollHandle) -> Self {
+    pub(crate) fn of(
+        window: &Window,
+        scroll: &'shell ScrollHandle,
+        handles: &'shell [FocusHandle],
+    ) -> Self {
         Self {
             scroll,
             height: px(f32::from(window.viewport_size().height) - 2.0 * tokens::GAP),
+            handles,
+            focused: focused(handles, window),
         }
+    }
+
+    pub(crate) fn stop(self, drawn: Stateful<Div>, stop: usize) -> Stateful<Div> {
+        match self.handles.get(stop) {
+            Some(handle) => drawn.track_focus(handle),
+            None => drawn,
+        }
+    }
+
+    pub(crate) fn name(self, text: String, stop: usize) -> Div {
+        let selector = format!("Highlighted {text}");
+        div()
+            .min_w_0()
+            .truncate()
+            .when(self.focused == Some(stop), |chosen| {
+                chosen.debug_selector(|| selector)
+            })
+            .child(text)
     }
 
     pub(crate) fn list(self) -> Stateful<Div> {
@@ -63,6 +90,12 @@ impl<'shell> Room<'shell> {
             .overflow_y_scroll()
             .track_scroll(self.scroll)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stop {
+    pub(crate) text: String,
+    pub(crate) row: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +159,27 @@ impl Listing {
         })
     }
 
+    pub(crate) fn stops(&self) -> Vec<Stop> {
+        self.parts
+            .iter()
+            .enumerate()
+            .flat_map(|(row, part)| {
+                let texts: Vec<&str> = match part {
+                    Part::Entry(entry) => vec![&entry.text],
+                    Part::Swatches(swatches) => swatches
+                        .iter()
+                        .map(|swatch| swatch.entry.text.as_str())
+                        .collect(),
+                    Part::Note(_) | Part::Rule => Vec::new(),
+                };
+                texts.into_iter().map(move |text| Stop {
+                    text: text.to_owned(),
+                    row,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn answering(&self, pressed: Keys, keymap: &Keymap) -> Option<&Entry> {
         let sharing = keymap.sharing(pressed, System::CURRENT);
         self.entries().find(|entry| {
@@ -134,6 +188,32 @@ impl Listing {
                 .is_some_and(|keys| keys == pressed || sharing.contains(&keys))
         })
     }
+}
+
+pub(crate) fn focused(handles: &[FocusHandle], window: &Window) -> Option<usize> {
+    handles.iter().position(|handle| handle.is_focused(window))
+}
+
+pub(crate) fn starting(stops: &[Stop], after: Option<usize>, letter: &str) -> Option<usize> {
+    let wanted = letter.to_lowercase();
+    let first = after.map_or(0, |stop| stop.saturating_add(1));
+    (first..stops.len())
+        .chain(0..first.min(stops.len()))
+        .find(|&stop| {
+            stops
+                .get(stop)
+                .is_some_and(|found| found.text.to_lowercase().starts_with(&wanted))
+        })
+}
+
+pub(crate) fn letter(keystroke: &Keystroke) -> Option<&str> {
+    let held = keystroke.modifiers;
+    if held.control || held.alt || held.platform {
+        return None;
+    }
+    let typed = keystroke.key_char.as_deref().unwrap_or(&keystroke.key);
+    let mut letters = typed.chars();
+    (letters.next().is_some_and(char::is_alphanumeric) && letters.next().is_none()).then_some(typed)
 }
 
 pub(crate) fn row(menu: Menu, choices: Vec<Choice>) -> Listing {
@@ -172,7 +252,7 @@ pub(crate) fn layer(
     (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
-    let mut order = 0_u64..;
+    let mut order = 0_usize..;
     let parts: Vec<AnyElement> = listing
         .parts
         .iter()
@@ -189,9 +269,13 @@ pub(crate) fn layer(
                 .my(px(tokens::FACT_INSET))
                 .bg(tokens.rule)
                 .into_any_element(),
-            Part::Entry(line) => {
-                entry(line, order.next().unwrap_or_default(), tokens, context).into_any_element()
-            }
+            Part::Entry(line) => entry(
+                line,
+                order.next().unwrap_or_default(),
+                (room, tokens),
+                context,
+            )
+            .into_any_element(),
             Part::Swatches(swatches) => div()
                 .flex()
                 .gap(px(tokens::FACT_INSET))
@@ -201,7 +285,7 @@ pub(crate) fn layer(
                     swatches
                         .iter()
                         .zip(order.by_ref())
-                        .map(|(shown, at)| swatch(shown, at, (tokens, icon_side), context)),
+                        .map(|(shown, at)| swatch(shown, at, (room, tokens, icon_side), context)),
                 )
                 .into_any_element(),
         })
@@ -224,7 +308,12 @@ fn picking(drawn: Stateful<Div>, effect: Effect, context: &Context<'_, Shell>) -
     }))
 }
 
-fn entry(line: &Entry, order: u64, tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
+fn entry(
+    line: &Entry,
+    stop: usize,
+    (room, tokens): (Room<'_>, Tokens),
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
     let text = line.text.clone();
     let selector = format!("Menu {text}");
     let hint = line.keys.and_then(|keys| keys.shown(context));
@@ -239,7 +328,10 @@ fn entry(line: &Entry, order: u64, tokens: Tokens, context: &Context<'_, Shell>)
             .child(written)
     });
     let drawn = div()
-        .id(ElementId::NamedInteger("menu-entry".into(), order))
+        .id(ElementId::NamedInteger(
+            "menu-entry".into(),
+            u64::try_from(stop).unwrap_or(u64::MAX),
+        ))
         .debug_selector(|| selector)
         .role(Role::MenuItem)
         .aria_label(text.clone())
@@ -252,22 +344,25 @@ fn entry(line: &Entry, order: u64, tokens: Tokens, context: &Context<'_, Shell>)
         .cursor_pointer()
         .hover(move |style| style.bg(tokens.hover))
         .focus_visible(move |style| style.bg(tokens.selected))
-        .child(div().min_w_0().truncate().child(text))
+        .child(room.name(text, stop))
         .children(hinted);
-    picking(drawn, line.effect.clone(), context)
+    picking(room.stop(drawn, stop), line.effect.clone(), context)
 }
 
 fn swatch(
     shown: &Swatch,
-    order: u64,
-    (tokens, icon_side): (Tokens, f32),
+    stop: usize,
+    (room, tokens, icon_side): (Room<'_>, Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let name = shown.entry.text.clone();
     let selector = format!("Color {name}");
     let is_on = shown.is_on;
     let drawn = div()
-        .id(ElementId::NamedInteger("menu-entry".into(), order))
+        .id(ElementId::NamedInteger(
+            "menu-entry".into(),
+            u64::try_from(stop).unwrap_or(u64::MAX),
+        ))
         .debug_selector(|| selector)
         .role(Role::RadioButton)
         .aria_label(name)
@@ -283,7 +378,7 @@ fn swatch(
         .hover(move |style| style.bg(tokens.hover))
         .focus_visible(move |style| style.bg(tokens.selected))
         .child(div().size(px(icon_side)).bg(tokens.list(shown.color)));
-    picking(drawn, shown.entry.effect.clone(), context)
+    picking(room.stop(drawn, stop), shown.entry.effect.clone(), context)
 }
 
 pub(crate) fn hide_layer(

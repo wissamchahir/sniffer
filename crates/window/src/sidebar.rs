@@ -632,11 +632,23 @@ fn item(
             let pointed = place.clone();
             let arranged = list.clone();
             context.listener(
-                move |shell, event: &MouseDownEvent, _, shell_context| match &arranged {
+                move |shell, event: &MouseDownEvent, menu_window, shell_context| match &arranged {
                     Some(pointed_list) => {
-                        shell.open_arrange(pointed_list.clone(), event.position, shell_context);
+                        shell.open_arrange(
+                            pointed_list.clone(),
+                            event.position,
+                            menu_window,
+                            shell_context,
+                        );
                     }
-                    None => shell.open_place_menu(pointed.clone(), event.position, shell_context),
+                    None => {
+                        shell.open_place_menu(
+                            pointed.clone(),
+                            event.position,
+                            menu_window,
+                            shell_context,
+                        );
+                    }
                 },
             )
         })
