@@ -2221,6 +2221,19 @@ impl Render for Shell {
                                 has_filters: !self.filters.is_empty() && self.place.is_session(),
                                 count: self.count(context),
                                 icon_side,
+                                start: self
+                                    .engine
+                                    .view()
+                                    .filter(|view| Control::Start.is_offered(&view.capture))
+                                    .map(|view| {
+                                        bar::button(
+                                            Control::Start,
+                                            &view.capture,
+                                            (tokens, icon_side),
+                                            context,
+                                        )
+                                        .into_any_element()
+                                    }),
                             },
                             self.table(window, tokens, context),
                             tokens,

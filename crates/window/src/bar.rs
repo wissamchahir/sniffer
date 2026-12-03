@@ -67,7 +67,7 @@ pub(crate) fn bar(
     )
 }
 
-fn button(
+pub(crate) fn button(
     control: Control,
     capture: &Snapshot,
     (tokens, icon_side): (Tokens, f32),

@@ -19,12 +19,17 @@ pub(crate) struct Shown<'shell> {
     pub(crate) has_filters: bool,
     pub(crate) count: Option<String>,
     pub(crate) icon_side: f32,
+    pub(crate) start: Option<AnyElement>,
 }
 
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
     let place = shown.place;
     let has_table = table.is_some();
     let has_search = !matches!(place, Place::Devices | Place::Settings);
+    let is_ready = place.is_session()
+        && !shown.has_filters
+        && shown.query.is_empty()
+        && shown.unstarted.is_none();
     let empty = if shown.has_filters {
         Some((
             wording::NO_FILTER_MATCH.into(),
@@ -98,11 +103,15 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
         )
         .children(shown.chips)
         .children(table)
-        .children(
-            empty
-                .filter(|_| !has_table)
-                .map(|(title, steps)| empty_note(title, steps, tokens)),
-        )
+        .children(empty.filter(|_| !has_table).map(|(title, steps)| {
+            empty_note(title, steps, tokens).children(shown.start.filter(|_| is_ready).map(
+                |start| {
+                    div()
+                        .debug_selector(|| format!("Action {}", wording::READY))
+                        .child(start)
+                },
+            ))
+        }))
 }
 
 pub(crate) fn empty_note(title: SharedString, steps: SharedString, tokens: Tokens) -> Div {

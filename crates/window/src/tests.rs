@@ -163,3 +163,18 @@ fn start_is_the_solid_main_button_until_the_capture_runs(app: &mut TestAppContex
         "a running capture offers no Start"
     );
 }
+
+#[gpui::test]
+fn the_ready_view_starts_a_capture_from_its_own_start(app: &mut TestAppContext) {
+    let address = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (shell, window) = open_on(app, engine(hearing(&[address])));
+    assert!(is_drawn(window, "Ready to capture"));
+    click(window, "Action Ready to capture");
+    let has_heard = shell.update(window, |view, _| {
+        view.engine_mut()
+            .wait_for(|capture| capture.peer_count == 1)
+    });
+    assert!(has_heard, "the capture started");
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Action Ready to capture"));
+}
