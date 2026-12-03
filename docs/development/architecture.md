@@ -207,6 +207,11 @@ A chosen font that isn't installed draws the shipped font, raises a notice when 
 Interface holds Animation, which slides the sidebar open over gpui-component's `duration_fast` and `easing_enter` for Snappy or `duration_slow` and `easing_move` for Natural.
 Off, or Windows asking for reduced motion through `effects::motion`, opens it at once and sets GPUI's `reduce_motion`, so notices stop sliding in too, while the saved choice stays.
 The window reads the system's choice when it opens and each time it becomes active.
+Interface holds Title bar, with Always show, Show on hover and Hidden, in `crates/window/src/bar.rs`.
+Show on hover and Hidden replace the title bar with an 8-pixel strip that drags the window, through `WindowControlArea::Drag` on Windows and `start_window_move` elsewhere.
+Show on hover floats the title bar over the top of the window while the pointer is on the strip or the bar, and Hidden floats it in only for Reveal title bar, ⌥⌘T on the Mac and Ctrl+Shift+T on Windows.
+Windows reads Ctrl+Alt as AltGr on some keyboards, so the Windows key leaves out Ctrl+Alt.
+While the title bar is away on the Mac, `set_native_titlebar_visibility` hides the window buttons too.
 Interface also holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the table's scroll thumb from 5 to 10 pixels.
 About shows the version from Cargo and the license of flag-icons, Inter and JetBrains Mono, read from the files beside them in `crates/window/assets/`.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
@@ -228,7 +233,7 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, the two fonts, Animation, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the two fonts, Animation, Title bar, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, whether first run was seen, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 First run, in `crates/window/src/first_run.rs`, covers the window with one page per step: Welcome, Capture, Console, Appearance, Import and Finish.

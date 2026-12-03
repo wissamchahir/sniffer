@@ -1,5 +1,5 @@
 use super::{Command, Keys, Offered, Step, System, commands, rows_height};
-use crate::choices::{Addresses, Charts, Details, OwnAddresses, Sidebar};
+use crate::choices::{Addresses, Bar, Charts, Details, OwnAddresses, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
@@ -104,6 +104,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         has_selection,
         has_filters: false,
         sidebar: Sidebar::Shown,
+        bar: Bar::Always,
         details: Details::Right,
         charts: Charts::Shown,
         addresses: Addresses::Shown,
@@ -172,6 +173,19 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         ["Turn on Developer mode", "Developer settings"]
     );
     assert_eq!(named("reset layout"), ["Reset layout"]);
+    assert_eq!(named("title bar"), ["Set Title bar to Show on hover"]);
+    assert_eq!(named("toolbar"), ["Set Title bar to Show on hover"]);
+    let hidden = Offered {
+        bar: Bar::Hidden,
+        ..offered(false)
+    };
+    assert_eq!(
+        commands(&hidden, "title bar")
+            .iter()
+            .map(wording::command)
+            .collect::<Vec<_>>(),
+        ["Set Title bar to Show on hover", "Reveal title bar"]
+    );
     assert_eq!(commands(&offered(false), "zzz"), []);
 }
 
@@ -417,6 +431,7 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
             vec![
                 "Command Palette\u{2026}",
                 "Show or Hide Sidebar",
+                "Reveal Title Bar",
                 "Move Details",
                 "Show or Hide Charts",
                 "Show or Hide Addresses",

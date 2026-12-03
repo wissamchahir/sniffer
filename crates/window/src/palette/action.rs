@@ -34,6 +34,7 @@ gpui::actions!(
         DecreaseTextSize,
         ResetTextSize,
         NavigateBack,
-        NavigateForward
+        NavigateForward,
+        RevealTitleBar
     ]
 );

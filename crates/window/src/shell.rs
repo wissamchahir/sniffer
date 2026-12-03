@@ -1,8 +1,8 @@
 use crate::assets::Icon;
-use crate::bar;
+use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Animation, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Resize, Rules,
+    self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Resize, Rules,
     Sidebar, Toward, WheelText, column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
@@ -121,6 +121,10 @@ pub(crate) struct Shell {
     peer_chart_area: Area,
     peer_chart_hover: Option<f32>,
     is_zoomed: bool,
+    reveal: Reveal,
+    is_strip_pressed: bool,
+    #[cfg(target_os = "macos")]
+    is_native_bar_shown: Option<bool>,
     wheel_pixels: f32,
     trail: Trail,
     first_run: Option<first_run::Step>,
@@ -311,6 +315,10 @@ impl Shell {
             peer_chart_area: Area::default(),
             peer_chart_hover: None,
             is_zoomed: false,
+            reveal: Reveal::Tucked,
+            is_strip_pressed: false,
+            #[cfg(target_os = "macos")]
+            is_native_bar_shown: None,
             wheel_pixels: 0.0,
             trail: Trail::default(),
             first_run: opening,
@@ -373,6 +381,7 @@ impl Shell {
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
             sidebar: self.choices.sidebar,
+            bar: self.choices.bar,
             details: self.choices.details,
             charts: self.choices.charts,
             addresses: self.choices.addresses,
@@ -803,6 +812,14 @@ impl Shell {
             Command::ChangeColorway => self.ask_colorway(window, context),
             Command::OpenFirstRun => self.go_to_step(first_run::Step::Welcome, context),
             Command::CheckCaptureSetup => self.go_to_step(first_run::Step::Capture, context),
+            Command::RevealTitleBar => {
+                if self.choices.bar != Bar::Always {
+                    self.reveal = match self.reveal {
+                        Reveal::Tucked => Reveal::Out,
+                        Reveal::Out => Reveal::Tucked,
+                    };
+                }
+            }
         }
         context.notify();
     }
@@ -1184,6 +1201,11 @@ impl Shell {
                 self.choices.animation = animation;
                 animation.saved()
             }
+            Change::Bar(chosen) => {
+                self.choices.bar = chosen;
+                self.reveal = Reveal::Tucked;
+                chosen.saved()
+            }
             Change::Rules(rules) => {
                 self.choices.rules = rules;
                 rules.saved()
@@ -1426,6 +1448,28 @@ impl Shell {
                 });
             })
             .detach();
+    }
+
+    pub(crate) fn peek_bar(&mut self, context: &mut Context<'_, Self>) {
+        if self.choices.bar == Bar::OnHover && self.reveal == Reveal::Tucked {
+            self.reveal = Reveal::Out;
+            context.notify();
+        }
+    }
+
+    pub(crate) fn tuck_bar(&mut self, context: &mut Context<'_, Self>) {
+        if self.reveal == Reveal::Out && !matches!(self.overlay, Some(Overlay::Picker(_))) {
+            self.reveal = Reveal::Tucked;
+            context.notify();
+        }
+    }
+
+    pub(crate) fn press_strip(&mut self) {
+        self.is_strip_pressed = true;
+    }
+
+    pub(crate) fn let_go_of_strip(&mut self) -> bool {
+        mem::replace(&mut self.is_strip_pressed, false)
     }
 
     pub(crate) fn hover_saved_heading(
@@ -3317,6 +3361,28 @@ impl Render for Shell {
                 context,
             ),
         });
+        let (top, floating) = bar::placed(
+            bar::bar(
+                &self.engine,
+                (!is_settings).then_some(self.choices.sidebar),
+                &self.source_area,
+                tokens,
+                icon_side,
+                context,
+            ),
+            self.choices.bar,
+            self.reveal,
+            tokens,
+            context,
+        );
+        #[cfg(target_os = "macos")]
+        {
+            let is_shown = self.reveal.is_shown(self.choices.bar);
+            if self.is_native_bar_shown != Some(is_shown) {
+                window.set_native_titlebar_visibility(is_shown);
+                self.is_native_bar_shown = Some(is_shown);
+            }
+        }
         div()
             .key_context(palette::WINDOW_CONTEXT)
             .track_focus(&self.focus)
@@ -3409,6 +3475,11 @@ impl Render for Shell {
                         action_window,
                         shell_context,
                     );
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::RevealTitleBar, action_window, shell_context| {
+                    shell.run(Command::RevealTitleBar, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(
@@ -3520,14 +3591,7 @@ impl Render for Shell {
                     shell.end_drag(shell_context);
                 }),
             )
-            .child(bar::bar(
-                &self.engine,
-                (!is_settings).then_some(self.choices.sidebar),
-                &self.source_area,
-                tokens,
-                icon_side,
-                context,
-            ))
+            .child(top)
             .child(
                 div()
                     .flex()
@@ -3536,6 +3600,7 @@ impl Render for Shell {
                     .children(sidebar)
                     .child(main_panel),
             )
+            .children(floating)
     }
 }
 

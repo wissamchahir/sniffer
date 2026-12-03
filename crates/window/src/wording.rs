@@ -1,6 +1,6 @@
 use crate::charts::Metric;
 use crate::choices::{
-    Addresses, Animation, Charts, Details, FontRole, Resize, Rows, Sidebar, Theme, Toward,
+    Addresses, Animation, Bar, Charts, Details, FontRole, Resize, Rows, Sidebar, Theme, Toward,
 };
 use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
@@ -127,6 +127,11 @@ pub(crate) const FILTER_FONTS: &str = "Filter fonts";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
 pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
+pub(crate) const TITLE_BAR: &str = "Title bar";
+pub(crate) const TITLE_BAR_DOES: &str = "Sets when the title bar shows. Show on hover floats it in when the pointer reaches the top of the window. Hidden shows it only for Reveal title bar.";
+pub(crate) const REVEAL_TITLE_BAR: &str = "Reveal title bar";
+pub(crate) const MENU_REVEAL_TITLE_BAR: &str = "Reveal Title Bar";
+pub(crate) const TITLE_BAR_STRIP: &str = "Title bar strip";
 pub(crate) const STRONGER_RULES: &str = "Stronger rules";
 pub(crate) const STRONGER_RULES_DOES: &str = "Draws the lines between panels, rows and fields darker in the light theme and brighter in the dark theme.";
 pub(crate) const WIDER_SCROLLBARS: &str = "Wider scrollbars";
@@ -1013,6 +1018,15 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "reduce motion",
             "speed",
         ],
+        Key::Bar => &[
+            "toolbar",
+            "always show",
+            "show on hover",
+            "hidden",
+            "auto-hide",
+            "reveal",
+            "distraction free",
+        ],
         Key::Rules => &[
             "contrast",
             "borders",
@@ -1121,6 +1135,14 @@ pub(crate) fn credit_does(credit: Credit) -> &'static str {
         Credit::JetBrainsMono => {
             "The figures font is JetBrains Mono by the JetBrains Mono Project Authors, under the SIL Open Font License 1.1."
         }
+    }
+}
+
+pub(crate) fn bar(bar: Bar) -> &'static str {
+    match bar {
+        Bar::Always => "Always show",
+        Bar::OnHover => "Show on hover",
+        Bar::Hidden => "Hidden",
     }
 }
 
@@ -1613,6 +1635,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::ChangeColorway => "Change colorway".to_owned(),
         Command::OpenFirstRun => OPEN_FIRST_RUN.to_owned(),
         Command::CheckCaptureSetup => CHECK_CAPTURE_SETUP.to_owned(),
+        Command::RevealTitleBar => REVEAL_TITLE_BAR.to_owned(),
     }
 }
 
@@ -1646,7 +1669,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::SwitchAppearance
         | Command::ChangeColorway
         | Command::OpenFirstRun
-        | Command::CheckCaptureSetup => self::command(command),
+        | Command::CheckCaptureSetup
+        | Command::RevealTitleBar => self::command(command),
     }
 }
 

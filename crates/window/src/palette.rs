@@ -2,7 +2,7 @@ mod action;
 mod question;
 
 use crate::assets::Icon;
-use crate::choices::{Addresses, Charts, Details, Resize, Sidebar};
+use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category};
 use crate::shell::Shell;
@@ -22,8 +22,8 @@ pub(crate) use action::{
     CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
     FilterPeers, FindPeer, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
     ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
-    PauseCapture, Quit, ResetTextSize, ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture,
-    ToggleCharts, ToggleSidebar, ZoomTable,
+    PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
+    ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
 };
 pub(crate) use question::{Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text};
 
@@ -165,6 +165,7 @@ pub(crate) enum Command {
     ChangeColorway,
     OpenFirstRun,
     CheckCaptureSetup,
+    RevealTitleBar,
 }
 
 pub(crate) struct Offered<'shell> {
@@ -172,6 +173,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) has_selection: bool,
     pub(crate) has_filters: bool,
     pub(crate) sidebar: Sidebar,
+    pub(crate) bar: Bar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
     pub(crate) addresses: Addresses,
@@ -197,6 +199,7 @@ pub(crate) enum Keys {
     ResetText,
     Back,
     Forward,
+    Reveal,
 }
 
 impl Command {
@@ -231,6 +234,7 @@ impl Command {
             Self::Navigate(Way::Back) => Some(Keys::Back),
             Self::Navigate(Way::Forward) => Some(Keys::Forward),
             Self::Show(Place::Settings) => Some(Keys::Settings),
+            Self::RevealTitleBar => Some(Keys::Reveal),
             Self::ClearFilters
             | Self::Columns
             | Self::Source
@@ -286,6 +290,8 @@ impl Keys {
             (Self::Back, System::Windows) => "alt-left",
             (Self::Forward, System::Mac) => "cmd-alt-]",
             (Self::Forward, System::Windows) => "alt-right",
+            (Self::Reveal, System::Mac) => "cmd-alt-t",
+            (Self::Reveal, System::Windows) => "ctrl-shift-t",
         }
     }
 
@@ -381,6 +387,7 @@ pub(crate) fn bind(app: &mut App) {
         KeyBinding::new(binding(Keys::ResetText), ResetTextSize, None),
         KeyBinding::new(binding(Keys::Back), NavigateBack, None),
         KeyBinding::new(binding(Keys::Forward), NavigateForward, None),
+        KeyBinding::new(binding(Keys::Reveal), RevealTitleBar, None),
     ]);
     app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
         step.keys(System::CURRENT)
@@ -415,6 +422,7 @@ pub(crate) fn bind(app: &mut App) {
             Menu::new(wording::MENU_VIEW).items([
                 MenuItem::action(wording::MENU_PALETTE, ShowPalette),
                 MenuItem::action(wording::MENU_SIDEBAR, ToggleSidebar),
+                MenuItem::action(wording::MENU_REVEAL_TITLE_BAR, RevealTitleBar),
                 MenuItem::action(wording::MENU_DETAILS, MoveDetails),
                 MenuItem::action(wording::MENU_CHARTS, ToggleCharts),
                 MenuItem::action(wording::MENU_ADDRESSES, ToggleAddresses),
@@ -448,6 +456,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
         Command::TextSize(Resize::Reset),
         Command::Navigate(Way::Back),
         Command::Navigate(Way::Forward),
+        Command::RevealTitleBar,
     ]
     .iter()
     .filter_map(|command| {
@@ -510,6 +519,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
+        .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
         .filter(|command| question::matches(&wording::searched(command), query))
         .collect()
 }

@@ -309,6 +309,26 @@ impl Choice for Animation {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum Bar {
+    #[default]
+    Always,
+    OnHover,
+    Hidden,
+}
+
+impl Choice for Bar {
+    const NAME: &'static str = "title-bar";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::OnHover => "hover",
+            Self::Hidden => HIDDEN,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Rules {
     #[default]
     Thin,
@@ -592,6 +612,7 @@ pub(crate) struct Choices {
     pub(crate) text: TextSize,
     pub(crate) wheel: WheelText,
     pub(crate) animation: Animation,
+    pub(crate) bar: Bar,
     pub(crate) rules: Rules,
     pub(crate) scrollbars: Scrollbars,
     pub(crate) sidebar: Sidebar,
@@ -638,6 +659,7 @@ impl Choices {
             text: TextSize::read(saved),
             wheel: WheelText::read(saved),
             animation: Animation::read(saved),
+            bar: Bar::read(saved),
             rules: Rules::read(saved),
             scrollbars: Scrollbars::read(saved),
             sidebar: Sidebar::read(saved),

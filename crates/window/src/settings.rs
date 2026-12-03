@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Animation, Charts, Choices, Colorways, Details, Developer, FontRole, OwnAddresses,
-    Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
+    Addresses, Animation, Bar, Charts, Choices, Colorways, Details, Developer, FontRole,
+    OwnAddresses, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -105,6 +105,7 @@ pub(crate) enum Key {
     Colorway(Appearance),
     Font(FontRole),
     Animation,
+    Bar,
     Rules,
     Scrollbars,
     Sidebar,
@@ -145,6 +146,7 @@ impl Key {
             | Self::Colorway(_)
             | Self::Font(_)
             | Self::Animation
+            | Self::Bar
             | Self::Rules
             | Self::Scrollbars
             | Self::Sidebar
@@ -180,7 +182,7 @@ impl Key {
                 Category::General
             }
             Self::Theme | Self::Colorway(_) | Self::Font(_) => Category::Appearance,
-            Self::Animation | Self::Rules | Self::Scrollbars => Category::Interface,
+            Self::Animation | Self::Bar | Self::Rules | Self::Scrollbars => Category::Interface,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
                 Category::Table
@@ -235,6 +237,7 @@ pub(crate) enum Change {
     Font(FontRole, Option<String>),
     ChooseFont(FontRole),
     Animation(Animation),
+    Bar(Bar),
     Rules(Rules),
     Scrollbars(Scrollbars),
     Rows(Rows),
@@ -472,8 +475,18 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             segments(&animations),
         )
     };
+    let bars = Bar::VARIANTS
+        .iter()
+        .map(|&bar| (wording::bar(bar), bar == choices.bar, Change::Bar(bar)))
+        .collect::<Vec<_>>();
     all.extend([
         animation,
+        entry(
+            Key::Bar,
+            wording::TITLE_BAR,
+            wording::TITLE_BAR_DOES,
+            segments(&bars),
+        ),
         entry(
             Key::Rules,
             wording::STRONGER_RULES,
@@ -765,6 +778,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
             choices.animation != first.animation,
             Change::Animation(first.animation),
         ),
+        Key::Bar => differs(choices.bar != first.bar, Change::Bar(first.bar)),
         Key::Rules => differs(choices.rules != first.rules, Change::Rules(first.rules)),
         Key::Scrollbars => differs(
             choices.scrollbars != first.scrollbars,

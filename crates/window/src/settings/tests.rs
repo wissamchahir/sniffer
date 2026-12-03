@@ -8,7 +8,7 @@ use crate::tests::{
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::effects::Motion;
@@ -70,7 +70,12 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     );
     assert_eq!(
         names(found(all.clone(), Category::Interface, "")),
-        ["Animation", "Stronger rules", "Wider scrollbars"]
+        [
+            "Animation",
+            "Title bar",
+            "Stronger rules",
+            "Wider scrollbars"
+        ]
     );
     assert_eq!(
         names(found(all.clone(), Category::General, "")),
@@ -671,6 +676,88 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
             (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
         ]),
         "a missing font stays chosen for when it's installed again"
+    );
+}
+
+fn is_bar_drawn(window: &mut VisualTestContext) -> bool {
+    is_drawn(window, "Start")
+}
+
+fn leave_top(window: &mut VisualTestContext) {
+    window.simulate_mouse_move(point(px(600.0), px(400.0)), None, Modifiers::none());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_title_bar_shows_always_on_hover_or_only_when_revealed_and_stays(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_bar_drawn(window));
+    assert!(!is_drawn(window, "Title bar strip"));
+    press(window, Keys::Settings);
+    click(window, "Interface");
+    assert!(is_drawn(
+        window,
+        "Sets when the title bar shows. Show on hover floats it in when the pointer reaches the top of the window. Hidden shows it only for Reveal title bar."
+    ));
+    click(window, "Title bar Show on hover");
+    leave_top(window);
+    assert!(!is_bar_drawn(window));
+    assert!(is_drawn(window, "Title bar strip"));
+    hover(window, "Title bar strip");
+    assert!(is_bar_drawn(window), "the pointer at the top floats it in");
+    hover(window, "Start");
+    assert!(is_bar_drawn(window), "it stays while the pointer is on it");
+    leave_top(window);
+    assert!(!is_bar_drawn(window), "it goes when the pointer leaves");
+    click(window, "Title bar Hidden");
+    hover(window, "Title bar strip");
+    assert!(!is_bar_drawn(window), "Hidden ignores the pointer");
+    leave_top(window);
+    press(window, Keys::Reveal);
+    assert!(is_bar_drawn(window), "Reveal title bar shows it");
+    press(window, Keys::Reveal);
+    assert!(!is_bar_drawn(window), "a second Reveal title bar hides it");
+    press(window, Keys::Reveal);
+    hover(window, "Start");
+    leave_top(window);
+    assert!(
+        !is_bar_drawn(window),
+        "a revealed bar goes when the pointer leaves it"
+    );
+    assert_eq!(
+        window_words(&shell, window),
+        BTreeMap::from([
+            (word("first-run"), word("seen")),
+            (word("title-bar"), word("hidden"))
+        ])
+    );
+}
+
+#[gpui::test]
+fn reveal_title_bar_does_nothing_while_the_bar_always_shows(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Reveal);
+    assert!(is_bar_drawn(window));
+    assert!(!is_drawn(window, "Title bar strip"));
+}
+
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn the_strip_of_a_hidden_title_bar_drags_the_window(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Settings);
+    click(window, "Interface");
+    click(window, "Title bar Hidden");
+    let top = window
+        .debug_bounds("Title bar strip")
+        .expect("the strip is drawn")
+        .center();
+    window.simulate_mouse_down(top, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(
+        point(px(600.0), top.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
     );
 }
 

@@ -22,6 +22,7 @@ pub(crate) const FIGURES_SIZE: f32 = 12.0;
 pub(crate) const COUNT_SIZE: f32 = 11.0;
 pub(crate) const SOLID_HOVER_OPACITY: f32 = 0.9;
 pub(crate) const BAR_HEIGHT: f32 = 44.0;
+pub(crate) const BAR_STRIP_HEIGHT: f32 = GAP;
 pub(crate) const GAP: f32 = 8.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;
 pub(crate) const ITEM_HEIGHT: f32 = 28.0;

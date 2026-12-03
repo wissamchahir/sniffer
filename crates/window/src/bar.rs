@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::Sidebar;
+use crate::choices::{Bar, Sidebar};
 use crate::engine::{Control, Engine};
 use crate::palette::{Command, Keys};
 use crate::parts;
@@ -8,10 +8,97 @@ use crate::settings::Change;
 use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Context, Div, ElementId, FontWeight, MouseButton, Role, Stateful, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, ElementId, FontWeight, MouseButton, MouseMoveEvent, Role, Stateful,
+    WindowControlArea, div, prelude::*, px,
+};
 use gpui_component::TitleBar;
 use sniffer_engine::capturing::Snapshot;
 use strum::VariantArray as _;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    #[default]
+    Tucked,
+    Out,
+}
+
+impl Reveal {
+    pub(crate) fn is_shown(self, chosen: Bar) -> bool {
+        chosen == Bar::Always || self == Self::Out
+    }
+}
+
+pub(crate) fn placed(
+    bar: TitleBar,
+    chosen: Bar,
+    reveal: Reveal,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> (AnyElement, Option<AnyElement>) {
+    if chosen == Bar::Always {
+        return (bar.into_any_element(), None);
+    }
+    let floating = reveal.is_shown(chosen).then(|| {
+        div()
+            .id("floating-title-bar")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .on_hover(
+                context.listener(|shell, is_hovered: &bool, _, shell_context| {
+                    if !*is_hovered {
+                        shell.tuck_bar(shell_context);
+                    }
+                }),
+            )
+            .child(bar)
+            .into_any_element()
+    });
+    (strip(tokens, context).into_any_element(), floating)
+}
+
+fn strip(tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
+    div()
+        .id(wording::TITLE_BAR_STRIP)
+        .debug_selector(|| wording::TITLE_BAR_STRIP.to_owned())
+        .flex_none()
+        .w_full()
+        .h(px(tokens::BAR_STRIP_HEIGHT))
+        .bg(tokens.panel)
+        .window_control_area(WindowControlArea::Drag)
+        .on_hover(
+            context.listener(|shell, is_hovered: &bool, _, shell_context| {
+                if *is_hovered {
+                    shell.peek_bar(shell_context);
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(|shell, _, _, _| shell.press_strip()),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            context.listener(|shell, _, _, _| {
+                shell.let_go_of_strip();
+            }),
+        )
+        .on_mouse_move(
+            context.listener(|shell, event: &MouseMoveEvent, window, _| {
+                if shell.let_go_of_strip() && event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            }),
+        )
+        .on_click(|event, window, _| {
+            if event.click_count() == 2 {
+                window.titlebar_double_click();
+            }
+        })
+}
 
 pub(crate) fn bar(
     engine: &Engine,
