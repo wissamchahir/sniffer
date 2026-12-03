@@ -349,7 +349,7 @@ pub(crate) fn row(
                                 list.color.word()
                             );
                             Icon::List
-                                .draw(tokens.list(list.color), tokens::icon_side(scale))
+                                .draw(tokens.list(list.color), tokens::small_icon_side(scale))
                                 .debug_selector(|| selector)
                         })
                         .collect(),
@@ -373,12 +373,13 @@ pub(crate) fn row(
                     })
                     .when(column == Column::Address, |mono| {
                         mono.font_family(tokens::MONO)
+                            .text_size(px(tokens::FIGURES_SIZE))
                     })
                     .when(column == Column::Label, |label| {
                         label.font_weight(FontWeight::MEDIUM)
                     })
                     .when(
-                        !matches!(column, Column::Label | Column::Address),
+                        !matches!(column, Column::Label | Column::Address | Column::Country),
                         |quiet| quiet.text_color(tokens.muted),
                     )
                     .gap(px(tokens::FACT_INSET))

@@ -1,5 +1,5 @@
 use super::{Assets, Icon};
-use crate::tokens::icon_side;
+use crate::tokens::{icon_side, small_icon_side};
 use gpui::{AssetSource as _, TestAppContext};
 use std::fs;
 use std::path::Path;
@@ -77,11 +77,13 @@ fn every_icon_is_drawn_on_twelve_whole_dots() {
 #[test]
 fn every_icon_dot_covers_whole_screen_pixels_at_every_scale() {
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0] {
-        let dot = icon_side(scale) * scale / 12.0;
-        assert!(
-            (dot - dot.round()).abs() < 0.001 && dot >= 1.0,
-            "a dot at {scale} is {dot} pixels"
-        );
+        for side in [icon_side(scale), small_icon_side(scale)] {
+            let dot = side * scale / 12.0;
+            assert!(
+                (dot - dot.round()).abs() < 0.001 && dot >= 1.0,
+                "a dot of a {side} icon at {scale} is {dot} pixels"
+            );
+        }
     }
     let sides = [1.0, 1.25, 1.5, 1.75, 2.0].map(|scale| (icon_side(scale) * 10.0).round() / 10.0);
     assert_eq!(sides, [24.0, 19.2, 16.0, 20.6, 18.0]);

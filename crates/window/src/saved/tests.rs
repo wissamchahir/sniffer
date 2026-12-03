@@ -109,6 +109,17 @@ fn a_list_color_marks_it_in_the_sidebar_the_lists_column_and_the_details(app: &m
     ] {
         assert!(is_drawn(window, mark), "{mark}");
     }
+    let [sidebar, table] = ["Sidebar Friends blue", "Mark 9.9.9.9 Friends blue"].map(|mark| {
+        window
+            .debug_bounds(mark)
+            .unwrap_or_else(|| panic!("{mark} is drawn"))
+            .size
+            .width
+    });
+    assert!(
+        table < sidebar,
+        "a row's list mark is smaller than the sidebar's"
+    );
     click(window, "Address of 9.9.9.9: 9.9.9.9");
     assert!(is_drawn(window, "Details Friends blue"));
     assert!(is_drawn(window, "Details Crew green"));

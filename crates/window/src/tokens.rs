@@ -53,6 +53,7 @@ pub(crate) const PEER_CHART_HEIGHT: f32 = 96.0;
 pub(crate) const PEER_CHART_TICK: f32 = 10.0;
 const ICON_DOTS: f32 = 12.0;
 const ICON_SIDE: f32 = 18.0;
+const SMALL_ICON_SIDE: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Appearance {
@@ -229,11 +230,19 @@ impl Tokens {
 }
 
 pub(crate) fn dot_pixels(scale: f32) -> f32 {
-    (ICON_SIDE * scale / ICON_DOTS).round().max(1.0)
+    dots_for(ICON_SIDE, scale)
 }
 
 pub(crate) fn icon_side(scale: f32) -> f32 {
     dot_pixels(scale) * ICON_DOTS / scale
+}
+
+pub(crate) fn small_icon_side(scale: f32) -> f32 {
+    dots_for(SMALL_ICON_SIDE, scale) * ICON_DOTS / scale
+}
+
+fn dots_for(side: f32, scale: f32) -> f32 {
+    (side * scale / ICON_DOTS).round().max(1.0)
 }
 
 pub(crate) fn tabular() -> FontFeatures {
