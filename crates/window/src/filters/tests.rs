@@ -76,16 +76,20 @@ fn values_in_one_field_match_any_and_different_fields_must_all_match(app: &mut T
     click(window, "IP version IPv6 1 Off");
     assert_eq!(shown(window), [false, false, true]);
     assert!(is_drawn(window, "Chip IP version IPv6"));
-    click(window, "IP version IPv4 2 Off");
+    click(window, "Check IP version IPv4");
     assert_eq!(shown(window), [true, true, true]);
     assert!(is_drawn(window, "Chip IP version IPv4 or IPv6"));
+    click(window, "IP version IPv4 2 On");
+    assert_eq!(shown(window), [true, true, false]);
+    assert!(is_drawn(window, "Chip IP version IPv4"));
+    click(window, "Check IP version IPv6");
     click(window, "back IP version");
     click(window, "Filter Network");
     click(window, "Network Quad9 (AS19281) 1 Off");
     assert_eq!(shown(window), [false, true, false]);
-    click(window, "Network Quad9 (AS19281) 1 On");
     click(window, "Network Unknown 1 Off");
     assert_eq!(shown(window), [false, false, true]);
+    assert!(is_drawn(window, "Chip Network Unknown"));
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     click(window, "Remove IP version");
@@ -123,4 +127,44 @@ fn filters_that_match_no_one_say_how_to_see_everyone(app: &mut TestAppContext) {
     assert!(!is_drawn(window, "Ready to capture"));
     click(window, "Clear filters");
     assert_eq!(shown(window), [true, true, true]);
+}
+
+#[gpui::test]
+fn the_filter_menu_takes_typing_moves_its_highlight_and_picks_with_enter(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[GOOGLE, QUAD, GOOGLE_V6])),
+        3,
+    );
+    window.simulate_keystrokes(Keys::Filter.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Field Search filters"));
+    assert!(is_drawn(window, "Highlighted Country"));
+    window.simulate_input("net");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Filter Network"));
+    assert!(!is_drawn(window, "Filter Country"));
+    window.simulate_input("x");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Nothing matches."));
+    window.simulate_keystrokes("backspace backspace backspace backspace");
+    window.simulate_keystrokes("down down");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Highlighted IP type"));
+    window.simulate_keystrokes("up");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "back Network"));
+    window.simulate_input("quad");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Highlighted Quad9 (AS19281)"));
+    assert!(!is_drawn(window, "Network Unknown 1 Off"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(shown(window), [false, true, false]);
+    assert!(is_drawn(window, "Chip Network Quad9 (AS19281)"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Field Search filters"));
 }

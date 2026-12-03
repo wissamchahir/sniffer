@@ -2,11 +2,16 @@ use crate::assets::Icon;
 use crate::flags::{self, Flag};
 use crate::parts;
 use crate::peers::Status;
+use crate::picker;
+use crate::search::Query;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{Context, Div, ElementId, FontWeight, Role, Stateful, Toggled, div, prelude::*, px};
+use gpui::{
+    Context, Div, ElementId, Entity, FontWeight, Role, Stateful, Toggled, div, prelude::*, px,
+};
+use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::NotebookFile;
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,6 +146,60 @@ impl Filters {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FilterMenu {
+    pub(crate) field: Option<Field>,
+    pub(crate) highlighted: usize,
+}
+
+impl FilterMenu {
+    pub(crate) fn at(field: Option<Field>) -> Self {
+        Self {
+            field,
+            highlighted: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+    Fields(Vec<Field>),
+    Values(Field, Vec<(String, usize)>),
+}
+
+impl Listed {
+    pub(crate) fn of(
+        menu: FilterMenu,
+        query: &Query,
+        counted: impl FnOnce(Field) -> Vec<(String, usize)>,
+    ) -> Self {
+        let is_match = |text: &str| text.to_lowercase().contains(query.text());
+        match menu.field {
+            None => Self::Fields(
+                Field::VARIANTS
+                    .iter()
+                    .copied()
+                    .filter(|&field| is_match(wording::field(field)))
+                    .collect(),
+            ),
+            Some(field) => Self::Values(
+                field,
+                counted(field)
+                    .into_iter()
+                    .filter(|(value, _)| is_match(value))
+                    .collect(),
+            ),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Fields(fields) => fields.len(),
+            Self::Values(_, values) => values.len(),
+        }
+    }
+}
+
 pub(crate) fn counts(
     field: Field,
     sightings: &Sightings,
@@ -190,40 +249,111 @@ fn number(text: String, tokens: Tokens) -> Div {
         .child(text)
 }
 
-pub(crate) fn fields(
-    filters: &Filters,
+pub(crate) fn panel(
+    (menu, offered): (FilterMenu, Listed),
+    (filters, typed): (&Filters, &Entity<InputState>),
     tokens: Tokens,
-    icon_side: f32,
+    scale: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
+    let is_empty = offered.len() == 0;
+    let highlighted = menu.highlighted.min(offered.len().saturating_sub(1));
+    let search = div()
+        .debug_selector(|| format!("Field {}", wording::SEARCH_FILTERS))
+        .p(px(tokens::FACT_INSET))
+        .border_b_1()
+        .border_color(tokens.rule)
+        .child(
+            Input::new(typed)
+                .aria_label(wording::SEARCH_FILTERS)
+                .appearance(false)
+                .prefix(Icon::Search.draw(tokens.faint, tokens::icon_side(scale))),
+        );
+    let body = match offered {
+        Listed::Fields(fields) => {
+            self::fields(&fields, filters, highlighted, tokens, scale, context)
+        }
+        Listed::Values(field, values) => self::values(
+            field,
+            values,
+            (filters, highlighted),
+            tokens,
+            scale,
+            context,
+        ),
+    };
+    div()
+        .key_context(picker::CONTEXT)
+        .child(search)
+        .child(body)
+        .when(is_empty, |panel| {
+            panel.child(
+                div()
+                    .debug_selector(|| wording::NOTHING_MATCHES.to_owned())
+                    .px(px(tokens::HEADER_INSET))
+                    .py(px(tokens::FACT_INSET))
+                    .text_color(tokens.muted)
+                    .child(wording::NOTHING_MATCHES),
+            )
+        })
+}
+
+fn named(name: &str, is_highlighted: bool) -> Div {
+    let selector = format!("Highlighted {name}");
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .when(is_highlighted, |chosen| chosen.debug_selector(|| selector))
+        .child(name.to_owned())
+}
+
+fn fields(
+    fields: &[Field],
+    filters: &Filters,
+    highlighted: usize,
+    tokens: Tokens,
+    scale: f32,
+    context: &Context<'_, Shell>,
+) -> Div {
+    let icon_side = tokens::small_icon_side(scale);
     div()
         .w(px(FIELDS_WIDTH))
         .py(px(tokens::FACT_INSET))
-        .children(Field::VARIANTS.iter().zip(0_u64..).map(|(&field, order)| {
-            let name = wording::field(field);
-            let count = filters.count(field);
-            row(
-                ElementId::NamedInteger("filter-field".into(), order),
-                tokens,
-            )
-            .debug_selector(|| format!("Filter {name}"))
-            .role(Role::MenuItem)
-            .aria_label(name)
-            .child(div().flex_1().child(name))
-            .when(count > 0, |chosen| {
-                chosen.child(number(count.to_string(), tokens))
-            })
-            .child(Icon::ChevronRight.draw(tokens.faint, icon_side))
-            .on_click(context.listener(move |shell, _, _, shell_context| {
-                shell.open_filter(Some(field), shell_context);
-            }))
-        }))
+        .children(
+            fields
+                .iter()
+                .zip(0_u64..)
+                .enumerate()
+                .map(|(place, (&field, order))| {
+                    let name = wording::field(field);
+                    let count = filters.count(field);
+                    row(
+                        ElementId::NamedInteger("filter-field".into(), order),
+                        tokens,
+                    )
+                    .when(place == highlighted, |chosen| chosen.bg(tokens.selected))
+                    .debug_selector(|| format!("Filter {name}"))
+                    .role(Role::MenuItem)
+                    .aria_label(name)
+                    .child(named(name, place == highlighted))
+                    .when(count > 0, |chosen| {
+                        chosen.child(number(count.to_string(), tokens))
+                    })
+                    .child(Icon::ChevronRight.draw(tokens.faint, icon_side))
+                    .on_click(context.listener(
+                        move |shell, _, window, shell_context| {
+                            shell.open_filter(Some(field), window, shell_context);
+                        },
+                    ))
+                }),
+        )
 }
 
-pub(crate) fn values(
+fn values(
     field: Field,
     counted: Vec<(String, usize)>,
-    filters: &Filters,
+    (filters, highlighted): (&Filters, usize),
     tokens: Tokens,
     scale: f32,
     context: &Context<'_, Shell>,
@@ -239,41 +369,54 @@ pub(crate) fn values(
         .border_color(tokens.rule)
         .child(Icon::ChevronLeft.draw(tokens.muted, chevron_side))
         .child(div().font_weight(FontWeight::MEDIUM).child(name))
-        .on_click(context.listener(|shell, _, _, shell_context| {
-            shell.open_filter(None, shell_context);
+        .on_click(context.listener(|shell, _, window, shell_context| {
+            shell.open_filter(None, window, shell_context);
         }));
-    let rows = counted
-        .into_iter()
-        .zip(0_u64..)
-        .map(|((value, count), order)| {
-            let is_on = filters.has(field, &value);
-            let selector = format!("{name} {value} {count} {}", wording::switch(is_on));
-            let chosen = value.clone();
-            row(
-                ElementId::NamedInteger("filter-value".into(), order),
-                tokens,
-            )
-            .debug_selector(|| selector)
-            .role(Role::CheckBox)
-            .aria_label(value.clone())
-            .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
-            .child(
-                (if is_on {
-                    Icon::Checked
-                } else {
-                    Icon::Unchecked
+    let rows =
+        counted
+            .into_iter()
+            .zip(0_u64..)
+            .enumerate()
+            .map(|(place, ((value, count), order))| {
+                let is_on = filters.has(field, &value);
+                let selector = format!("{name} {value} {count} {}", wording::switch(is_on));
+                let (only, added) = (value.clone(), value.clone());
+                let check = div()
+                    .id(ElementId::NamedInteger("filter-check".into(), order))
+                    .debug_selector(|| format!("Check {name} {value}"))
+                    .flex_none()
+                    .cursor_pointer()
+                    .child(
+                        (if is_on {
+                            Icon::Checked
+                        } else {
+                            Icon::Unchecked
+                        })
+                        .draw(if is_on { tokens.accent } else { tokens.faint }, icon_side),
+                    )
+                    .on_click(context.listener(move |shell, _, _, shell_context| {
+                        shell_context.stop_propagation();
+                        shell.toggle_filter(field, added.clone(), shell_context);
+                    }));
+                row(
+                    ElementId::NamedInteger("filter-value".into(), order),
+                    tokens,
+                )
+                .when(place == highlighted, |chosen| chosen.bg(tokens.selected))
+                .debug_selector(|| selector)
+                .role(Role::CheckBox)
+                .aria_label(value.clone())
+                .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
+                .child(check)
+                .when(field == Field::Country, |country| {
+                    country.child(flags::mark(Flag::named(&value), scale, tokens))
                 })
-                .draw(if is_on { tokens.accent } else { tokens.faint }, icon_side),
-            )
-            .when(field == Field::Country, |country| {
-                country.child(flags::mark(Flag::named(&value), scale, tokens))
-            })
-            .child(div().flex_1().min_w_0().truncate().child(value))
-            .child(number(count.to_string(), tokens))
-            .on_click(context.listener(move |shell, _, _, shell_context| {
-                shell.toggle_filter(field, chosen.clone(), shell_context);
-            }))
-        });
+                .child(named(&value, place == highlighted))
+                .child(number(count.to_string(), tokens))
+                .on_click(context.listener(move |shell, _, _, shell_context| {
+                    shell.show_only_filter(field, only.clone(), shell_context);
+                }))
+            });
     div()
         .w(px(VALUES_WIDTH))
         .child(back)
@@ -318,8 +461,8 @@ pub(crate) fn chips(
                         .hover(move |style| style.text_color(tokens.accent_text))
                         .child(div().flex_none().text_color(tokens.muted).child(name))
                         .child(div().min_w_0().truncate().child(text))
-                        .on_click(context.listener(move |shell, _, _, shell_context| {
-                            shell.open_filter(Some(field), shell_context);
+                        .on_click(context.listener(move |shell, _, window, shell_context| {
+                            shell.open_filter(Some(field), window, shell_context);
                         })),
                 )
                 .child(

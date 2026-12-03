@@ -8,7 +8,7 @@ use crate::choices::{
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
-use crate::filters::{self, Filters};
+use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Dragged};
@@ -77,7 +77,7 @@ pub(crate) enum Overlay {
     Row(Menu),
     Picker(Picker),
     Palette(Palette),
-    Filter(Option<filters::Field>),
+    Filter(FilterMenu),
     Columns,
     Heading(Column, Point<Pixels>),
     Arrange(ListName, Point<Pixels>),
@@ -101,6 +101,7 @@ pub(crate) struct Shell {
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
     source_search: Entity<InputState>,
+    filter_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
     lists_area: Area,
     is_saved_heading_hovered: bool,
@@ -305,6 +306,21 @@ impl Shell {
         let saved = engine
             .sniffer()
             .map_or_else(BTreeMap::new, Sniffer::window_choices);
+        let filter_search = context
+            .new(|input| InputState::new(window, input).placeholder(wording::SEARCH_FILTERS));
+        context
+            .subscribe(
+                &filter_search,
+                |shell, _, event: &InputEvent, shell_context| {
+                    if matches!(event, InputEvent::Change)
+                        && let Some(Overlay::Filter(menu)) = &mut shell.overlay
+                    {
+                        menu.highlighted = 0;
+                        shell_context.notify();
+                    }
+                },
+            )
+            .detach();
         let choices = Choices::read(&saved);
         keymap::bind(context, Keymap::read(&saved));
         let kept = Resume::read(&saved, engine.lists(), &choices.hidden);
@@ -334,6 +350,7 @@ impl Shell {
             command_search,
             command_scroll: ScrollHandle::new(),
             source_search,
+            filter_search,
             rows_scroll: UniformListScrollHandle::new(),
             lists_area: Area::default(),
             is_saved_heading_hovered: false,
@@ -978,8 +995,7 @@ impl Shell {
                 if !self.place.is_session() {
                     self.place = Place::Everyone;
                 }
-                window.focus(&self.focus, context);
-                self.open_filter(None, context);
+                self.open_filter(None, window, context);
             }
             Command::ClearFilters => self.clear_filter(None, context),
             Command::Columns => {
@@ -1274,11 +1290,14 @@ impl Shell {
             context.notify();
             return;
         }
-        if matches!(self.overlay, Some(Overlay::Picker(_))) {
+        if let Some(Overlay::Picker(_) | Overlay::Filter(_)) = &self.overlay {
             let is_bare = !keystroke.modifiers.modified();
-            match key {
-                "escape" if is_bare => self.close_picker(window, context),
-                "enter" if is_bare => self.act_on_highlighted(window, context),
+            match (key, &self.overlay) {
+                ("escape", _) if is_bare => self.close_picker(window, context),
+                ("enter", Some(Overlay::Filter(menu))) if is_bare => {
+                    self.act_on_filter(*menu, window, context);
+                }
+                ("enter", _) if is_bare => self.act_on_highlighted(window, context),
                 _ => return,
             }
             context.stop_propagation();
@@ -1438,6 +1457,14 @@ impl Shell {
     }
 
     fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
+        if let Some(Overlay::Filter(menu)) = &self.overlay {
+            let count = self.filter_offered(*menu, context).len();
+            if let Some(Overlay::Filter(moved)) = &mut self.overlay {
+                moved.highlighted = step.moved(moved.highlighted, count, palette::page());
+            }
+            context.notify();
+            return;
+        }
         if let Some(Overlay::Picker(picker)) = &self.overlay {
             let count = picker::acts(&self.picker_sections(picker, context)).len();
             let next = step.moved(picker.highlighted, count, palette::page());
@@ -2226,9 +2253,60 @@ impl Shell {
     pub(crate) fn open_filter(
         &mut self,
         field: Option<filters::Field>,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.overlay = Some(Overlay::Filter(field));
+        self.overlay = Some(Overlay::Filter(FilterMenu::at(field)));
+        self.filter_search.update(context, |input, input_context| {
+            input.set_value("", window, input_context);
+            input.focus(window, input_context);
+        });
+        context.notify();
+    }
+
+    fn filter_offered(&self, menu: FilterMenu, context: &App) -> filters::Listed {
+        let query = Query::new(&self.filter_search.read(context).value());
+        filters::Listed::of(menu, &query, |field| {
+            self.engine.view().map_or_else(Vec::new, |view| {
+                filters::counts(
+                    field,
+                    &view.sightings,
+                    &self.place,
+                    self.engine.notebook().ok(),
+                    &self.filters,
+                )
+            })
+        })
+    }
+
+    fn act_on_filter(
+        &mut self,
+        menu: FilterMenu,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let highlighted = menu.highlighted;
+        match self.filter_offered(menu, context) {
+            filters::Listed::Fields(fields) => {
+                if let Some(&field) = fields.get(highlighted) {
+                    self.open_filter(Some(field), window, context);
+                }
+            }
+            filters::Listed::Values(field, values) => {
+                if let Some((value, _)) = values.into_iter().nth(highlighted) {
+                    self.show_only_filter(field, value, context);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn show_only_filter(
+        &mut self,
+        field: filters::Field,
+        value: String,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.filters.show_only(field, value);
         context.notify();
     }
 
@@ -2987,8 +3065,8 @@ impl Shell {
                         .absolute()
                         .size_full(),
                     )
-                    .on_click(context.listener(|shell, _, _, shell_context| {
-                        shell.open_filter(None, shell_context);
+                    .on_click(context.listener(|shell, _, window, shell_context| {
+                        shell.open_filter(None, window, shell_context);
                     }))
                     .into_any_element(),
                 parts::icon_button(wording::COLUMNS, Icon::Columns, icon_side, tokens)
@@ -3779,34 +3857,17 @@ impl Render for Shell {
                 icon_side,
                 context,
             ),
-            Overlay::Filter(field) => menu::popover(
+            Overlay::Filter(menu) => menu::popover(
                 self.filter_area
                     .get()
                     .map_or_else(Point::default, |area| area.bottom_left()),
-                match field {
-                    Some(chosen) => filters::values(
-                        *chosen,
-                        self.engine.view().map_or_else(Vec::new, |view| {
-                            filters::counts(
-                                *chosen,
-                                &view.sightings,
-                                &self.place,
-                                self.engine.notebook().ok(),
-                                &self.filters,
-                            )
-                        }),
-                        &self.filters,
-                        tokens,
-                        window.scale_factor(),
-                        context,
-                    ),
-                    None => filters::fields(
-                        &self.filters,
-                        tokens,
-                        tokens::small_icon_side(window.scale_factor()),
-                        context,
-                    ),
-                },
+                filters::panel(
+                    (*menu, self.filter_offered(*menu, context)),
+                    (&self.filters, &self.filter_search),
+                    tokens,
+                    window.scale_factor(),
+                    context,
+                ),
                 tokens,
                 context,
             ),

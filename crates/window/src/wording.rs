@@ -212,6 +212,7 @@ pub(crate) const SEARCH_COMMANDS: &str = "Search commands, settings, pages, list
 pub(crate) const SEARCH_PLACES: &str = "Search peers, lists and pages";
 pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
 pub(crate) const NOTHING_MATCHES: &str = "Nothing matches.";
+pub(crate) const SEARCH_FILTERS: &str = "Search filters";
 pub(crate) const RUN: &str = "Run";
 pub(crate) const CHANGE_SHORTCUT: &str = "Change shortcut";
 pub(crate) const PRESS_SHORTCUT: &str = "Press the new shortcut";
