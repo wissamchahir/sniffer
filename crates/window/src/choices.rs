@@ -1,3 +1,4 @@
+use crate::details::Section;
 use crate::peers::Column;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
@@ -11,7 +12,9 @@ use strum::VariantArray;
 #[cfg(test)]
 mod tests;
 
+const CLOSED: &str = "closed";
 const HIDDEN: &str = "hidden";
+const OPEN: &str = "open";
 const NARROWEST: f32 = 48.0;
 const WIDEST: f32 = 600.0;
 const SHOWN: &str = "shown";
@@ -600,6 +603,7 @@ pub(crate) struct Choices {
     pub(crate) developer: Developer,
     pub(crate) first_run: FirstRun,
     pub(crate) hidden: BTreeSet<Column>,
+    pub(crate) closed: BTreeSet<Section>,
     pub(crate) widths: Widths,
     pub(crate) order: Order,
 }
@@ -645,6 +649,15 @@ impl Choices {
             developer: Developer::read(saved),
             first_run: FirstRun::read(saved),
             hidden,
+            closed: Section::VARIANTS
+                .iter()
+                .copied()
+                .filter(|section| {
+                    saved.iter().any(|(name, value)| {
+                        name.text() == section_name(*section) && value.text() == CLOSED
+                    })
+                })
+                .collect(),
             widths: Widths::read(saved),
             order: Order::read(saved),
         }
@@ -847,4 +860,15 @@ fn column_name(column: Column) -> String {
 
 fn place_name(column: Column) -> String {
     format!("column-place-{}", column.word())
+}
+
+pub(crate) fn section_saved(section: Section, is_closed: bool) -> Option<SettingValue> {
+    Some(SettingValue::Window {
+        name: WindowWord::parse(&section_name(section))?,
+        value: WindowWord::parse(if is_closed { CLOSED } else { OPEN })?,
+    })
+}
+
+fn section_name(section: Section) -> String {
+    format!("details-group-{}", section.word())
 }

@@ -3,10 +3,10 @@ use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
     self, Animation, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Resize, Rules,
-    Sidebar, Toward, WheelText, column_saved,
+    Sidebar, Toward, WheelText, column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
-use crate::details::{self, Field, Fields};
+use crate::details::{self, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::first_run;
@@ -1631,6 +1631,17 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn toggle_section(&mut self, section: Section, context: &mut Context<'_, Self>) {
+        let is_closed = !self.choices.closed.remove(&section);
+        if is_closed {
+            self.choices.closed.insert(section);
+        }
+        if let Some(value) = section_saved(section, is_closed) {
+            self.submit(Edit::from(value), context);
+        }
+        context.notify();
+    }
+
     pub(crate) fn show_all_columns(&mut self, context: &mut Context<'_, Self>) {
         let values: Vec<SettingValue> = self
             .choices
@@ -2777,6 +2788,7 @@ impl Render for Shell {
                     placement: self.choices.details,
                     sources: self.choices.sources,
                     addresses: self.choices.addresses,
+                    closed: &self.choices.closed,
                 },
                 chart,
                 (tokens, Inks::of(self.appearance())),

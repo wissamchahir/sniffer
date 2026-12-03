@@ -18,6 +18,7 @@ use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
+use strum::VariantArray;
 
 #[cfg(test)]
 mod tests;
@@ -25,13 +26,25 @@ mod tests;
 const FACT_NAME_WIDTH: f32 = 96.0;
 const SOURCE_SIZE: f32 = 11.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub(crate) enum Section {
     Location,
     Network,
     Traffic,
     Notes,
     History,
+}
+
+impl Section {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Location => "location",
+            Self::Network => "network",
+            Self::Traffic => "traffic",
+            Self::Notes => "notes",
+            Self::History => "history",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +185,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) placement: Details,
     pub(crate) sources: SourceLines,
     pub(crate) addresses: Addresses,
+    pub(crate) closed: &'shell BTreeSet<Section>,
 }
 
 pub(crate) fn facts(
@@ -337,7 +351,7 @@ pub(crate) fn details(
                         }),
                 )
                 .collect();
-            (!members.is_empty()).then(|| block(section, members, tokens))
+            (!members.is_empty()).then(|| block(section, members, (shown, tokens), context))
         })
         .collect();
     let header = div()
@@ -408,36 +422,67 @@ pub(crate) fn details(
                     )
                 })
                 .children(sections)
-                .child(block(Section::Notes, notes(shown, tokens, context), tokens))
+                .child(block(
+                    Section::Notes,
+                    notes(shown, tokens, context),
+                    (shown, tokens),
+                    context,
+                ))
                 .children(shown.history.map(|history| {
                     let facts = remembered(history)
                         .iter()
                         .map(|row| fact(row, (None, shown.sources), tokens))
                         .collect();
-                    block(Section::History, facts, tokens)
+                    block(Section::History, facts, (shown, tokens), context)
                 })),
         )
 }
 
-fn block(section: Section, rows: Vec<AnyElement>, tokens: Tokens) -> Div {
+fn block(
+    section: Section,
+    rows: Vec<AnyElement>,
+    (shown, tokens): (&Shown<'_>, Tokens),
+    context: &Context<'_, Shell>,
+) -> Div {
     let name = wording::section(section);
+    let is_open = !shown.closed.contains(&section);
+    let chevron = if is_open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
     div()
         .flex()
         .flex_col()
-        .pb(px(tokens::GAP))
+        .when(is_open, |open| open.pb(px(tokens::GAP)))
         .border_b_1()
         .border_color(tokens.rule)
         .child(
             div()
+                .id(SharedString::from(format!(
+                    "details-section-{}",
+                    section.word()
+                )))
                 .debug_selector(|| format!("Section {name}"))
+                .role(Role::Button)
+                .aria_label(name)
+                .aria_expanded(is_open)
+                .tab_index(0)
                 .flex()
                 .items_center()
                 .h(px(tokens::ITEM_HEIGHT))
                 .px(px(tokens::HEADER_INSET))
+                .cursor_pointer()
                 .font_weight(FontWeight::MEDIUM)
-                .child(name),
+                .hover(move |style| style.bg(tokens.hover))
+                .focus_visible(move |style| style.bg(tokens.selected))
+                .child(div().flex_1().child(name))
+                .child(chevron.draw(tokens.faint, tokens::small_icon_side(shown.scale)))
+                .on_click(context.listener(move |shell, _, _, shell_context| {
+                    shell.toggle_section(section, shell_context);
+                })),
         )
-        .children(rows)
+        .when(is_open, |open| open.children(rows))
 }
 
 fn fact(

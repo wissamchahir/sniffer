@@ -138,6 +138,43 @@ fn the_hops_count_each_change_of_route(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_closed_group_hides_its_facts_and_stays_closed_after_a_restart(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    click(window, "Section Network");
+    assert!(!is_drawn(window, "Details IP version: IPv4"));
+    assert!(is_drawn(window, "Details Country: United States"));
+    click(window, "Section Your notes");
+    assert!(!is_drawn(window, "Field Label"));
+    click(window, "Section Your notes");
+    assert!(is_drawn(window, "Field Label"));
+    refresh(&shell, window);
+    let saved = shell.update(window, |view, _| {
+        let choices = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices();
+        view.engine_mut().stop();
+        choices
+    });
+    let word = |text| WindowWord::parse(text).expect("a word");
+    assert_eq!(
+        saved.get(&word("details-group-network")),
+        Some(&word("closed"))
+    );
+    assert_eq!(saved.get(&word("details-group-notes")), Some(&word("open")));
+    let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(again, ROW);
+    assert!(is_drawn(again, "Section Network"));
+    assert!(!is_drawn(again, "Details IP version: IPv4"));
+    assert!(is_drawn(again, "Field Label"));
+    click(again, "Section Network");
+    assert!(is_drawn(again, "Details IP version: IPv4"));
+}
+
+#[gpui::test]
 fn escape_closes_the_details(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     click(window, ROW);

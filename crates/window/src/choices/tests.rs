@@ -3,6 +3,7 @@ use super::{
     FontRole, Fonts, Order, OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines,
     TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
+use crate::details::Section;
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::effects::Motion;
@@ -48,6 +49,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         developer: Developer::Off,
         first_run: FirstRun::Unseen,
         hidden: hidden_at_first(),
+        closed: BTreeSet::new(),
         widths: Widths::default(),
         order: Order::default(),
     };
@@ -69,7 +71,10 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("own-addresses", "hidden"),
             ("developer", "on"),
             ("first-run", "seen"),
-            ("wheel-text-size", "off")
+            ("wheel-text-size", "off"),
+            ("details-group-network", "closed"),
+            ("details-group-history", "closed"),
+            ("details-group-traffic", "open")
         ])),
         Choices {
             theme: Theme::Dark,
@@ -90,6 +95,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             developer: Developer::On,
             first_run: FirstRun::Seen,
             wheel: WheelText::Off,
+            closed: BTreeSet::from([Section::Network, Section::History]),
             ..first.clone()
         }
     );
