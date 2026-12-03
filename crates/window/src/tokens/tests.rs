@@ -61,7 +61,7 @@ fn text_and_icons_stay_readable_in_every_theme_and_accent() {
                 ("faint", tokens.faint),
             ]
             .into_iter()
-            .chain(tokens.lists.map(|color| ("list", color)));
+            .chain(tokens.lists().map(|color| ("list", color)));
             for (name, color) in marks {
                 for (under, background) in [("panel", tokens.panel), ("selected", tokens.selected)]
                 {
@@ -84,6 +84,6 @@ fn each_list_color_draws_its_own_list_token() {
             .iter()
             .map(|color| tokens.list(*color))
             .collect();
-        assert_eq!(colors, tokens.lists);
+        assert_eq!(colors, tokens.lists());
     }
 }

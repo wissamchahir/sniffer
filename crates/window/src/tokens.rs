@@ -53,6 +53,22 @@ pub(crate) const STRIP_WIDTH: f32 = 132.0;
 pub(crate) const PEER_CHART_HEIGHT: f32 = 96.0;
 pub(crate) const PEER_CHART_TICK: f32 = 10.0;
 const ICON_DOTS: f32 = 12.0;
+const DARK_LISTS: [(f32, f32); 6] = [
+    (240.0, 0.1),
+    (75.0, 0.14),
+    (315.0, 0.16),
+    (25.0, 0.16),
+    (150.0, 0.14),
+    (350.0, 0.14),
+];
+const LIGHT_LISTS: [(f32, f32); 6] = [
+    (245.0, 0.12),
+    (65.0, 0.13),
+    (315.0, 0.2),
+    (25.0, 0.19),
+    (150.0, 0.13),
+    (350.0, 0.18),
+];
 const ICON_SIDE: f32 = 18.0;
 const SMALL_ICON_SIDE: f32 = 12.0;
 
@@ -92,7 +108,7 @@ pub(crate) struct Tokens {
     pub(crate) faint: Hsla,
     pub(crate) accent: Hsla,
     pub(crate) unlinked: Hsla,
-    pub(crate) lists: [Hsla; 6],
+    appearance: Appearance,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -158,15 +174,7 @@ impl Tokens {
                 faint: gray(0.65),
                 accent: accent_color,
                 unlinked: oklch(0.74, 0.1, 240.0),
-                lists: [
-                    (240.0, 0.1),
-                    (75.0, 0.14),
-                    (315.0, 0.16),
-                    (25.0, 0.16),
-                    (150.0, 0.14),
-                    (350.0, 0.14),
-                ]
-                .map(|(hue, chroma)| oklch(0.76, chroma, hue)),
+                appearance,
             },
             Appearance::Light => Self {
                 background: gray(1.0),
@@ -179,21 +187,20 @@ impl Tokens {
                 faint: gray(0.5),
                 accent: accent_color,
                 unlinked: oklch(0.52, 0.12, 245.0),
-                lists: [
-                    (245.0, 0.12),
-                    (65.0, 0.13),
-                    (315.0, 0.2),
-                    (25.0, 0.19),
-                    (150.0, 0.13),
-                    (350.0, 0.18),
-                ]
-                .map(|(hue, chroma)| oklch(0.54, chroma, hue)),
+                appearance,
             },
         }
     }
 
+    pub(crate) fn lists(self) -> [Hsla; 6] {
+        match self.appearance {
+            Appearance::Dark => DARK_LISTS.map(|(hue, chroma)| oklch(0.76, chroma, hue)),
+            Appearance::Light => LIGHT_LISTS.map(|(hue, chroma)| oklch(0.54, chroma, hue)),
+        }
+    }
+
     pub(crate) fn list(self, color: ListColor) -> Hsla {
-        let [blue, amber, violet, red, green, pink] = self.lists;
+        let [blue, amber, violet, red, green, pink] = self.lists();
         match color {
             ListColor::Blue => blue,
             ListColor::Amber => amber,
