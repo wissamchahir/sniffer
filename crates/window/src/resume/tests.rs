@@ -54,6 +54,8 @@ fn written(values: Vec<SettingValue>) -> Vec<(String, String)> {
             | SettingValue::LineTarget(_)
             | SettingValue::Lookups(_)
             | SettingValue::Alert { .. }
+            | SettingValue::Delivery { .. }
+            | SettingValue::Volume(_)
             | SettingValue::Column { .. } => None,
         })
         .collect()
@@ -242,6 +244,8 @@ fn reads_a_placement_only_with_its_opening_its_origin_and_a_size() {
             | SettingValue::LineTarget(_)
             | SettingValue::Lookups(_)
             | SettingValue::Alert { .. }
+            | SettingValue::Delivery { .. }
+            | SettingValue::Volume(_)
             | SettingValue::Column { .. } => None,
         })
         .collect();

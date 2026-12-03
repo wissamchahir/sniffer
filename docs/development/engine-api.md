@@ -306,6 +306,10 @@ The engine remembers each address's place, network and type until the lists publ
 - Neighbours are read only while `NewDevice` is on and a capture runs on an adapter other than this PC's own.
 - A line loses packets at an echo with no answer after an answered echo, so a line that never answered has no start to tell.
 - No alert has a threshold, and every alert is off in a notebook that has never saved one.
+- `AlertSettings` also holds, for each kind, a switch for each `Delivery`: the sidebar mark, the system notification, the taskbar badge and the sound.
+  Every delivery of a kind is on until you turn it off, and `delivers` answers whether a kind is on and reaches you that way.
+- `AlertSettings::volume` is the sound's `Volume`, a percent from 0 to 100 of the sound file's own level, and 100 until you change it.
+  No source gives a level louder than the file, so the volume stops there.
 
 ## The watch view
 

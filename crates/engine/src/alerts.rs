@@ -53,15 +53,147 @@ impl AlertKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
+pub enum Delivery {
+    Mark,
+    System,
+    Badge,
+    Sound,
+}
+
+impl Delivery {
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Mark => "mark",
+            Self::System => "system",
+            Self::Badge => "badge",
+            Self::Sound => "sound",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::VARIANTS
+            .iter()
+            .find(|delivery| delivery.word() == text)
+            .copied()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Volume(u8);
+
+impl Volume {
+    pub const LOUDEST: Self = Self(100);
+
+    #[must_use]
+    pub fn new(percent: u8) -> Option<Self> {
+        (percent <= Self::LOUDEST.0).then_some(Self(percent))
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        text.trim().parse().ok().and_then(Self::new)
+    }
+
+    #[must_use]
+    pub const fn percent(self) -> u8 {
+        self.0
+    }
+}
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self::LOUDEST
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AlertSettings {
     enabled: u8,
+    muted: Muted,
+    volume: Volume,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Muted {
+    mark: u8,
+    system: u8,
+    badge: u8,
+    sound: u8,
+}
+
+impl Muted {
+    const fn kinds(self, delivery: Delivery) -> u8 {
+        match delivery {
+            Delivery::Mark => self.mark,
+            Delivery::System => self.system,
+            Delivery::Badge => self.badge,
+            Delivery::Sound => self.sound,
+        }
+    }
+
+    const fn with(self, delivery: Delivery, kinds: u8) -> Self {
+        match delivery {
+            Delivery::Mark => Self {
+                mark: kinds,
+                ..self
+            },
+            Delivery::System => Self {
+                system: kinds,
+                ..self
+            },
+            Delivery::Badge => Self {
+                badge: kinds,
+                ..self
+            },
+            Delivery::Sound => Self {
+                sound: kinds,
+                ..self
+            },
+        }
+    }
 }
 
 impl AlertSettings {
     #[must_use]
     pub const fn is_enabled(self, kind: AlertKind) -> bool {
         self.enabled & kind.bit() != 0
+    }
+
+    #[must_use]
+    pub const fn delivers(self, kind: AlertKind, delivery: Delivery) -> bool {
+        self.is_enabled(kind) && self.is_delivery_on(kind, delivery)
+    }
+
+    #[must_use]
+    pub const fn is_delivery_on(self, kind: AlertKind, delivery: Delivery) -> bool {
+        self.muted.kinds(delivery) & kind.bit() == 0
+    }
+
+    #[must_use]
+    pub const fn with_delivery(self, kind: AlertKind, delivery: Delivery, is_on: bool) -> Self {
+        let kinds = self.muted.kinds(delivery);
+        let muted = if is_on {
+            kinds & !kind.bit()
+        } else {
+            kinds | kind.bit()
+        };
+        Self {
+            muted: self.muted.with(delivery, muted),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub const fn volume(self) -> Volume {
+        self.volume
+    }
+
+    #[must_use]
+    pub const fn with_volume(self, volume: Volume) -> Self {
+        Self { volume, ..self }
     }
 
     #[must_use]
@@ -76,7 +208,7 @@ impl AlertSettings {
         } else {
             self.enabled & !kind.bit()
         };
-        Self { enabled }
+        Self { enabled, ..self }
     }
 }
 

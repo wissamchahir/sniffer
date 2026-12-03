@@ -1,4 +1,4 @@
-use crate::alerts::{AlertKind, AlertSettings};
+use crate::alerts::{AlertKind, AlertSettings, Delivery, Volume};
 use crate::mirroring::Mirroring;
 use crate::setting::WindowWord;
 use crate::storage::database::DatabaseFailure;
@@ -621,6 +621,71 @@ fn reads_each_alert_as_off_unless_its_row_says_on() {
             .with(AlertKind::NewPeer, true)
             .with(AlertKind::LineLoss, true)
     );
+}
+
+#[test]
+fn keeps_each_delivery_switch_and_the_volume_and_skips_a_row_it_cannot_read() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    let quieter = Volume::new(30).expect("30 is a volume");
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::Set(vec![
+                SettingValue::Alert {
+                    kind: AlertKind::NewPeer,
+                    is_enabled: true,
+                },
+                SettingValue::Delivery {
+                    kind: AlertKind::NewPeer,
+                    delivery: Delivery::Badge,
+                    is_on: false,
+                },
+                SettingValue::Volume(quieter),
+            ])
+        ),
+        Ok(())
+    );
+    let names = read_settings(&database);
+    assert!(names.contains(&("alert-new-peer-badge".to_owned(), "off".to_owned())));
+    assert!(names.contains(&("alert-volume".to_owned(), "30".to_owned())));
+    for (name, value) in [
+        ("alert-line-loss-sound", "OFF"),
+        ("alert-line-loss-chime", "off"),
+        ("alert-lost-sound", "off"),
+        ("alert-new-device-mark", "maybe"),
+    ] {
+        database
+            .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+            .expect("an insert")
+            .run(&[Value::Text(name), Value::Text(value)])
+            .expect("SQLite stores the row");
+    }
+    assert_eq!(
+        opened(&database).settings.alerts(),
+        AlertSettings::default()
+            .with(AlertKind::NewPeer, true)
+            .with_delivery(AlertKind::NewPeer, Delivery::Badge, false)
+            .with_delivery(AlertKind::LineLoss, Delivery::Sound, false)
+            .with_volume(quieter)
+    );
+    database
+        .prepare("UPDATE settings SET value = ? WHERE name = ?")
+        .expect("an update")
+        .run(&[Value::Text("101"), Value::Text("alert-volume")])
+        .expect("SQLite stores the row");
+    assert_eq!(
+        opened(&database).settings.alerts().volume(),
+        Volume::LOUDEST
+    );
+}
+
+fn read_settings(database: &Database) -> Vec<(String, String)> {
+    super::read(database, "SELECT name, value FROM settings", &[], |row| {
+        Ok((row.required_text(0)?, row.required_text(1)?))
+    })
+    .expect("the settings read")
+    .rows
 }
 
 #[test]

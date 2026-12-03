@@ -4,8 +4,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker, grouped, switch_of,
-    switch_word,
+    Alert, AlertKind, AlertSettings, Delivery, SHORTEST_LEAVING_SILENCE, Tracker, Volume, grouped,
+    switch_of, switch_word,
 };
 use crate::VariantArray as _;
 use crate::capture::Observation;
@@ -92,6 +92,62 @@ fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
     assert!(two.is_enabled(AlertKind::NewDevice) && two.is_enabled(AlertKind::LineLoss));
     assert_eq!(two.with(AlertKind::LineLoss, false), one);
     assert_eq!(one.with(AlertKind::NewDevice, false), off);
+}
+
+#[test]
+fn names_each_delivery_by_a_word_that_parses_back_to_it() {
+    let words: Vec<&str> = Delivery::VARIANTS
+        .iter()
+        .map(|delivery| delivery.word())
+        .collect();
+    assert_eq!(words, ["mark", "system", "badge", "sound"]);
+    for &delivery in Delivery::VARIANTS {
+        assert_eq!(Delivery::parse(delivery.word()), Some(delivery));
+    }
+    assert_eq!(Delivery::parse("Sound"), None);
+}
+
+#[test]
+fn delivers_every_way_only_once_its_kind_is_on_and_turns_one_way_off_alone() {
+    let off = AlertSettings::default();
+    for &kind in AlertKind::VARIANTS {
+        for &delivery in Delivery::VARIANTS {
+            assert!(off.is_delivery_on(kind, delivery), "{kind:?} {delivery:?}");
+            assert!(!off.delivers(kind, delivery), "{kind:?} {delivery:?}");
+        }
+    }
+    let on = off.with(AlertKind::LineLoss, true);
+    let quiet = on.with_delivery(AlertKind::LineLoss, Delivery::Sound, false);
+    for &kind in AlertKind::VARIANTS {
+        for &delivery in Delivery::VARIANTS {
+            assert_eq!(
+                quiet.delivers(kind, delivery),
+                kind == AlertKind::LineLoss && delivery != Delivery::Sound,
+                "{kind:?} {delivery:?}"
+            );
+        }
+    }
+    assert!(quiet.is_enabled(AlertKind::LineLoss));
+    assert_eq!(
+        quiet.with_delivery(AlertKind::LineLoss, Delivery::Sound, true),
+        on
+    );
+}
+
+#[test]
+fn holds_a_volume_from_silent_to_the_sound_file_s_own_level() {
+    assert_eq!(AlertSettings::default().volume(), Volume::LOUDEST);
+    assert_eq!(Volume::LOUDEST.percent(), 100);
+    assert_eq!(Volume::new(101), None);
+    assert_eq!(Volume::parse(" 40 ").map(Volume::percent), Some(40));
+    assert_eq!(Volume::parse("0").map(Volume::percent), Some(0));
+    assert_eq!(Volume::parse("loud"), None);
+    assert_eq!(Volume::parse("-1"), None);
+    let quieter = Volume::new(25).expect("25 is a volume");
+    assert_eq!(
+        AlertSettings::default().with_volume(quieter).volume(),
+        quieter
+    );
 }
 
 fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr)]) {
