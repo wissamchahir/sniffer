@@ -22,7 +22,7 @@ use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::line::tenths_of_a_millisecond;
-use sniffer_engine::lists::ip_types::IpType;
+use sniffer_engine::lists::ip_types::{CompanyNetwork, IpType};
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
@@ -93,6 +93,7 @@ pub(crate) const IMPORT_TITLE: &str = "Import saved people";
 pub(crate) const DIFFERENCES: &str = "Labels and notes that differ";
 pub(crate) const NOTHING_TO_IMPORT: &str = "This file has nothing to add to your saved people.";
 pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) const HIDE_ANYWAY: &str = "Hide anyway";
 pub(crate) const CLOSE: &str = "Close";
 pub(crate) const NO_OPEN_WINDOW: &str = "The Open window didn't open.";
 pub(crate) const NO_SAVE_WINDOW: &str = "The Save window didn't open.";
@@ -102,7 +103,7 @@ pub(crate) const SEARCH_SETTINGS: &str = "Search settings";
 pub(crate) const SEARCH_RESULTS: &str = "Search results";
 pub(crate) const NO_SETTINGS_MATCH: &str = "No settings match.";
 pub(crate) const NO_RULES: &str =
-    "There are no hide rules. To add one, right-click a peer and select Hide.";
+    "There are no hide rules. To add one, right-click a peer and select Hide this address.";
 pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
     "Sets a light or dark theme. System matches the system\u{2019}s theme.";
@@ -465,17 +466,71 @@ pub(crate) fn choice(choice: &Choice) -> String {
     }
 }
 
-pub(crate) fn unhidden(address: &str, error: &HideError) -> String {
-    match error {
-        HideError::Refused(Refusal::Unconfirmed { .. }) => format!(
-            "Sniffer didn't hide {address}, because it's in a Game server network, where game relays live. To hide it anyway, use sniffer types with --hide-address and --confirm."
-        ),
-        HideError::Refused(Refusal::Stray(_)) => format!("Sniffer didn't hide {address}."),
-        HideError::Unsaved(problem) => {
+fn hidden_target(target: &Target, addresses: Addresses) -> String {
+    match target {
+        Target::Address(shown) => address(*shown, addresses),
+        Target::Block(_)
+        | Target::Network(_)
+        | Target::Organization(_)
+        | Target::Type(_)
+        | Target::Country(_)
+        | Target::Port { .. } => rule_target(target, addresses),
+    }
+}
+
+pub(crate) fn hide_anyway(
+    target: &Target,
+    networks: &[CompanyNetwork],
+    addresses: Addresses,
+) -> String {
+    let named: Vec<String> = networks
+        .iter()
+        .map(|company_network| {
             format!(
-                "Sniffer didn't hide {address}. {}",
-                notebook_problem(problem)
+                "{} (AS{})",
+                text::shown(&company_network.company),
+                company_network.network.number()
             )
+        })
+        .collect();
+    let (last, others) = named
+        .split_last()
+        .map_or((String::new(), &[][..]), |(last, others)| {
+            (last.clone(), others)
+        });
+    let joined = if others.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", others.join(", "))
+    };
+    let kind = if networks.len() > 1 {
+        "Game server networks"
+    } else {
+        "a Game server network"
+    };
+    let opening = match target {
+        Target::Address(shown) => format!("{} is in", address(*shown, addresses)),
+        Target::Block(_)
+        | Target::Network(_)
+        | Target::Organization(_)
+        | Target::Type(_)
+        | Target::Country(_)
+        | Target::Port { .. } => format!("{} covers", rule_target(target, addresses)),
+    };
+    format!(
+        "{opening} {joined}, {kind}. Game relays live there, and a player behind a relay shows only as that relay."
+    )
+}
+
+pub(crate) fn unhidden(target: &Target, addresses: Addresses, error: &HideError) -> String {
+    let shown = hidden_target(target, addresses);
+    match error {
+        HideError::Refused(Refusal::Unconfirmed { .. }) => {
+            format!("Sniffer didn't hide {shown}, because it covers a Game server network.")
+        }
+        HideError::Refused(Refusal::Stray(_)) => format!("Sniffer didn't hide {shown}."),
+        HideError::Unsaved(problem) => {
+            format!("Sniffer didn't hide {shown}. {}", notebook_problem(problem))
         }
     }
 }

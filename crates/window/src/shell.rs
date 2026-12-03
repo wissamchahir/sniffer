@@ -32,7 +32,8 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
-use sniffer_engine::hiding::Target;
+use sniffer_engine::hiding::{HideError, Refusal, Target};
+use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
@@ -46,6 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 use std::time::SystemTime;
 use strum::VariantArray as _;
 
@@ -67,6 +69,7 @@ pub(crate) enum Overlay {
     Naming(Naming, Point<Pixels>),
     Arrange(ListName, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
+    Hide(Target, Vec<CompanyNetwork>, Point<Pixels>),
 }
 
 pub(crate) struct Shell {
@@ -647,7 +650,7 @@ impl Shell {
                 Some(SettingValue::Mirroring(mirroring))
             }
             Change::RuleOn(target) => {
-                self.hide(target);
+                self.hide(&target, window.mouse_position());
                 None
             }
             Change::RuleOff(id) => {
@@ -693,11 +696,28 @@ impl Shell {
         }
     }
 
-    fn hide(&mut self, target: Target) {
-        let shown = wording::rule_target(&target, self.choices.addresses);
-        if let Err(error) = self.engine.hide(target) {
-            self.message = Some(wording::unhidden(&shown, &error).into());
+    fn hide(&mut self, target: &Target, position: Point<Pixels>) {
+        match self.engine.hide(target.clone(), &[]) {
+            Ok(_) => {}
+            Err(HideError::Refused(Refusal::Unconfirmed {
+                target: refused,
+                networks,
+            })) => {
+                self.overlay = Some(Overlay::Hide(refused, networks, position));
+            }
+            Err(error) => {
+                self.message =
+                    Some(wording::unhidden(target, self.choices.addresses, &error).into());
+            }
         }
+    }
+
+    pub(crate) fn hide_anyway(&mut self, target: &Target, context: &mut Context<'_, Self>) {
+        self.overlay = None;
+        if let Err(error) = self.engine.hide(target.clone(), slice::from_ref(target)) {
+            self.message = Some(wording::unhidden(target, self.choices.addresses, &error).into());
+        }
+        context.notify();
     }
 
     fn save_line_target(&mut self, context: &mut Context<'_, Self>) {
@@ -1289,7 +1309,7 @@ impl Shell {
 
     pub(crate) fn choose_from_menu(
         &mut self,
-        address: IpAddr,
+        Menu { address, position }: Menu,
         choice: &Choice,
         window: &mut Window,
         context: &mut Context<'_, Self>,
@@ -1320,13 +1340,8 @@ impl Shell {
                 }
                 self.filters.show_only(*field, value.clone());
             }
-            Choice::Hide => {
-                if let Err(error) = self.engine.hide(Target::Address(address)) {
-                    let shown = wording::address(address, self.choices.addresses);
-                    self.message = Some(wording::unhidden(&shown, &error).into());
-                }
-            }
-            Choice::HideNetwork(network) => self.hide(Target::Network(*network)),
+            Choice::Hide => self.hide(&Target::Address(address), position),
+            Choice::HideNetwork(network) => self.hide(&Target::Network(*network), position),
         }
         context.notify();
     }
@@ -2018,6 +2033,11 @@ impl Render for Shell {
                 (list, *position),
                 self.engine.lists(),
                 (tokens, icon_side),
+                context,
+            ),
+            Overlay::Hide(target, networks, position) => menu::hide_layer(
+                (target, networks, *position),
+                (tokens, self.choices.addresses),
                 context,
             ),
             Overlay::Delete(list, position) => lists::delete_layer(

@@ -359,12 +359,12 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
     click(window, "Hide rules");
     assert!(is_drawn(
         window,
-        "There are no hide rules. To add one, right-click a peer and select Hide."
+        "There are no hide rules. To add one, right-click a peer and select Hide this address."
     ));
     shell.update(window, |view, _| {
         assert!(
             view.engine_mut()
-                .hide(Target::Address(FRIEND.into()))
+                .hide(Target::Address(FRIEND.into()), &[])
                 .is_ok()
         );
     });
@@ -378,7 +378,7 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
     click(window, "Delete Address 203.0.113.7");
     assert!(is_drawn(
         window,
-        "There are no hide rules. To add one, right-click a peer and select Hide."
+        "There are no hide rules. To add one, right-click a peer and select Hide this address."
     ));
 }
 

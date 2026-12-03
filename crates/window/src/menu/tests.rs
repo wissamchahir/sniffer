@@ -269,3 +269,75 @@ fn copy_row_covers_the_address_while_hide_addresses_is_on(app: &mut TestAppConte
     assert!(copied.starts_with(&format!("{covered}\t")));
     assert!(!copied.contains("8.8.8.8"));
 }
+
+#[gpui::test]
+fn hiding_a_game_server_address_asks_first_and_hides_it_only_when_confirmed(
+    app: &mut TestAppContext,
+) {
+    let relay = IpAddr::V4(Ipv4Addr::new(155, 133, 224, 10));
+    let relay_row = "Address of 155.133.224.10: 155.133.224.10";
+    let question = "155.133.224.10 is in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay.";
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[relay])), 1);
+    right_click(window, relay_row);
+    click(window, "Menu Hide this address");
+    assert!(is_drawn(window, question));
+    assert!(
+        is_drawn(window, "Everyone 1"),
+        "nothing hides before the answer"
+    );
+    click(window, "Cancel");
+    assert!(!is_drawn(window, question));
+    assert!(is_drawn(window, "Everyone 1"));
+    right_click(window, relay_row);
+    click(window, "Menu Hide this address");
+    click(window, "Hide anyway");
+    assert!(!is_drawn(window, question));
+    assert!(is_drawn(window, "Hidden 1"));
+    let rules = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .rules()
+            .expect("the rules read")
+    });
+    assert_eq!(
+        rules
+            .into_iter()
+            .map(|rule| rule.target)
+            .collect::<Vec<_>>(),
+        vec![Target::Address(relay)]
+    );
+}
+
+#[gpui::test]
+fn hiding_a_game_server_network_asks_first(app: &mut TestAppContext) {
+    let relay = IpAddr::V4(Ipv4Addr::new(155, 133, 224, 10));
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[relay])), 1);
+    right_click(window, "Address of 155.133.224.10: 155.133.224.10");
+    click(window, "Menu Hide this network");
+    assert!(is_drawn(
+        window,
+        "Network AS32590 covers Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay."
+    ));
+    click(window, "Hide anyway");
+    assert!(is_drawn(window, "Hidden 1"));
+}
+
+#[gpui::test]
+fn the_hide_question_covers_the_address_while_hide_addresses_is_on(app: &mut TestAppContext) {
+    let relay = IpAddr::V4(Ipv4Addr::new(155, 133, 224, 10));
+    let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[relay])), 1);
+    click(window, "Settings");
+    click(window, "Table");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    let row: &'static str = format!("Address of 155.133.224.10: {covered}").leak();
+    right_click(window, row);
+    click(window, "Menu Hide this address");
+    let question: &'static str = format!("{covered} is in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay.").leak();
+    assert!(is_drawn(window, question));
+}

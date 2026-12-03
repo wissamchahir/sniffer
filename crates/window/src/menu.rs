@@ -1,5 +1,7 @@
 use crate::assets::Icon;
+use crate::choices::Addresses;
 use crate::filters::Field;
+use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
@@ -7,6 +9,8 @@ use gpui::{
     AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful, Svg,
     anchored, deferred, div, prelude::*, px,
 };
+use sniffer_engine::hiding::Target;
+use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::location::AsNumber;
 use sniffer_engine::storage::ListColor;
 use std::net::IpAddr;
@@ -15,6 +19,7 @@ use std::net::IpAddr;
 mod tests;
 
 const MENU_WIDTH: f32 = 240.0;
+const QUESTION_WIDTH: f32 = 320.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
@@ -65,7 +70,7 @@ pub(crate) fn layer(
         };
         marked_entry(text, mark, order, tokens).on_click(context.listener(
             move |shell, _, window, shell_context| {
-                shell.choose_from_menu(menu.address, &choice, window, shell_context);
+                shell.choose_from_menu(menu, &choice, window, shell_context);
             },
         ))
     });
@@ -78,6 +83,44 @@ pub(crate) fn layer(
         tokens,
         context,
     )
+}
+
+pub(crate) fn hide_layer(
+    (target, networks, position): (&Target, &[CompanyNetwork], Point<Pixels>),
+    (tokens, addresses): (Tokens, Addresses),
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let question = wording::hide_anyway(target, networks, addresses);
+    let selector = question.clone();
+    let chosen = target.clone();
+    let body = div()
+        .w(px(QUESTION_WIDTH))
+        .flex()
+        .flex_col()
+        .gap(px(tokens::GAP))
+        .p(px(tokens::HEADER_INSET))
+        .child(div().debug_selector(|| selector).child(question))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(tokens::GAP))
+                .child(
+                    parts::button(wording::CANCEL, tokens).on_click(context.listener(
+                        |shell, _, _, shell_context| {
+                            shell.close_overlay(shell_context);
+                        },
+                    )),
+                )
+                .child(
+                    parts::button(wording::HIDE_ANYWAY, tokens).on_click(context.listener(
+                        move |shell, _, _, shell_context| {
+                            shell.hide_anyway(&chosen, shell_context);
+                        },
+                    )),
+                ),
+        );
+    popover(position, body, tokens, context)
 }
 
 pub(crate) fn popover(
