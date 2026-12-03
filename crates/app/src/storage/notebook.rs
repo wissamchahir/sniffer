@@ -40,6 +40,7 @@ pub(super) fn export(
                 ("file", Json::text(path)),
                 ("labels", Json::count(contents.labels)),
                 ("notes", Json::count(contents.notes)),
+                ("lists", Json::count(contents.saved_lists)),
                 ("list_entries", Json::count(contents.lists)),
             ])
         },
@@ -87,6 +88,7 @@ pub(super) fn import(
                 ("is_replace", Json::Flag(mode == ImportMode::Replace)),
                 ("labels", counts_json(&report.labels)),
                 ("notes", counts_json(&report.notes)),
+                ("lists", counts_json(&report.saved_lists)),
                 ("list_entries", counts_json(&report.lists)),
             ])
         },

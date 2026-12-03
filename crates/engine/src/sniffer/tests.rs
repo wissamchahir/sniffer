@@ -1372,6 +1372,7 @@ fn checks_an_import_then_imports_it_into_a_notebook_that_exports_it_again() {
         ]),
         notes: BTreeMap::new(),
         lists: BTreeMap::from([(IpAddr::V4(GOOGLE), BTreeSet::from(["Servers".to_owned()]))]),
+        saved_lists: Vec::new(),
     };
     let checked = sniffer
         .check_import(&file, ImportMode::KeepExisting)
@@ -1414,7 +1415,8 @@ fn checks_an_import_then_imports_it_into_a_notebook_that_exports_it_again() {
         Contents {
             labels: 2,
             notes: 0,
-            lists: 1
+            lists: 1,
+            saved_lists: 1
         }
     );
     assert_eq!(

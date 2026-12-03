@@ -186,6 +186,13 @@ The engine stores each pair under its name and never reads its meaning, and `sni
 - An export is valid by construction: the engine reads its own text back as an import would.
 - An import's file is untrusted, and `NotebookFile::read_limited` bounds its size and names the entry it refuses.
   An import is one transaction and never removes an entry, and `ImportMode::Replace` makes the file win where both hold one and they differ.
+- A notebook file holds `format`, `version`, then `labels`, `notes` and `lists` keyed by address, then `saved_lists`.
+  `saved_lists` is an array of every saved list in the user's order, each an object with its `name` and its `color` word, so an empty list, the colors and the order survive an export.
+  A file without `saved_lists`, as files written before it are, reads with no saved lists, and its import makes each list from its members as before.
+  The part only adds to version 1, and an older Sniffer skips it and still imports the members.
+- An import makes each list in `saved_lists` that the notebook lacks, after the notebook's own lists and in the file's order, with the file's color.
+  A list the notebook already has keeps its place, and keeps its color unless `ImportMode::Replace` gives it the file's.
+  `ImportReport::saved_lists` and `Contents::saved_lists` count the lists, apart from `lists`, which counts list entries.
 - `StorageOnly::check_import` and `check_add_to_list` answer the same report without changing the notebook.
 - A `StorageOnly` can't open a notebook that a running `Sniffer` holds, so a front end that runs a `Sniffer` uses its notebook intents instead.
 - `Sniffer::edit`, `Sniffer::import` and `Sniffer::everyone` queue their command at once and answer a `Pending`, and `Pending::wait` blocks until storage answers, so a window waits off its own thread.

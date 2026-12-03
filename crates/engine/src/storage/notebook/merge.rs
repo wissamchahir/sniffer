@@ -6,7 +6,9 @@ use crate::storage::address_list::AddressList;
 use crate::storage::database::{Database, DatabaseError, Value};
 use crate::storage::notebook_file::{Counts, ImportMode, ImportReport, NotebookFile};
 
-use super::{Change, Changed, EditError, ListName, has_words, peer_lists, write_noted};
+use super::{
+    Change, Changed, EditError, ListColor, ListName, SavedList, has_words, peer_lists, write_noted,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Noted {
@@ -18,6 +20,8 @@ pub(crate) trait Current {
     fn noted(&self, peer: IpAddr, noted: Noted) -> Result<Option<String>, DatabaseError>;
 
     fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError>;
+
+    fn list_color(&self, list: &ListName) -> Result<Option<ListColor>, DatabaseError>;
 }
 
 enum Write<'file> {
@@ -30,6 +34,8 @@ enum Write<'file> {
         peer: IpAddr,
         list: ListName,
     },
+    Make(&'file SavedList),
+    Color(&'file SavedList),
 }
 
 pub(crate) struct Merge<'file, Report> {
@@ -48,6 +54,10 @@ impl<Report> Merge<'_, Report> {
                 }
                 Write::Join { peer, list } => {
                     peer_lists::add(database, &list, &BTreeSet::from([peer])).map(Change::List)
+                }
+                Write::Make(saved) => peer_lists::make_colored(database, saved).map(Change::List),
+                Write::Color(saved) => {
+                    peer_lists::color(database, &saved.name, saved.color).map(Change::List)
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -83,6 +93,16 @@ impl Current for Database {
             })?;
         Ok(found)
     }
+
+    fn list_color(&self, list: &ListName) -> Result<Option<ListColor>, DatabaseError> {
+        let mut found = None;
+        self.prepare("SELECT color FROM lists WHERE name = ?")?
+            .rows(&[Value::Text(list.text())], |row| {
+                found = row.text(0)?.as_deref().and_then(ListColor::parse);
+                Ok(())
+            })?;
+        Ok(found)
+    }
 }
 
 impl Current for Stored {
@@ -96,6 +116,15 @@ impl Current for Stored {
 
     fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {
         Ok(self.lists.has(peer, list))
+    }
+
+    fn list_color(&self, list: &ListName) -> Result<Option<ListColor>, DatabaseError> {
+        Ok(self
+            .lists
+            .saved()
+            .iter()
+            .find(|saved| saved.name == *list)
+            .map(|saved| saved.color))
     }
 }
 
@@ -126,6 +155,19 @@ pub(crate) fn import<'file>(
                 }
                 Some(_) => counts.keep(),
             }
+        }
+    }
+    for saved in &file.saved_lists {
+        match current.list_color(&saved.name)? {
+            None => {
+                writes.push(Write::Make(saved));
+                report.saved_lists.add();
+            }
+            Some(color) if mode == ImportMode::Replace && color != saved.color => {
+                writes.push(Write::Color(saved));
+                report.saved_lists.replace();
+            }
+            Some(_) => report.saved_lists.keep(),
         }
     }
     for (&peer, lists) in &file.lists {

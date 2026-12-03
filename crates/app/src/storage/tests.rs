@@ -296,7 +296,8 @@ fn exports_a_notebook_and_reports_what_it_holds() {
         said(&run(&scratch, &["export", path_text])),
         (
             0,
-            format!("Exported 1 label, 1 note and 2 list entries to {path_text}.\n").as_str(),
+            format!("Exported 1 label, 1 note, 2 lists and 2 list entries to {path_text}.\n")
+                .as_str(),
             ""
         )
     );
@@ -391,7 +392,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
         (
             0,
             format!(
-                "{{\"file\":{},\"labels\":1,\"notes\":0,\"list_entries\":1}}\n",
+                "{{\"file\":{},\"labels\":1,\"notes\":0,\"lists\":1,\"list_entries\":1}}\n",
                 export::json_text(path_text)
             )
             .as_str(),
@@ -404,7 +405,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
         said(&imported),
         (
             0,
-            "{\"is_check\":true,\"is_replace\":false,\"labels\":{\"added\":0,\"kept\":1,\"replaced\":0},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":1,\"replaced\":0}}\n",
+            "{\"is_check\":true,\"is_replace\":false,\"labels\":{\"added\":0,\"kept\":1,\"replaced\":0},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"lists\":{\"added\":0,\"kept\":1,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":1,\"replaced\":0}}\n",
             ""
         )
     );
@@ -475,7 +476,7 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
         said(&run(&scratch, &["import", path_text])),
         (
             0,
-            "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+            "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nLists: 0 added, 0 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
             ""
         )
     );
@@ -498,7 +499,7 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
         said(&run(&scratch, &["import", path_text, "--replace"])),
         (
             0,
-            "Labels: 0 added, 1 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 0 added, 2 kept, 0 replaced.\n",
+            "Labels: 0 added, 1 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nLists: 0 added, 0 kept, 0 replaced.\nList entries: 0 added, 2 kept, 0 replaced.\n",
             ""
         )
     );
@@ -532,7 +533,7 @@ fn import_with_replace_prints_json_that_says_so() {
         )),
         (
             0,
-            "{\"is_check\":false,\"is_replace\":true,\"labels\":{\"added\":0,\"kept\":0,\"replaced\":1},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":0,\"replaced\":0}}\n",
+            "{\"is_check\":false,\"is_replace\":true,\"labels\":{\"added\":0,\"kept\":0,\"replaced\":1},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"lists\":{\"added\":0,\"kept\":0,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":0,\"replaced\":0}}\n",
             ""
         )
     );
@@ -708,7 +709,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         said(&run(&scratch, &["import", notebook_text, "--check"])),
         (
             0,
-            "Labels: would add 1, keep 1 and replace 0.\nNotes: would add 0, keep 1 and replace 0.\nList entries: would add 1, keep 1 and replace 0.\n",
+            "Labels: would add 1, keep 1 and replace 0.\nNotes: would add 0, keep 1 and replace 0.\nLists: would add 0, keep 0 and replace 0.\nList entries: would add 1, keep 1 and replace 0.\n",
             ""
         )
     );
@@ -719,7 +720,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )),
         (
             0,
-            "Labels: would add 1, keep 0 and replace 1.\nNotes: would add 0, keep 0 and replace 1.\nList entries: would add 1, keep 1 and replace 0.\n",
+            "Labels: would add 1, keep 0 and replace 1.\nNotes: would add 0, keep 0 and replace 1.\nLists: would add 0, keep 0 and replace 0.\nList entries: would add 1, keep 1 and replace 0.\n",
             ""
         )
     );

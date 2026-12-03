@@ -30,7 +30,7 @@ use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
     Contents, Counts, EditError, EntryProblem, ExportFailure, ImportFailure, ImportMode,
-    ImportReport, ListColor, Problem, SaveFailure, Section as Part, TextKind,
+    ImportReport, ListColor, Problem, SaveFailure, SavedListProblem, Section as Part, TextKind,
 };
 use sniffer_engine::text;
 use sniffer_engine::toast::{self, Blocker, Notice, Step};
@@ -282,6 +282,21 @@ fn import_failure(failure: &ImportFailure) -> String {
         ImportFailure::Entry { problem, .. } => {
             format!("one of its entries {}", entry_problem(*problem))
         }
+        ImportFailure::SavedListsNotOrdered => "its lists aren't in an array".to_owned(),
+        ImportFailure::SavedList { problem, .. } => {
+            format!("one of its lists {}", saved_list_problem(*problem))
+        }
+    }
+}
+
+fn saved_list_problem(problem: SavedListProblem) -> &'static str {
+    match problem {
+        SavedListProblem::NotObject => "isn't an object",
+        SavedListProblem::NotText => "has a name that isn't text",
+        SavedListProblem::Empty => "has an empty name",
+        SavedListProblem::NameTooLong => "has a name that's too long",
+        SavedListProblem::UnknownColor => "has a color Sniffer doesn't know",
+        SavedListProblem::Twice => "has the name of another list",
     }
 }
 

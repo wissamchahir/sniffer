@@ -5,7 +5,7 @@ use sniffer_engine::message::Message;
 use sniffer_engine::storage::{
     AddressListFailure, DatabaseFailure, DatabaseRefusal, EditError, EntryProblem, ExportFailure,
     FileFailure, ImportFailure, LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
-    MOST_ADDRESSES, Problem, ProblemFailure, Section, TextKind,
+    MOST_ADDRESSES, Problem, ProblemFailure, SavedListProblem, Section, TextKind,
 };
 
 use super::{address_list_failure, edit_error, export_failure, import_failure, storage_problem};
@@ -250,6 +250,30 @@ fn words_why_a_notebook_file_is_refused() {
                 problem
             }),
             format!("entry 203.0.113.7 {sentence}")
+        );
+    }
+    assert_eq!(
+        import_failure(&ImportFailure::SavedListsNotOrdered),
+        "its saved_lists aren't an array"
+    );
+    let saved_list_problems = [
+        (SavedListProblem::NotObject, "isn't an object"),
+        (SavedListProblem::NotText, "has a name that isn't text"),
+        (SavedListProblem::Empty, "has an empty name"),
+        (
+            SavedListProblem::NameTooLong,
+            "has a name longer than 256 bytes",
+        ),
+        (
+            SavedListProblem::UnknownColor,
+            "has a color that isn't blue, amber, violet, red, green or pink",
+        ),
+        (SavedListProblem::Twice, "has the name of a list before it"),
+    ];
+    for (problem, sentence) in saved_list_problems {
+        assert_eq!(
+            import_failure(&ImportFailure::SavedList { place: 2, problem }),
+            format!("saved list 3 {sentence}")
         );
     }
 }

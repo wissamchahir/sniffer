@@ -201,6 +201,11 @@ pub(crate) fn make(database: &Database, list: &ListName) -> Result<Change, EditE
     }
 }
 
+pub(crate) fn make_colored(database: &Database, saved: &SavedList) -> Result<Change, EditError> {
+    make(database, &saved.name)?;
+    color(database, &saved.name, saved.color)
+}
+
 pub(crate) fn place(database: &Database, list: &ListName, to: usize) -> Result<Change, EditError> {
     let (lists, _skipped) = PeerLists::load(database)?;
     let mut names: Vec<ListName> = lists.saved.into_iter().map(|saved| saved.name).collect();

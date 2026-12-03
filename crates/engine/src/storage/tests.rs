@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, ImportMode, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
-    LastSave, ListColor, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure,
+    LastSave, ListColor, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, SavedList,
     SettingValue, StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray as _;
@@ -949,6 +949,15 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
             list: ListName::parse("Watch").expect("a list name"),
             peers: BTreeSet::from([IpAddr::V6(FRIEND6)]),
         },
+        Edit::MakeList(ListName::parse("Empty").expect("a list name")),
+        Edit::ColorList {
+            list: ListName::parse("Friends").expect("a list name"),
+            color: ListColor::Pink,
+        },
+        Edit::MoveList {
+            list: ListName::parse("Watch").expect("a list name"),
+            to: 0,
+        },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "{D2C4A6E8-1B3D}",
         )))),
@@ -962,10 +971,23 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
         Contents {
             labels: 2,
             notes: 1,
-            lists: 2
+            lists: 2,
+            saved_lists: 3
         }
     );
     let exported = read_back(&storage);
+    let saved = |name: &str, color| SavedList {
+        name: ListName::parse(name).expect("a list name"),
+        color,
+    };
+    assert_eq!(
+        exported.saved_lists,
+        [
+            saved("Watch", ListColor::Amber),
+            saved("Friends", ListColor::Pink),
+            saved("Empty", ListColor::Violet),
+        ]
+    );
     assert_eq!(
         NotebookFile::read_limited(export.text().as_bytes()),
         Ok(exported.clone())
@@ -995,6 +1017,11 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
                 kept: 0,
                 replaced: 0
             },
+            saved_lists: Counts {
+                added: 3,
+                kept: 0,
+                replaced: 0
+            },
         }
     );
     assert_eq!(read_back(&second_storage), exported);
@@ -1020,7 +1047,116 @@ fn import_file() -> NotebookFile {
             IpAddr::from(FRIEND),
             BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]),
         )]),
+        saved_lists: Vec::new(),
     }
+}
+
+#[test]
+fn an_old_file_without_saved_lists_imports_each_list_from_its_members() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    let old = r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend"},"notes":{},"lists":{"203.0.113.7":["Watch","Friends"]}}"#;
+    let file = NotebookFile::read_limited(old.as_bytes()).expect("an old file reads");
+    let report = storage
+        .import(file, ImportMode::KeepExisting)
+        .expect("it imports");
+    assert_eq!(report.saved_lists, Counts::default());
+    assert_eq!(
+        report.lists,
+        Counts {
+            added: 2,
+            kept: 0,
+            replaced: 0
+        }
+    );
+    let imported = read_back(&storage);
+    assert_eq!(
+        imported.lists.get(&IpAddr::from(FRIEND)),
+        Some(&BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]))
+    );
+    assert_eq!(
+        imported
+            .saved_lists
+            .iter()
+            .map(|saved| (saved.name.text(), saved.color))
+            .collect::<Vec<_>>(),
+        [("Friends", ListColor::Blue), ("Watch", ListColor::Amber)]
+    );
+    assert_eq!(storage.stop(), Ok(()));
+}
+
+#[test]
+fn an_import_puts_new_lists_after_the_pcs_own_and_replace_takes_the_files_colors() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    for name in ["Own", "Friends"] {
+        storage
+            .edit(Edit::MakeList(ListName::parse(name).expect("a list name")))
+            .expect("the list is made");
+    }
+    let saved = |name: &str, color| SavedList {
+        name: ListName::parse(name).expect("a list name"),
+        color,
+    };
+    let file = NotebookFile {
+        saved_lists: vec![
+            saved("Crew", ListColor::Red),
+            saved("Friends", ListColor::Green),
+            saved("Empty", ListColor::Pink),
+        ],
+        ..NotebookFile::default()
+    };
+    let order = |opened: &StorageOnly| {
+        read_back(opened)
+            .saved_lists
+            .into_iter()
+            .map(|list| (list.name.text().to_owned(), list.color))
+            .collect::<Vec<_>>()
+    };
+    let kept = storage
+        .import(file.clone(), ImportMode::KeepExisting)
+        .expect("it imports");
+    assert_eq!(
+        kept.saved_lists,
+        Counts {
+            added: 2,
+            kept: 1,
+            replaced: 0
+        }
+    );
+    assert_eq!(
+        order(&storage),
+        [
+            ("Own".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Amber),
+            ("Crew".to_owned(), ListColor::Red),
+            ("Empty".to_owned(), ListColor::Pink),
+        ]
+    );
+    assert_eq!(
+        storage.check_import(&file, ImportMode::Replace),
+        Ok(super::ImportReport {
+            saved_lists: Counts {
+                added: 0,
+                kept: 2,
+                replaced: 1
+            },
+            ..super::ImportReport::default()
+        })
+    );
+    storage
+        .import(file, ImportMode::Replace)
+        .expect("it replaces");
+    assert_eq!(
+        order(&storage),
+        [
+            ("Own".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Green),
+            ("Crew".to_owned(), ListColor::Red),
+            ("Empty".to_owned(), ListColor::Pink),
+        ]
+    );
+    assert_eq!(storage.stop(), Ok(()));
 }
 
 #[test]
@@ -1061,6 +1197,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
                 kept: 1,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     let kept = read_back(&storage);
@@ -1103,6 +1240,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
                 kept: 2,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     let won = read_back(&storage);
@@ -1150,6 +1288,7 @@ fn importing_one_file_twice_with_replace_reports_nothing_replaced() {
                 kept: 2,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     assert_eq!(read_back(&storage), before);
@@ -1242,6 +1381,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
                 kept: 1,
                 replaced: 0,
             },
+            saved_lists: Counts::default(),
         })
     );
     assert_eq!(
@@ -1262,6 +1402,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
                 kept: 1,
                 replaced: 0,
             },
+            saved_lists: Counts::default(),
         })
     );
     let checked = AddressList::check(Cursor::new(
@@ -1376,6 +1517,7 @@ fn an_import_that_fails_half_way_writes_nothing() {
         labels: BTreeMap::from([(IpAddr::from(FRIEND), "Friend".to_owned())]),
         notes: BTreeMap::from([(IpAddr::from(FRIEND), "Note".to_owned())]),
         lists: BTreeMap::from([(IpAddr::from(FRIEND), BTreeSet::from(["Friends".to_owned()]))]),
+        saved_lists: Vec::new(),
     };
     assert!(matches!(
         storage.import(file, ImportMode::KeepExisting),

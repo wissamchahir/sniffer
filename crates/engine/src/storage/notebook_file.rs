@@ -10,7 +10,9 @@ use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 
 use super::files::FileFailure;
-use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words};
+use super::notebook::{
+    LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, ListName, SavedList, has_words,
+};
 use super::reply::Problem;
 
 pub const FORMAT: &str = "sniffer-notebook";
@@ -20,12 +22,16 @@ pub const MOST_ADDRESSES: usize = PEER_LIMIT;
 
 const FORMAT_KEY: &str = "format";
 const VERSION_KEY: &str = "version";
+const SAVED_LISTS_KEY: &str = "saved_lists";
+const NAME_KEY: &str = "name";
+const COLOR_KEY: &str = "color";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotebookFile {
     pub labels: BTreeMap<IpAddr, String>,
     pub notes: BTreeMap<IpAddr, String>,
     pub lists: BTreeMap<IpAddr, BTreeSet<String>>,
+    pub saved_lists: Vec<SavedList>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +57,7 @@ pub struct Contents {
     pub labels: usize,
     pub notes: usize,
     pub lists: usize,
+    pub saved_lists: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +92,7 @@ pub struct ImportReport {
     pub labels: Counts,
     pub notes: Counts,
     pub lists: Counts,
+    pub saved_lists: Counts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +130,16 @@ pub enum EntryProblem {
     ListNameTooLong,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedListProblem {
+    NotObject,
+    NotText,
+    Empty,
+    NameTooLong,
+    UnknownColor,
+    Twice,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportFailure {
     TooBig {
@@ -142,6 +160,11 @@ pub enum ImportFailure {
     Entry {
         address: Message,
         problem: EntryProblem,
+    },
+    SavedListsNotOrdered,
+    SavedList {
+        place: usize,
+        problem: SavedListProblem,
     },
 }
 
@@ -179,6 +202,7 @@ impl NotebookFile {
                 EntryProblem::NoteTooLong,
             )?,
             lists: lists_of(&root)?,
+            saved_lists: saved_lists_of(&root)?,
         })
     }
 
@@ -197,6 +221,7 @@ impl NotebookFile {
                 .lists
                 .values()
                 .fold(0_usize, |total, names| total.saturating_add(names.len())),
+            saved_lists: written.saved_lists.len(),
         };
         Ok(Export { text, contents })
     }
@@ -220,6 +245,10 @@ impl NotebookFile {
             (Section::Labels.name().to_owned(), texts_json(&self.labels)),
             (Section::Notes.name().to_owned(), texts_json(&self.notes)),
             (Section::Lists.name().to_owned(), lists),
+            (
+                SAVED_LISTS_KEY.to_owned(),
+                saved_lists_json(&self.saved_lists),
+            ),
         ]);
         format!("{}\n", json::print(&root))
     }
@@ -230,6 +259,26 @@ fn texts_json(texts: &BTreeMap<IpAddr, String>) -> Json {
         texts
             .iter()
             .map(|(peer, text)| (peer.to_string(), Json::Text(text.clone())))
+            .collect(),
+    )
+}
+
+fn saved_lists_json(saved_lists: &[SavedList]) -> Json {
+    Json::List(
+        saved_lists
+            .iter()
+            .map(|saved| {
+                Json::Object(vec![
+                    (
+                        NAME_KEY.to_owned(),
+                        Json::Text(saved.name.text().to_owned()),
+                    ),
+                    (
+                        COLOR_KEY.to_owned(),
+                        Json::Text(saved.color.word().to_owned()),
+                    ),
+                ])
+            })
             .collect(),
     )
 }
@@ -306,6 +355,40 @@ fn lists_of(root: &Json) -> Result<BTreeMap<IpAddr, BTreeSet<String>>, ImportFai
         }
     }
     Ok(lists)
+}
+
+fn saved_lists_of(root: &Json) -> Result<Vec<SavedList>, ImportFailure> {
+    let items = match root.member(SAVED_LISTS_KEY) {
+        None => return Ok(Vec::new()),
+        Some(Json::List(items)) => items,
+        Some(_) => return Err(ImportFailure::SavedListsNotOrdered),
+    };
+    let mut saved_lists: Vec<SavedList> = Vec::new();
+    for (place, item) in items.iter().enumerate() {
+        let refused = |problem| ImportFailure::SavedList { place, problem };
+        if !matches!(item, Json::Object(_)) {
+            return Err(refused(SavedListProblem::NotObject));
+        }
+        let text = item
+            .member(NAME_KEY)
+            .and_then(Json::text)
+            .ok_or_else(|| refused(SavedListProblem::NotText))?;
+        if !has_words(text) {
+            return Err(refused(SavedListProblem::Empty));
+        }
+        let name =
+            ListName::parse(text).map_err(|_error| refused(SavedListProblem::NameTooLong))?;
+        let color = item
+            .member(COLOR_KEY)
+            .and_then(Json::text)
+            .and_then(ListColor::parse)
+            .ok_or_else(|| refused(SavedListProblem::UnknownColor))?;
+        if saved_lists.iter().any(|saved| saved.name == name) {
+            return Err(refused(SavedListProblem::Twice));
+        }
+        saved_lists.push(SavedList { name, color });
+    }
+    Ok(saved_lists)
 }
 
 fn members(root: &Json, section: Section) -> Result<&[(String, Json)], ImportFailure> {

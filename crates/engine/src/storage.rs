@@ -37,8 +37,8 @@ pub use notebook::{
 };
 pub use notebook_file::{
     Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,
-    ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, Section, VERSION,
-    read_bounded,
+    ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, SavedListProblem,
+    Section, VERSION, read_bounded,
 };
 pub(crate) use reply::send;
 pub use reply::{Pending, Problem, ProblemFailure, StorageReply, ask};
@@ -198,6 +198,7 @@ impl Stored {
                 .iter()
                 .map(|(peer, names)| (*peer, names.clone()))
                 .collect(),
+            saved_lists: self.lists.saved().to_vec(),
         })
     }
 

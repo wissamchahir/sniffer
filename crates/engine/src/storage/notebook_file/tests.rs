@@ -4,7 +4,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::{
     Contents, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE, LONGEST_LABEL,
-    LONGEST_LIST_NAME, LONGEST_NOTE, Message, NotebookFile, Section,
+    LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, ListName, Message, NotebookFile, SavedList,
+    SavedListProblem, Section,
 };
 use crate::json;
 
@@ -36,6 +37,17 @@ fn file() -> NotebookFile {
             IpAddr::from(FRIEND),
             BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]),
         )]),
+        saved_lists: vec![
+            saved("Watch", ListColor::Amber),
+            saved("Friends", ListColor::Pink),
+        ],
+    }
+}
+
+fn saved(name: &str, color: ListColor) -> SavedList {
+    SavedList {
+        name: ListName::parse(name).expect("a list name"),
+        color,
     }
 }
 
@@ -89,14 +101,14 @@ fn reads_back_a_file_with_ipv4_ipv6_and_text_that_needs_escaping() {
     let original = file();
     let text = original.write();
     assert!(text.starts_with(
-            concat!(r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend \"from\" lobby\\two","2001:4860:4860::8888":"Tab\u0009Newline\u000aReturn\u000dCaf"#, "\u{e9}", r#""},"notes":{"203.0.113.7":"Met in a heist, at 03:00."},"lists":{"203.0.113.7":["Friends","Watch"]}}"#)
+            concat!(r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend \"from\" lobby\\two","2001:4860:4860::8888":"Tab\u0009Newline\u000aReturn\u000dCaf"#, "\u{e9}", r#""},"notes":{"203.0.113.7":"Met in a heist, at 03:00."},"lists":{"203.0.113.7":["Friends","Watch"]},"saved_lists":[{"name":"Watch","color":"amber"},{"name":"Friends","color":"pink"}]}"#)
         ));
     assert!(text.ends_with('\n'));
     assert_eq!(read(&text), Ok(original));
 }
 
 #[test]
-fn holds_only_the_format_the_version_and_the_three_sections() {
+fn holds_only_the_format_the_version_and_its_four_sections() {
     let text = file().write();
     let root = json::parse(text.as_bytes()).expect("it parses");
     let names: Vec<&str> = root
@@ -104,7 +116,17 @@ fn holds_only_the_format_the_version_and_the_three_sections() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(names, ["format", "version", "labels", "notes", "lists"]);
+    assert_eq!(
+        names,
+        [
+            "format",
+            "version",
+            "labels",
+            "notes",
+            "lists",
+            "saved_lists"
+        ]
+    );
     assert!(!text.contains("adapter"));
     assert!(!text.contains("rule"));
 }
@@ -300,7 +322,8 @@ fn exports_a_notebook_exactly_as_long_as_the_longest_file() {
         Contents {
             labels: 0,
             notes: 4_097,
-            lists: 0
+            lists: 0,
+            saved_lists: 0
         }
     );
 }
@@ -333,7 +356,8 @@ fn refuses_to_export_a_notebook_a_later_import_would_refuse() {
         Contents {
             labels: 2,
             notes: 1,
-            lists: 2
+            lists: 2,
+            saved_lists: 2
         }
     );
     assert_eq!(
@@ -362,5 +386,78 @@ fn drops_an_address_with_an_empty_list_and_reports_the_first_bad_section() {
             address: Message::new("1.1.1.1"),
             problem: EntryProblem::Empty(Section::Labels),
         })
+    );
+}
+
+#[test]
+fn reads_a_file_written_before_saved_lists_with_no_saved_lists() {
+    let old = r#"{"format":"sniffer-notebook","version":1,"labels":{},"notes":{},"lists":{"203.0.113.7":["Watch","Friends"]}}"#;
+    let read_old = read(old).expect("an old file reads");
+    assert!(read_old.saved_lists.is_empty());
+    assert_eq!(
+        read_old.lists.get(&IpAddr::from(FRIEND)),
+        Some(&BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]))
+    );
+}
+
+#[test]
+fn names_each_bad_saved_list_by_its_place_in_the_order() {
+    let with = |saved_lists: &str| {
+        read(&format!(
+            r#"{{"format":"sniffer-notebook","version":1,"labels":{{}},"notes":{{}},"lists":{{}},"saved_lists":{saved_lists}}}"#
+        ))
+    };
+    assert_eq!(
+        with(r#"{"name":"Friends","color":"blue"}"#),
+        Err(ImportFailure::SavedListsNotOrdered)
+    );
+    let long_name = "a".repeat(LONGEST_LIST_NAME + 1);
+    let cases = [
+        (r#""Friends""#.to_owned(), SavedListProblem::NotObject),
+        (r#"{"color":"blue"}"#.to_owned(), SavedListProblem::NotText),
+        (
+            r#"{"name":7,"color":"blue"}"#.to_owned(),
+            SavedListProblem::NotText,
+        ),
+        (
+            r#"{"name":" ","color":"blue"}"#.to_owned(),
+            SavedListProblem::Empty,
+        ),
+        (
+            format!(r#"{{"name":"{long_name}","color":"blue"}}"#),
+            SavedListProblem::NameTooLong,
+        ),
+        (
+            r#"{"name":"Crew"}"#.to_owned(),
+            SavedListProblem::UnknownColor,
+        ),
+        (
+            r#"{"name":"Crew","color":"teal"}"#.to_owned(),
+            SavedListProblem::UnknownColor,
+        ),
+        (
+            r#"{"name":"Friends","color":"red"}"#.to_owned(),
+            SavedListProblem::Twice,
+        ),
+    ];
+    for (second, problem) in cases {
+        assert_eq!(
+            with(&format!(
+                r#"[{{"name":"Friends","color":"blue"}},{second}]"#
+            )),
+            Err(ImportFailure::SavedList { place: 1, problem }),
+            "{second}"
+        );
+    }
+    assert_eq!(
+        with(&format!(
+            r#"[{{"name":"{}","color":"green"}}]"#,
+            "a".repeat(LONGEST_LIST_NAME)
+        ))
+        .map(|file| file.saved_lists),
+        Ok(vec![saved(
+            &"a".repeat(LONGEST_LIST_NAME),
+            ListColor::Green
+        )])
     );
 }

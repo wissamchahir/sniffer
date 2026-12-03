@@ -507,7 +507,7 @@ From a test run of `sniffer history --json`:
 From a test run of `sniffer export notebook.json --json`, with the test folder left out of the path:
 
 ```json
-{ "file": "notebook.json", "labels": 1, "notes": 0, "list_entries": 1 }
+{ "file": "notebook.json", "labels": 1, "notes": 0, "lists": 1, "list_entries": 1 }
 ```
 
 ### `sniffer import`
@@ -520,6 +520,7 @@ From a test run of `sniffer import notebook.json --check --json`:
   "is_replace": false,
   "labels": { "added": 0, "kept": 1, "replaced": 0 },
   "notes": { "added": 0, "kept": 0, "replaced": 0 },
+  "lists": { "added": 0, "kept": 1, "replaced": 0 },
   "list_entries": { "added": 0, "kept": 1, "replaced": 0 }
 }
 ```
