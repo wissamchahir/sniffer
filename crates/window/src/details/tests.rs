@@ -8,6 +8,7 @@ use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
+use crate::details::Fact;
 use crate::engine::Engine;
 use crate::shell::Shell;
 
@@ -171,4 +172,39 @@ fn a_window_without_a_notebook_says_why_in_your_notes(app: &mut TestAppContext) 
         "Sniffer can't find its folders, so it can't open your notebook."
     ));
     assert!(!is_drawn(window, "Field Label"));
+}
+
+#[test]
+fn traffic_figures_and_the_hostname_read_in_figures_while_words_do_not() {
+    let facts = [
+        Fact::Country,
+        Fact::City,
+        Fact::Network,
+        Fact::Organization,
+        Fact::Type,
+        Fact::Hostname,
+        Fact::Received,
+        Fact::Sent,
+        Fact::LastPacket,
+        Fact::Stayed,
+        Fact::SeenBefore,
+        Fact::Sniffs,
+        Fact::PastDay,
+        Fact::PastWeek,
+        Fact::PastMonth,
+        Fact::PastYear,
+        Fact::FirstSeen,
+        Fact::LastSeen,
+    ];
+    let figures: Vec<Fact> = facts.into_iter().filter(|fact| fact.is_figures()).collect();
+    assert_eq!(
+        figures,
+        [
+            Fact::Hostname,
+            Fact::Received,
+            Fact::Sent,
+            Fact::LastPacket,
+            Fact::Stayed,
+        ]
+    );
 }

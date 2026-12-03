@@ -73,6 +73,13 @@ impl Fact {
             | Self::LastSeen => Section::History,
         }
     }
+
+    pub(crate) fn is_figures(self) -> bool {
+        matches!(
+            self,
+            Self::Hostname | Self::Received | Self::Sent | Self::LastPacket | Self::Stayed
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,7 +435,16 @@ fn fact(
                         .items_center()
                         .gap(px(tokens::GAP))
                         .children(flag)
-                        .child(div().debug_selector(|| selector).child(value)),
+                        .child(
+                            div()
+                                .debug_selector(|| selector)
+                                .when(row.fact.is_figures(), |figures| {
+                                    figures
+                                        .font_family(tokens::MONO)
+                                        .text_size(px(tokens::FIGURES_SIZE))
+                                })
+                                .child(value),
+                        ),
                 )
                 .children(source.map(|text| {
                     let source_selector = format!("Source {name}: {text}");
