@@ -1520,6 +1520,17 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn put_column(
+        &mut self,
+        column: Column,
+        onto: Column,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.choices.order.put(column, onto);
+        self.submit(Edit::Set(self.choices.order.saved()), context);
+        context.notify();
+    }
+
     pub(crate) fn drag_table(
         &mut self,
         event: &MouseMoveEvent,
@@ -1595,10 +1606,14 @@ impl Shell {
     fn layout(&self, window: &Window) -> Layout {
         let room = self.table_room(f32::from(window.viewport_size().width));
         Layout::of(
-            Column::shown(self.engine.places(), &self.choices.hidden)
-                .into_iter()
-                .map(|column| (column, self.choices.widths.of(column, room)))
-                .collect(),
+            Column::shown(
+                self.choices.order.columns(),
+                self.engine.places(),
+                &self.choices.hidden,
+            )
+            .into_iter()
+            .map(|column| (column, self.choices.widths.of(column, room)))
+            .collect(),
             self.pins.pinned,
             (room, self.has_details_beside()),
             self.choices.rows.height(),

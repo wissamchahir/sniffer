@@ -445,3 +445,51 @@ fn dragging_the_scroll_thumb_moves_the_columns_with_the_pointer(app: &mut TestAp
         "the columns scroll only as far as the pointer moved"
     );
 }
+
+#[gpui::test]
+fn dragging_a_heading_onto_another_moves_its_column_there_and_keeps_the_order(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[IpAddr::V4(PLAYER)])),
+        1,
+    );
+    assert!(left(window, "heading Label") < left(window, "heading Network"));
+    let start = window
+        .debug_bounds("heading Network")
+        .expect("Network is drawn")
+        .center();
+    let end = window
+        .debug_bounds("heading Label")
+        .expect("Label is drawn")
+        .center();
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    assert!(left(window, "heading Network") < left(window, "heading Label"));
+    assert!(left(window, "heading Label") < left(window, "heading Country"));
+    assert!(is_drawn(window, "heading Network"), "a move doesn't sort");
+    refresh(&shell, window);
+    let saved = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+    });
+    assert_eq!(
+        Choices::read(&saved).order.columns().get(..5),
+        Some(
+            &[
+                Column::Address,
+                Column::Traffic,
+                Column::Network,
+                Column::Label,
+                Column::Country
+            ][..]
+        )
+    );
+}

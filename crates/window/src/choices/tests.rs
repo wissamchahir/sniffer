@@ -1,6 +1,6 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Details, Rows, Sidebar, SourceLines, Theme, Widths,
-    column_saved, hidden_at_first,
+    Addresses, Charts, Choice as _, Choices, Details, Order, Rows, Sidebar, SourceLines, Theme,
+    Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -35,6 +35,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         addresses: Addresses::Shown,
         hidden: hidden_at_first(),
         widths: Widths::default(),
+        order: Order::default(),
     };
     assert_eq!(Choices::read(&BTreeMap::new()), first);
     assert_eq!(Choices::default(), first);
@@ -134,4 +135,66 @@ fn reads_each_saved_width_within_48_and_600_pixels_and_the_default_for_the_rest(
     };
     assert_eq!((name.text(), value.text()), ("column-width-sent", "48"));
     assert_eq!(changed.saved(Column::Received), None);
+}
+
+#[test]
+fn reads_the_saved_column_order_and_moves_a_column_onto_another_either_way() {
+    let mut order = Choices::read(&saved(&[
+        ("column-place-note", "0"),
+        ("column-place-address", "1"),
+        ("column-place-label", "two"),
+    ]))
+    .order;
+    let first = |read: &Order| read.columns().get(..5).map(<[Column]>::to_vec);
+    assert_eq!(
+        first(&order),
+        Some(vec![
+            Column::Note,
+            Column::Address,
+            Column::Traffic,
+            Column::Label,
+            Column::Country
+        ])
+    );
+    assert_eq!(order.columns().len(), 15);
+    assert_eq!(order.columns().last(), Some(&Column::SeenBefore));
+    order.put(Column::Note, Column::City);
+    assert_eq!(
+        first(&order),
+        Some(vec![
+            Column::Address,
+            Column::Traffic,
+            Column::Label,
+            Column::Country,
+            Column::City
+        ])
+    );
+    assert_eq!(order.columns().get(5), Some(&Column::Note));
+    order.put(Column::Note, Column::Address);
+    assert_eq!(order.columns().first(), Some(&Column::Note));
+    let places: Vec<(String, String)> = order
+        .saved()
+        .into_iter()
+        .filter_map(|value| {
+            let SettingValue::Window { name, value: word } = value else {
+                return None;
+            };
+            Some((name.text().to_owned(), word.text().to_owned()))
+        })
+        .collect();
+    assert_eq!(places.len(), 15);
+    assert_eq!(
+        places.first(),
+        Some(&("column-place-note".to_owned(), "0".to_owned()))
+    );
+    assert_eq!(
+        Choices::read(&saved(
+            &places
+                .iter()
+                .map(|(name, word)| (name.as_str(), word.as_str()))
+                .collect::<Vec<_>>()
+        ))
+        .order,
+        order
+    );
 }

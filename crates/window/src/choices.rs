@@ -257,6 +257,7 @@ pub(crate) struct Choices {
     pub(crate) addresses: Addresses,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) widths: Widths,
+    pub(crate) order: Order,
 }
 
 impl Choices {
@@ -285,6 +286,7 @@ impl Choices {
             addresses: Addresses::read(saved),
             hidden,
             widths: Widths::read(saved),
+            order: Order::read(saved),
         }
     }
 }
@@ -292,6 +294,58 @@ impl Choices {
 impl Default for Choices {
     fn default() -> Self {
         Self::read(&BTreeMap::new())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Order(Vec<Column>);
+
+impl Default for Order {
+    fn default() -> Self {
+        Self(Column::VARIANTS.to_vec())
+    }
+}
+
+impl Order {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        let place = |column: Column| {
+            let name = place_name(column);
+            let (_, value) = saved.iter().find(|(found, _)| found.text() == name)?;
+            value.text().parse::<usize>().ok()
+        };
+        let mut columns: Vec<(usize, usize, Column)> = Column::VARIANTS
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(first, column)| (place(column).unwrap_or(first), first, column))
+            .collect();
+        columns.sort_unstable();
+        Self(columns.into_iter().map(|(_, _, column)| column).collect())
+    }
+
+    pub(crate) fn columns(&self) -> &[Column] {
+        &self.0
+    }
+
+    pub(crate) fn put(&mut self, column: Column, onto: Column) {
+        let place = |wanted: Column| self.0.iter().position(|found| *found == wanted);
+        if let (Some(from), Some(to)) = (place(column), place(onto)) {
+            let moved = self.0.remove(from);
+            self.0.insert(to, moved);
+        }
+    }
+
+    pub(crate) fn saved(&self) -> Vec<SettingValue> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(place, &column)| {
+                Some(SettingValue::Window {
+                    name: WindowWord::parse(&place_name(column))?,
+                    value: WindowWord::parse(&place.to_string())?,
+                })
+            })
+            .collect()
     }
 }
 
@@ -363,4 +417,8 @@ pub(crate) fn column_saved(column: Column, is_hidden: bool) -> Option<SettingVal
 
 fn column_name(column: Column) -> String {
     format!("column-{}", column.word())
+}
+
+fn place_name(column: Column) -> String {
+    format!("column-place-{}", column.word())
 }

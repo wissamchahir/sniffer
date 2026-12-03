@@ -260,6 +260,27 @@ pub(crate) struct Shown {
     pub(crate) pins: Pins,
 }
 
+pub(crate) struct Lifted {
+    column: Column,
+    width: f32,
+    tokens: Tokens,
+}
+
+impl Render for Lifted {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        cell(self.column, self.width)
+            .h(px(HEADING_HEIGHT))
+            .bg(tokens.selected)
+            .border_1()
+            .border_color(tokens.rule)
+            .text_size(px(tokens::HEADING_SIZE))
+            .text_color(tokens.text)
+            .font_family(tokens::SANS)
+            .child(wording::heading(self.column))
+    }
+}
+
 pub(crate) fn width(column: Column, room: f32) -> f32 {
     match column {
         Column::Traffic if room < NARROW_TRAFFIC_ROOM => {
@@ -585,6 +606,19 @@ fn heading(
         .when(order.is_some(), |sorted| sorted.text_color(tokens.text))
         .child(text)
         .child(edge)
+        .on_drag(column, move |&lifted, _, _, application| {
+            application.new(|_| Lifted {
+                column: lifted,
+                width,
+                tokens,
+            })
+        })
+        .drag_over::<Column>(move |style, _, _, _| style.bg(tokens.selected))
+        .on_drop(
+            context.listener(move |shell, &lifted: &Column, _, shell_context| {
+                shell.put_column(lifted, column, shell_context);
+            }),
+        )
         .on_mouse_down(
             MouseButton::Right,
             context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {

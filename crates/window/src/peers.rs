@@ -70,8 +70,12 @@ pub(crate) enum Column {
 }
 
 impl Column {
-    pub(crate) fn shown(places: PlaceColumns, hidden: &BTreeSet<Self>) -> Vec<Self> {
-        Self::VARIANTS
+    pub(crate) fn shown(
+        order: &[Self],
+        places: PlaceColumns,
+        hidden: &BTreeSet<Self>,
+    ) -> Vec<Self> {
+        order
             .iter()
             .copied()
             .filter(|column| column.is_shown(places, hidden))
