@@ -6,7 +6,7 @@ use crate::wording;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, Pixels, Point, Role, Window, div, prelude::*, px,
 };
-use sniffer_engine::storage::{ListColor, ListName, SavedList};
+use sniffer_engine::storage::{Attention, ListColor, ListName, SavedList};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use strum::VariantArray as _;
@@ -62,7 +62,32 @@ pub(crate) enum Arrange {
     Color(ListColor),
     MoveUp,
     MoveDown,
+    Attend(Attend),
     Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Attend {
+    MarkSeen,
+    MarkUnseen,
+    Mute,
+    Unmute,
+}
+
+impl Attend {
+    pub(crate) const fn offered(held: Attention) -> [Self; 2] {
+        let mark = if held.is_unseen {
+            Self::MarkSeen
+        } else {
+            Self::MarkUnseen
+        };
+        let mute = if held.is_muted {
+            Self::Unmute
+        } else {
+            Self::Mute
+        };
+        [mark, mute]
+    }
 }
 
 pub(crate) fn carry(
@@ -78,7 +103,7 @@ pub(crate) fn carry(
 
 pub(crate) fn arrange_layer(
     (list, position): (&ListName, Point<Pixels>),
-    lists: &[SavedList],
+    (lists, held): (&[SavedList], Attention),
     (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
@@ -92,6 +117,7 @@ pub(crate) fn arrange_layer(
         .into_iter()
         .chain((!is_first).then_some(Arrange::MoveUp))
         .chain((!is_last).then_some(Arrange::MoveDown))
+        .chain(Attend::offered(held).map(Arrange::Attend))
         .chain([Arrange::Delete]);
     let entries = choices.zip(0_u64..).map(|(choice, order)| {
         let chosen = list.clone();

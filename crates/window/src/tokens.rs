@@ -20,6 +20,7 @@ pub(crate) const LINE_HEIGHT: f32 = 18.0;
 pub(crate) const HEADING_SIZE: f32 = 12.0;
 pub(crate) const FIGURES_SIZE: f32 = 12.0;
 pub(crate) const COUNT_SIZE: f32 = 11.0;
+pub(crate) const UNSEEN_MARK: f32 = 6.0;
 pub(crate) const SOLID_HOVER_OPACITY: f32 = 0.9;
 pub(crate) const BAR_HEIGHT: f32 = 44.0;
 pub(crate) const BAR_STRIP_HEIGHT: f32 = GAP;

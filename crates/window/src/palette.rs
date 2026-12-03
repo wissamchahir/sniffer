@@ -5,6 +5,7 @@ use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
 use crate::keymap::{self, Keys};
+use crate::lists::Attend;
 use crate::menu;
 use crate::peers::Status;
 use crate::settings::{self, Category};
@@ -20,7 +21,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
-use sniffer_engine::storage::ListName;
+use sniffer_engine::storage::{Attention, ListName};
 use std::net::IpAddr;
 use strum::VariantArray as _;
 
@@ -179,6 +180,7 @@ pub(crate) enum Command {
     ChangeShortcut,
     Row(menu::Choice),
     DeleteList(ListName),
+    Attend(ListName, Attend),
     Undo,
 }
 
@@ -339,6 +341,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) people: Vec<Person>,
     pub(crate) row: Vec<menu::Choice>,
     pub(crate) list: Option<ListName>,
+    pub(crate) attention: Attention,
 }
 
 impl Command {
@@ -381,6 +384,7 @@ impl Command {
             | Self::ChangeShortcut
             | Self::Row(_)
             | Self::DeleteList(_)
+            | Self::Attend(..)
             | Self::Undo => Group::Commands,
         }
     }
@@ -449,7 +453,8 @@ impl Command {
             | Self::Setting(_)
             | Self::Peer(_)
             | Self::Row(menu::Choice::ShowOnly(..) | menu::Choice::HideNetwork(_))
-            | Self::DeleteList(_) => None,
+            | Self::DeleteList(_)
+            | Self::Attend(..) => None,
         }
     }
 }
@@ -561,6 +566,9 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
             Command::Undo,
         ])
         .chain(offered.list.clone().map(Command::DeleteList))
+        .chain(offered.list.iter().flat_map(|list| {
+            Attend::offered(offered.attention).map(|attend| Command::Attend(list.clone(), attend))
+        }))
         .chain(places.map(Command::Show))
         .chain(PageNumber::VARIANTS.iter().copied().map(Command::GoToPage))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))

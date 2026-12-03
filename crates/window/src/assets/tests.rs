@@ -58,7 +58,7 @@ fn the_title_bar_finds_its_window_buttons_under_the_names_gpui_component_asks_fo
 #[test]
 fn every_icon_is_drawn_on_twelve_whole_dots() {
     let files = icon_files();
-    assert_eq!(files.len(), 49 + 4, "the Solid set and the window buttons");
+    assert_eq!(files.len(), 50 + 4, "the Solid set and the window buttons");
     for (path, text) in files {
         assert!(
             text.contains("viewBox=\"0 0 12 12\""),

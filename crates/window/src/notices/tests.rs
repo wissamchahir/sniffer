@@ -169,6 +169,7 @@ fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext
             },
         ],
         arp_warnings: Vec::new(),
+        arrivals: Vec::new(),
     };
     let asked = Cell::new(0_u32);
     window.update(|opened, opened_app| {

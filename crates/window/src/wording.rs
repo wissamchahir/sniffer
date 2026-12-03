@@ -8,7 +8,7 @@ use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
 use crate::first_run::{self, Check, Mark};
 use crate::keymap::{Keys, Source};
-use crate::lists::Arrange;
+use crate::lists::{Arrange, Attend};
 use crate::menu::Choice;
 use crate::palette::{Command, Presence, System};
 use crate::peers::{Column, Status, Value};
@@ -719,7 +719,17 @@ pub(crate) fn arrange(arrange: Arrange) -> &'static str {
         Arrange::Color(color) => list_color(color),
         Arrange::MoveUp => "Move up",
         Arrange::MoveDown => "Move down",
+        Arrange::Attend(attend) => self::attend(attend),
         Arrange::Delete => DELETE_LIST,
+    }
+}
+
+pub(crate) fn attend(attend: Attend) -> &'static str {
+    match attend {
+        Attend::MarkSeen => "Mark as seen",
+        Attend::MarkUnseen => "Mark as unseen",
+        Attend::Mute => "Mute list",
+        Attend::Unmute => "Unmute list",
     }
 }
 
@@ -1782,6 +1792,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::ChangeShortcut => CHANGE_SHORTCUT.to_owned(),
         Command::Row(chosen) => choice(chosen),
         Command::DeleteList(_) => DELETE_LIST.to_owned(),
+        Command::Attend(_, attend) => self::attend(*attend).to_owned(),
         Command::Undo => MENU_UNDO.to_owned(),
     }
 }

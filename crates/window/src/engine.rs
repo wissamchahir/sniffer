@@ -1,3 +1,4 @@
+use crate::attention::{Arrival, Arrivals};
 use crate::peers::Status;
 use crate::sparkline::{self, Look};
 use sniffer_engine::alerts::Alert;
@@ -15,12 +16,13 @@ use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::sniffer::{Need, Parts, Sniffer};
 use sniffer_engine::storage::{
-    Edit, Export, ExportFailure, ImportMode, ImportReport, NotebookFile, Pending, Problem,
-    SavedList, read_bounded,
+    Attention, Edit, Export, ExportFailure, ImportMode, ImportReport, NotebookFile, Pending,
+    Problem, SavedList, read_bounded,
 };
 #[cfg(test)]
 use sniffer_engine::testing::{Rings, until};
 use sniffer_engine::watch::{NEW_PEER_WAIT, View, Watcher};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::BufReader;
@@ -129,6 +131,7 @@ impl Control {
 pub(crate) struct News {
     pub(crate) alerts: Vec<Alert>,
     pub(crate) arp_warnings: Vec<arp::Warning>,
+    pub(crate) arrivals: Vec<Arrival>,
 }
 
 impl News {
@@ -148,6 +151,8 @@ pub(crate) struct Running {
     is_loading_cities: bool,
     notebook: Result<NotebookFile, Problem>,
     lists: Vec<SavedList>,
+    attention: BTreeMap<String, Attention>,
+    arrivals: Arrivals,
     saved: Sightings,
     charts: Charts,
     line: Quality,
@@ -161,6 +166,8 @@ impl Running {
         let mut view = watcher.look(&sniffer, None);
         let mut news = News::default();
         news.take(&mut view);
+        let mut arrivals = Arrivals::default();
+        news.arrivals = arrivals.fresh(&view.sightings);
         let mut running = Self {
             news,
             left_behind: sniffer.left_behind(),
@@ -168,6 +175,8 @@ impl Running {
             is_loading_cities: sniffer.is_loading_cities(),
             notebook: Err(Problem::Stopped),
             lists: Vec::new(),
+            attention: BTreeMap::new(),
+            arrivals,
             saved: Sightings::default(),
             charts: sniffer.charts(),
             line: sniffer.line(),
@@ -186,6 +195,8 @@ impl Running {
         self.looks = 0;
         let mut view = self.watcher.look(&self.sniffer, None);
         self.news.take(&mut view);
+        let mut fresh = self.arrivals.fresh(&view.sightings);
+        self.news.arrivals.append(&mut fresh);
         self.left_behind = self.sniffer.left_behind();
         self.places = self.sniffer.columns();
         self.is_loading_cities = self.sniffer.is_loading_cities();
@@ -205,10 +216,15 @@ impl Running {
             .map_or_else(|_| Vec::new(), saved_addresses);
         let saved = self.sniffer.sightings_of(&addresses);
         let lists = self.sniffer.saved_lists().unwrap_or_default();
-        let is_new = notebook != self.notebook || saved != self.saved || lists != self.lists;
+        let attention = self.sniffer.list_attention().unwrap_or_default();
+        let is_new = notebook != self.notebook
+            || saved != self.saved
+            || lists != self.lists
+            || attention != self.attention;
         self.notebook = notebook;
         self.saved = saved;
         self.lists = lists;
+        self.attention = attention;
         is_new
     }
 }
@@ -302,6 +318,28 @@ impl Engine {
         match self {
             Self::Running(running) => &running.lists,
             Self::Unstarted(_) | Self::Stopped => &[],
+        }
+    }
+
+    pub(crate) fn attention(&self) -> &BTreeMap<String, Attention> {
+        static NONE: BTreeMap<String, Attention> = BTreeMap::new();
+        match self {
+            Self::Running(running) => &running.attention,
+            Self::Unstarted(_) | Self::Stopped => &NONE,
+        }
+    }
+
+    pub(crate) fn attention_of(&self, list: &str) -> Attention {
+        self.attention().get(list).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn latest_arrival(&self, list: &str) -> Option<SystemTime> {
+        match self {
+            Self::Running(running) => {
+                let notebook = running.notebook.as_ref().ok()?;
+                running.arrivals.latest(notebook, list)
+            }
+            Self::Unstarted(_) | Self::Stopped => None,
         }
     }
 

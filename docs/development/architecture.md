@@ -150,9 +150,17 @@ Dragging a row from the table or a saved list onto a list in the sidebar adds th
 The dragged rows show how many people they carry, and Escape cancels the drag so that letting go adds nobody.
 An empty list says how to add people, and while the session has people its Add from session asks in the palette for the ones to add.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
-Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete list.
+Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, Mark as seen or Mark as unseen, Mute list or Unmute list, the six list colors and Delete list.
 Dragging a list onto another list in the sidebar moves it to that list's place through `Edit::MoveList`, and Escape cancels the drag.
 Double-clicking a list turns its name into a field, where Return or selecting another row keeps the new name, Escape keeps the old one, and a refused name shows its reason under the field.
+A list gets a small square in the accent color, its unseen mark, when a saved person in it arrives while another page is open.
+A person arrives when the session holds them first or after a rejoin, at the time `SessionSighting` gives, or else at `TrafficSighting::first_packet`.
+Opening the list, or Mark as seen, marks it seen through its latest arrival with `Edit::MarkList`, and an arrival at or before that time never marks it again.
+Mark as unseen sets the mark by hand, and it stays until the list is opened again or someone arrives in it while it is open.
+A muted list shows a crossed bell after its name, keeps its unseen mark and raises no alert for its people.
+In an icon-only sidebar a list shows its unseen mark at the icon's corner and no bell.
+The palette offers the open list's Mark as seen or Mark as unseen and its Mute list or Unmute list.
+The mute and the marks stay after a restart, and Undo leaves them alone.
 Rename asks for the new name in the palette, and the field starts with the present name.
 Enter on its Rename list row renames the list, and the palette refuses a name as New list does.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.

@@ -5,6 +5,7 @@
 )]
 
 mod assets;
+mod attention;
 mod bar;
 mod charts;
 mod choices;

@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::attention::{self, Arrival};
 use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
@@ -12,7 +13,7 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
-use crate::lists::{self, Arrange, Dragged};
+use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
@@ -52,7 +53,7 @@ use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
-    Edit, EditError, ImportMode, ListName, NonEmptyText, NotebookFile, PeerHistory, Pending,
+    Edit, EditError, ImportMode, ListName, Mark, NonEmptyText, NotebookFile, PeerHistory, Pending,
     Policy, Problem, SavedFile, SavedList, SettingValue,
 };
 use sniffer_engine::watch::View;
@@ -181,8 +182,10 @@ impl Shell {
                     let is_open =
                         shell.update_in(application, |opened, opened_window, shell_context| {
                             let has_changed = opened.engine.follow();
+                            let news = opened.engine.take_news();
+                            opened.mark_arrivals(&news.arrivals, shell_context);
                             notices::raise(
-                                &opened.engine.take_news(),
+                                &news,
                                 opened.choices.addresses,
                                 opened.tokens(),
                                 notices::system,
@@ -508,6 +511,10 @@ impl Shell {
                 .iter()
                 .find(|saved| self.place == Place::List(saved.name.text().to_owned().into()))
                 .map(|saved| saved.name.clone()),
+            attention: self
+                .place
+                .list_name()
+                .map_or_else(Default::default, |name| self.engine.attention_of(name)),
         };
         palette::commands(&offered, scope, &self.command_search.read(context).value())
     }
@@ -1059,6 +1066,7 @@ impl Shell {
             Command::DeleteList(list) => {
                 self.ask_delete(&list, palette::spot(self.width), window, context);
             }
+            Command::Attend(list, attend) => self.attend(&list, attend, context),
             Command::ChangeShortcut => self.ask_which_shortcut(window, context),
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
@@ -1600,6 +1608,7 @@ impl Shell {
 
     pub(crate) fn leave_settings(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.place = mem::replace(&mut self.before_settings, Place::Everyone);
+        self.see_open_list(context);
         window.focus(&self.focus, context);
         context.notify();
     }
@@ -1945,7 +1954,55 @@ impl Shell {
             self.before_settings = mem::replace(&mut self.place, Place::Settings);
         }
         self.place = place;
+        self.see_open_list(context);
         context.notify();
+    }
+
+    fn mark_arrivals(&self, arrivals: &[Arrival], context: &Context<'_, Self>) {
+        let Ok(notebook) = self.engine.notebook() else {
+            return;
+        };
+        let open = self.place.list_name();
+        let edits = attention::marks(arrivals, notebook, self.engine.attention(), open);
+        if edits.is_empty() {
+            return;
+        }
+        if let Some(pending) = self.engine.edit_together(edits) {
+            Self::answer(pending, context);
+        }
+    }
+
+    fn see_open_list(&self, context: &Context<'_, Self>) {
+        let Some(name) = self.place.list_name() else {
+            return;
+        };
+        let Ok(list) = ListName::parse(name) else {
+            return;
+        };
+        let held = self.engine.attention_of(name);
+        if let Some(mark) = attention::seen(held, self.engine.latest_arrival(name)) {
+            self.submit(Edit::MarkList { list, mark }, context);
+        }
+    }
+
+    pub(crate) fn attend(&self, list: &ListName, attend: Attend, context: &Context<'_, Self>) {
+        let edit = match attend {
+            Attend::MarkSeen => Edit::MarkList {
+                list: list.clone(),
+                mark: Mark::Seen {
+                    through: self.engine.latest_arrival(list.text()),
+                },
+            },
+            Attend::MarkUnseen => Edit::MarkList {
+                list: list.clone(),
+                mark: Mark::Unseen,
+            },
+            Attend::Mute | Attend::Unmute => Edit::MuteList {
+                list: list.clone(),
+                is_muted: attend == Attend::Mute,
+            },
+        };
+        self.submit(edit, context);
     }
 
     fn neighbourhood(&self) -> Neighbourhood {
@@ -2593,6 +2650,7 @@ impl Shell {
             ),
             Arrange::MoveUp => self.submit(moved(place.saturating_sub(1)), context),
             Arrange::MoveDown => self.submit(moved(place.saturating_add(1)), context),
+            Arrange::Attend(attend) => self.attend(list, attend, context),
             Arrange::Delete => self.ask_delete(list, position, window, context),
         }
         context.notify();
@@ -4011,7 +4069,11 @@ impl Render for Shell {
                         side: self.choices.sidebar_side,
                         text: self.choices.sidebar_text,
                     },
-                    (self.engine.notebook().ok(), self.engine.lists()),
+                    (
+                        self.engine.notebook().ok(),
+                        self.engine.lists(),
+                        self.engine.attention(),
+                    ),
                     self.engine.view().map(|view| &view.sightings),
                     (
                         tokens,
@@ -4073,7 +4135,7 @@ impl Render for Shell {
             }
             Overlay::Arrange(list, position) => lists::arrange_layer(
                 (list, *position),
-                self.engine.lists(),
+                (self.engine.lists(), self.engine.attention_of(list.text())),
                 (tokens, icon_side),
                 context,
             ),

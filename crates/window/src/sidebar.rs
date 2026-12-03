@@ -17,8 +17,8 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::{Sighting, Sightings};
-use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
-use std::collections::BTreeSet;
+use sniffer_engine::storage::{Attention, ListColor, ListName, NotebookFile, SavedList};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use strum::VariantArray;
 
@@ -82,6 +82,22 @@ impl Place {
 
     pub(crate) fn is_session(&self) -> bool {
         Self::SESSION.contains(self)
+    }
+
+    pub(crate) fn list_name(&self) -> Option<&str> {
+        match self {
+            Self::List(name) => Some(name.as_ref()),
+            Self::Everyone
+            | Self::Joined
+            | Self::Left
+            | Self::NoDirectLink
+            | Self::Services
+            | Self::Hidden
+            | Self::AllSaved
+            | Self::History
+            | Self::Devices
+            | Self::Settings => None,
+        }
     }
 
     pub(crate) fn is_mixed(&self) -> bool {
@@ -222,7 +238,11 @@ pub(crate) struct Shown<'shell> {
 
 pub(crate) fn sidebar(
     shown: &Shown<'_>,
-    (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
+    (notebook, lists, attention): (
+        Option<&NotebookFile>,
+        &[SavedList],
+        &BTreeMap<String, Attention>,
+    ),
     sightings: Option<&Sightings>,
     (tokens, icon_side): (Tokens, f32),
     window: &Window,
@@ -256,10 +276,14 @@ pub(crate) fn sidebar(
                 | Place::Hidden => sightings.map(|known| peers::count(known, &place)),
                 Place::History | Place::Devices | Place::Settings => None,
             };
+            let held = place
+                .list_name()
+                .and_then(|name| attention.get(name).copied())
+                .unwrap_or_default();
             item(
                 (place, order),
                 mark,
-                count,
+                (count, held),
                 shown,
                 (tokens, icon_side),
                 window,
@@ -341,7 +365,7 @@ pub(crate) fn sidebar(
         .child(item(
             (Place::Settings, u64::MAX),
             settings,
-            None,
+            (None, Attention::default()),
             shown,
             (tokens, icon_side),
             window,
@@ -465,7 +489,7 @@ fn new_list(
 fn item(
     (place, order): (Place, u64),
     (icon, color, mark_word): (Icon, Hsla, Option<&'static str>),
-    count: Option<usize>,
+    (count, held): (Option<usize>, Attention),
     shown: &Shown<'_>,
     (tokens, icon_side): (Tokens, f32),
     window: &Window,
@@ -509,8 +533,23 @@ fn item(
             .width(text, window)
                 + tokens::GAP
         });
-        let room =
-            shown.width.pixels(size) - 4.0 * tokens::GAP - icon_side - tokens::GAP - count_room;
+        let muted_room = if held.is_muted {
+            icon_side + tokens::GAP
+        } else {
+            0.0
+        };
+        let unseen_room = if held.is_unseen {
+            tokens::UNSEEN_MARK + tokens::GAP
+        } else {
+            0.0
+        };
+        let room = shown.width.pixels(size)
+            - 4.0 * tokens::GAP
+            - icon_side
+            - tokens::GAP
+            - count_room
+            - muted_room
+            - unseen_room;
         Measure::of(
             tokens.sans,
             FontWeight::NORMAL,
@@ -556,6 +595,30 @@ fn item(
                     ),
             ),
             None => named.child(div().flex_1().min_w_0().truncate().child(name.clone())),
+        })
+        .when(held.is_muted && !is_icons, |item| {
+            let muted_selector = format!("Muted {name}");
+            item.child(
+                Icon::BellOff
+                    .draw(tokens.faint, icon_side)
+                    .debug_selector(|| muted_selector),
+            )
+        })
+        .when(held.is_unseen, |item| {
+            let unseen_selector = format!("Unseen {name}");
+            item.child(
+                div()
+                    .debug_selector(|| unseen_selector)
+                    .flex_none()
+                    .when(is_icons, |corner| {
+                        corner
+                            .absolute()
+                            .top(px(tokens::GAP))
+                            .right(px(tokens::GAP))
+                    })
+                    .size(px(tokens::UNSEEN_MARK))
+                    .bg(tokens.accent),
+            )
         })
         .when(is_cut, |cut| {
             cut.tooltip(hover::full_text(name.to_string()))
