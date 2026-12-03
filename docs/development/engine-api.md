@@ -310,6 +310,8 @@ The engine remembers each address's place, network and type until the lists publ
   Every delivery of a kind is on until you turn it off, and `delivers` answers whether a kind is on and reaches you that way.
 - `AlertSettings::volume` is the sound's `Volume`, a percent from 0 to 100 of the sound file's own level, and 100 until you change it.
   No source gives a level louder than the file, so the volume stops there.
+- `toast::show` sends a notification with Windows' own sound, for the command line.
+  `toast::show_opening` sends a silent one and keeps its tag, and `toast::activated` hands each tag of a notification you selected over once, so a window opens what it names.
 
 ## The watch view
 

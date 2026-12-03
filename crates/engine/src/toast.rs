@@ -2,9 +2,14 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::show;
+pub use windows::{show, show_opening};
+
+use std::mem;
+use std::sync::Mutex;
 
 use crate::message::Message;
+
+static ACTIVATED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub const APP_ID: &str = "rs.sniffer.Sniffer";
 pub const APP_NAME: &str = "Sniffer";
@@ -38,13 +43,37 @@ pub enum Refusal {
     Failed { step: Step, why: Message },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audio {
+    System,
+    Silent,
+}
+
 #[must_use]
-pub fn xml(notice: &Notice) -> String {
+pub fn xml(notice: &Notice, audio: Audio) -> String {
+    let silence = match audio {
+        Audio::System => "",
+        Audio::Silent => "<audio silent=\"true\"/>",
+    };
     format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{silence}</toast>",
         escaped(&notice.title),
         escaped(&notice.body)
     )
+}
+
+#[must_use]
+pub fn activated() -> Vec<String> {
+    ACTIVATED
+        .lock()
+        .map_or_else(|_| Vec::new(), |mut tags| mem::take(&mut *tags))
+}
+
+#[cfg(any(windows, test))]
+fn activate(tag: String) {
+    if let Ok(mut tags) = ACTIVATED.lock() {
+        tags.push(tag);
+    }
 }
 
 fn escaped(text: &str) -> String {
@@ -68,7 +97,7 @@ fn escaped(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Notice, xml};
+    use super::{Audio, Notice, activate, activated, xml};
 
     #[test]
     fn writes_the_title_and_body_as_two_text_elements_of_a_generic_toast() {
@@ -77,8 +106,12 @@ mod tests {
             body: "8.8.8.8".to_owned(),
         };
         assert_eq!(
-            xml(&notice),
+            xml(&notice, Audio::System),
             "<toast><visual><binding template=\"ToastGeneric\"><text>New peer</text><text>8.8.8.8</text></binding></visual></toast>"
+        );
+        assert_eq!(
+            xml(&notice, Audio::Silent),
+            "<toast><visual><binding template=\"ToastGeneric\"><text>New peer</text><text>8.8.8.8</text></binding></visual><audio silent=\"true\"/></toast>"
         );
     }
 
@@ -89,8 +122,16 @@ mod tests {
             body: "8.8.8.8 (</text><text>x & \"y\" 'z'\u{1}\u{FFFF}\n)".to_owned(),
         };
         assert_eq!(
-            xml(&notice),
+            xml(&notice, Audio::System),
             "<toast><visual><binding template=\"ToastGeneric\"><text>Listed peer joined</text><text>8.8.8.8 (&lt;/text&gt;&lt;text&gt;x &amp; &quot;y&quot; &apos;z&apos;\u{FFFD}\u{FFFD}\n)</text></binding></visual></toast>"
         );
+    }
+
+    #[test]
+    fn hands_each_activated_tag_over_once_in_the_order_it_came() {
+        activate("peer 8.8.8.8".to_owned());
+        activate("devices".to_owned());
+        assert_eq!(activated(), ["peer 8.8.8.8", "devices"]);
+        assert_eq!(activated(), Vec::<String>::new());
     }
 }

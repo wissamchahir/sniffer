@@ -1,10 +1,13 @@
+use std::cell::RefCell;
 use std::iter;
 use std::sync::OnceLock;
 
 use crate::apartment;
 use crate::message::Message;
 use sniffer_bindings::LSTATUS;
-use sniffer_bindings::{ACCESS_MASK, Error, HKEY, HKEY_CURRENT_USER, HSTRING, PCWSTR, w};
+use sniffer_bindings::{
+    ACCESS_MASK, Error, EventRevoker, HKEY, HKEY_CURRENT_USER, HSTRING, PCWSTR, w,
+};
 use sniffer_bindings::{ERROR_SUCCESS, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
 use sniffer_bindings::{
     NotificationMirroring, NotificationSetting, ToastNotification, ToastNotifier,
@@ -12,30 +15,47 @@ use sniffer_bindings::{
 use sniffer_bindings::{RegCloseKey, RegCreateKeyExW, RegSetValueExW};
 use sniffer_bindings::{ToastNotificationManager, XmlDocument};
 
-use super::{APP_ID, APP_NAME, Blocker, Notice, Refusal, Step, xml};
+use super::{APP_ID, APP_NAME, Audio, Blocker, Notice, Refusal, Step, activate, xml};
 
 const APP_KEY: PCWSTR = w!("Software\\Classes\\AppUserModelId\\rs.sniffer.Sniffer");
 const DISPLAY_NAME: PCWSTR = w!("DisplayName");
 
 static REGISTERED: OnceLock<Result<(), Message>> = OnceLock::new();
 
+thread_local! {
+    static LISTENING: RefCell<Vec<EventRevoker>> = const { RefCell::new(Vec::new()) };
+}
+
 pub fn show(notice: &Notice) -> Result<(), Refusal> {
-    deliver(notice, |notifier, toast| notifier.Show(toast))
+    deliver(notice, Audio::System, |notifier, toast| {
+        notifier.Show(toast)
+    })
+}
+
+pub fn show_opening(notice: &Notice, tag: &str) -> Result<(), Refusal> {
+    let opened = tag.to_owned();
+    deliver(notice, Audio::Silent, move |notifier, toast| {
+        let revoker = toast.Activated(move |_, _| activate(opened.clone()))?;
+        LISTENING.with_borrow_mut(|listening| listening.push(revoker));
+        notifier.Show(toast)
+    })
 }
 
 fn deliver(
     notice: &Notice,
+    audio: Audio,
     send: impl FnOnce(&ToastNotifier, &ToastNotification) -> Result<(), Error>,
 ) -> Result<(), Refusal> {
     apartment::keep().map_err(|why| Refusal::Failed {
         step: Step::Notifier,
         why,
     })?;
-    notify(notice, send)
+    notify(notice, audio, send)
 }
 
 fn notify(
     notice: &Notice,
+    audio: Audio,
     send: impl FnOnce(&ToastNotifier, &ToastNotification) -> Result<(), Error>,
 ) -> Result<(), Refusal> {
     REGISTERED
@@ -53,13 +73,13 @@ fn notify(
     if let Some(blocker) = blocker_of(setting) {
         return Err(Refusal::Off(blocker));
     }
-    let toast = toast_of(notice).map_err(|error| failed(Step::Toast, &error))?;
+    let toast = toast_of(notice, audio).map_err(|error| failed(Step::Toast, &error))?;
     send(&notifier, &toast).map_err(|error| failed(Step::Send, &error))
 }
 
-fn toast_of(notice: &Notice) -> Result<ToastNotification, Error> {
+fn toast_of(notice: &Notice, audio: Audio) -> Result<ToastNotification, Error> {
     let document = XmlDocument::new()?;
-    document.LoadXml(&HSTRING::from(xml(notice)))?;
+    document.LoadXml(&HSTRING::from(xml(notice, audio)))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     toast.SetNotificationMirroring(NotificationMirroring::Disabled)?;
     Ok(toast)
@@ -133,7 +153,7 @@ mod tests {
     use super::{
         APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, failed, register, toast_of,
     };
-    use crate::toast::{Blocker, Notice, Refusal, Step};
+    use crate::toast::{Audio, Blocker, Notice, Refusal, Step};
 
     fn store_display_name(name: &str) {
         let mut key = HKEY::default();
@@ -210,7 +230,7 @@ mod tests {
             title: "Listed peer joined".to_owned(),
             body: "203.0.113.7 (</text><text>Avoid & Co)".to_owned(),
         };
-        let toast = toast_of(&notice).expect("Windows builds the toast");
+        let toast = toast_of(&notice, Audio::Silent).expect("Windows builds the toast");
         assert_eq!(
             toast.NotificationMirroring().expect("a mirroring value"),
             NotificationMirroring::Disabled
@@ -221,6 +241,7 @@ mod tests {
             .expect("Windows writes the XML back")
             .to_string_lossy();
         assert!(xml.contains("<text>Listed peer joined</text>"), "{xml}");
+        assert!(xml.contains("<audio silent=\"true\"/>"), "{xml}");
         assert!(
             xml.contains("<text>203.0.113.7 (&lt;/text&gt;&lt;text&gt;Avoid &amp; Co)</text>"),
             "{xml}"
@@ -234,7 +255,7 @@ mod tests {
             body: "203.0.113.9".to_owned(),
         };
         let mut handed = 0_u32;
-        let outcome = deliver(&notice, |_, toast| {
+        let outcome = deliver(&notice, Audio::System, |_, toast| {
             handed += 1;
             assert_eq!(
                 toast.NotificationMirroring().expect("a mirroring value"),

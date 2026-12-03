@@ -30,14 +30,71 @@ pub unsafe fn CloseHandle(hobject: HANDLE) -> windows_core::BOOL {
     unsafe { CloseHandle(hobject) }
 }
 #[inline]
+pub unsafe fn CoCreateInstance<P1, T>(
+    rclsid: *const windows_core::GUID,
+    punkouter: P1,
+    dwclscontext: u32,
+) -> windows_core::Result<T>
+where
+    P1: windows_core::Param<windows_core::IUnknown>,
+    T: windows_core::Interface,
+{
+    windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const windows_core::GUID, punkouter : *mut core::ffi::c_void, dwclscontext : u32, riid : *const windows_core::GUID, ppv : *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
+    let mut result__ = core::ptr::null_mut();
+    unsafe {
+        CoCreateInstance(
+            rclsid,
+            punkouter.param().abi(),
+            dwclscontext,
+            &T::IID,
+            &mut result__,
+        )
+        .and_then(|| windows_core::imp::Type::from_abi(result__))
+    }
+}
+#[inline]
 pub unsafe fn CoTaskMemFree(pv: *mut core::ffi::c_void) {
     windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : *mut core::ffi::c_void));
     unsafe { CoTaskMemFree(pv as _) }
 }
 #[inline]
+pub unsafe fn CreateBitmap(
+    nwidth: i32,
+    nheight: i32,
+    nplanes: u32,
+    nbitcount: u32,
+    lpbits: Option<*const core::ffi::c_void>,
+) -> HBITMAP {
+    windows_core::link!("gdi32.dll" "system" fn CreateBitmap(nwidth : i32, nheight : i32, nplanes : u32, nbitcount : u32, lpbits : *const core::ffi::c_void) -> HBITMAP);
+    unsafe {
+        CreateBitmap(
+            nwidth,
+            nheight,
+            nplanes,
+            nbitcount,
+            lpbits.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn CreateIconIndirect(piconinfo: *const ICONINFO) -> HICON {
+    windows_core::link!("user32.dll" "system" fn CreateIconIndirect(piconinfo : *const ICONINFO) -> HICON);
+    unsafe { CreateIconIndirect(piconinfo) }
+}
+#[inline]
 pub unsafe fn CreateToolhelp32Snapshot(dwflags: u32, th32processid: u32) -> HANDLE {
     windows_core::link!("kernel32.dll" "system" fn CreateToolhelp32Snapshot(dwflags : u32, th32processid : u32) -> HANDLE);
     unsafe { CreateToolhelp32Snapshot(dwflags, th32processid) }
+}
+#[inline]
+pub unsafe fn DeleteObject(ho: HGDIOBJ) -> windows_core::BOOL {
+    windows_core::link!("gdi32.dll" "system" fn DeleteObject(ho : HGDIOBJ) -> windows_core::BOOL);
+    unsafe { DeleteObject(ho) }
+}
+#[inline]
+pub unsafe fn DestroyIcon(hicon: HICON) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn DestroyIcon(hicon : HICON) -> windows_core::BOOL);
+    unsafe { DestroyIcon(hicon) }
 }
 #[inline]
 pub unsafe fn DnsCancelQueryRaw(cancelhandle: *const DNS_QUERY_RAW_CANCEL) -> DNS_STATUS {
@@ -449,6 +506,24 @@ pub unsafe fn OpenProcess(dwdesiredaccess: u32, binherithandle: bool, dwprocessi
 pub unsafe fn OpenThread(dwdesiredaccess: u32, binherithandle: bool, dwthreadid: u32) -> HANDLE {
     windows_core::link!("kernel32.dll" "system" fn OpenThread(dwdesiredaccess : u32, binherithandle : windows_core::BOOL, dwthreadid : u32) -> HANDLE);
     unsafe { OpenThread(dwdesiredaccess, binherithandle.into(), dwthreadid) }
+}
+#[inline]
+pub unsafe fn PlaySoundW<P0>(
+    pszsound: P0,
+    hmod: Option<HMODULE>,
+    fdwsound: u32,
+) -> windows_core::BOOL
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("winmm.dll" "system" fn PlaySoundW(pszsound : windows_core::PCWSTR, hmod : HMODULE, fdwsound : u32) -> windows_core::BOOL);
+    unsafe {
+        PlaySoundW(
+            pszsound.param().abi(),
+            hmod.unwrap_or(core::mem::zeroed()) as _,
+            fdwsound,
+        )
+    }
 }
 #[inline]
 pub unsafe fn Process32FirstW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> windows_core::BOOL {
@@ -932,6 +1007,8 @@ pub const AF_UNSPEC: i32 = 0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct BCRYPT_ALG_HANDLE(pub *mut core::ffi::c_void);
 pub const BCRYPT_SHA256_ALG_HANDLE: BCRYPT_ALG_HANDLE = BCRYPT_ALG_HANDLE(65 as _);
+pub type CLSCTX = u32;
+pub const CLSCTX_INPROC_SERVER: CLSCTX = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CONSOLE_SCREEN_BUFFER_INFO {
@@ -1833,7 +1910,16 @@ pub const GAA_FLAG_SKIP_MULTICAST: i32 = 4;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HANDLE(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HBITMAP(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HGDIOBJ(pub *mut core::ffi::c_void);
 pub type HGLOBAL = HANDLE;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HICON(pub *mut core::ffi::c_void);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HINSTANCE(pub *mut core::ffi::c_void);
@@ -1850,6 +1936,9 @@ pub type HMODULE = HINSTANCE;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HRSRC(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HWND(pub *mut core::ffi::c_void);
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostName(windows_core::IUnknown);
@@ -1966,6 +2055,15 @@ pub struct ICMP_ECHO_REPLY32 {
     pub Reserved: u16,
     pub Data: *mut core::ffi::c_void,
     pub Options: IP_OPTION_INFORMATION32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ICONINFO {
+    pub fIcon: windows_core::BOOL,
+    pub xHotspot: u32,
+    pub yHotspot: u32,
+    pub hbmMask: HBITMAP,
+    pub hbmColor: HBITMAP,
 }
 windows_core::imp::define_interface!(
     IConnectionProfile,
@@ -2900,6 +2998,396 @@ pub struct IStorageFile_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
 }
 windows_core::imp::define_interface!(
+    ITaskbarList,
+    ITaskbarList_Vtbl,
+    0x56FDF342_FD6D_11D0_958A_006097C9A090
+);
+windows_core::imp::interface_hierarchy!(ITaskbarList, windows_core::IUnknown);
+impl ITaskbarList {
+    pub unsafe fn HrInit(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).HrInit)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn AddTab(&self, hwnd: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).AddTab)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+            )
+        }
+    }
+    pub unsafe fn DeleteTab(&self, hwnd: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).DeleteTab)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+            )
+        }
+    }
+    pub unsafe fn ActivateTab(&self, hwnd: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ActivateTab)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+            )
+        }
+    }
+    pub unsafe fn SetActiveAlt(&self, hwnd: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetActiveAlt)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct ITaskbarList_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub HrInit: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub AddTab: unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> windows_core::HRESULT,
+    pub DeleteTab: unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> windows_core::HRESULT,
+    pub ActivateTab:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> windows_core::HRESULT,
+    pub SetActiveAlt:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> windows_core::HRESULT,
+}
+pub trait ITaskbarList_Impl: windows_core::IUnknownImpl {
+    fn HrInit(&self) -> windows_core::Result<()>;
+    fn AddTab(&self, hwnd: HWND) -> windows_core::Result<()>;
+    fn DeleteTab(&self, hwnd: HWND) -> windows_core::Result<()>;
+    fn ActivateTab(&self, hwnd: HWND) -> windows_core::Result<()>;
+    fn SetActiveAlt(&self, hwnd: HWND) -> windows_core::Result<()>;
+}
+impl ITaskbarList_Vtbl {
+    pub const fn new<Identity: ITaskbarList_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn HrInit<Identity: ITaskbarList_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                ITaskbarList_Impl::HrInit(this).into()
+            }
+        }
+        unsafe extern "system" fn AddTab<Identity: ITaskbarList_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            hwnd: HWND,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                ITaskbarList_Impl::AddTab(this, core::mem::transmute_copy(&hwnd)).into()
+            }
+        }
+        unsafe extern "system" fn DeleteTab<Identity: ITaskbarList_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            hwnd: HWND,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                ITaskbarList_Impl::DeleteTab(this, core::mem::transmute_copy(&hwnd)).into()
+            }
+        }
+        unsafe extern "system" fn ActivateTab<Identity: ITaskbarList_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            hwnd: HWND,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                ITaskbarList_Impl::ActivateTab(this, core::mem::transmute_copy(&hwnd)).into()
+            }
+        }
+        unsafe extern "system" fn SetActiveAlt<Identity: ITaskbarList_Impl, const OFFSET: isize>(
+            this: *mut core::ffi::c_void,
+            hwnd: HWND,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                ITaskbarList_Impl::SetActiveAlt(this, core::mem::transmute_copy(&hwnd)).into()
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            HrInit: HrInit::<Identity, OFFSET>,
+            AddTab: AddTab::<Identity, OFFSET>,
+            DeleteTab: DeleteTab::<Identity, OFFSET>,
+            ActivateTab: ActivateTab::<Identity, OFFSET>,
+            SetActiveAlt: SetActiveAlt::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<ITaskbarList as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for ITaskbarList {}
+windows_core::imp::define_interface!(
+    ITaskbarList2,
+    ITaskbarList2_Vtbl,
+    0x602D4995_B13A_429B_A66E_1935E44F4317
+);
+impl core::ops::Deref for ITaskbarList2 {
+    type Target = ITaskbarList;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(ITaskbarList2, windows_core::IUnknown, ITaskbarList);
+#[repr(C)]
+pub struct ITaskbarList2_Vtbl {
+    pub base__: ITaskbarList_Vtbl,
+    MarkFullscreenWindow: usize,
+}
+impl windows_core::RuntimeName for ITaskbarList2 {}
+windows_core::imp::define_interface!(
+    ITaskbarList3,
+    ITaskbarList3_Vtbl,
+    0xEA1AFB91_9E28_4B86_90E9_9E9F8A5EEFAF
+);
+impl core::ops::Deref for ITaskbarList3 {
+    type Target = ITaskbarList2;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    ITaskbarList3,
+    windows_core::IUnknown,
+    ITaskbarList,
+    ITaskbarList2
+);
+impl ITaskbarList3 {
+    pub unsafe fn SetProgressValue(
+        &self,
+        hwnd: HWND,
+        ullcompleted: u64,
+        ulltotal: u64,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetProgressValue)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                ullcompleted,
+                ulltotal,
+            )
+        }
+    }
+    pub unsafe fn SetProgressState(&self, hwnd: HWND, tbpflags: TBPFLAG) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetProgressState)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                tbpflags,
+            )
+        }
+    }
+    pub unsafe fn RegisterTab(&self, hwndtab: HWND, hwndmdi: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterTab)(
+                windows_core::Interface::as_raw(self),
+                hwndtab,
+                hwndmdi,
+            )
+        }
+    }
+    pub unsafe fn UnregisterTab(&self, hwndtab: HWND) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterTab)(
+                windows_core::Interface::as_raw(self),
+                hwndtab,
+            )
+        }
+    }
+    pub unsafe fn SetTabOrder(
+        &self,
+        hwndtab: HWND,
+        hwndinsertbefore: HWND,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTabOrder)(
+                windows_core::Interface::as_raw(self),
+                hwndtab,
+                hwndinsertbefore,
+            )
+        }
+    }
+    pub unsafe fn SetTabActive(
+        &self,
+        hwndtab: HWND,
+        hwndmdi: HWND,
+        dwreserved: u32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTabActive)(
+                windows_core::Interface::as_raw(self),
+                hwndtab,
+                hwndmdi,
+                dwreserved,
+            )
+        }
+    }
+    pub unsafe fn ThumbBarAddButtons(
+        &self,
+        hwnd: HWND,
+        cbuttons: u32,
+        pbutton: *const THUMBBUTTON,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ThumbBarAddButtons)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                cbuttons,
+                pbutton,
+            )
+        }
+    }
+    pub unsafe fn ThumbBarUpdateButtons(
+        &self,
+        hwnd: HWND,
+        cbuttons: u32,
+        pbutton: *const THUMBBUTTON,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ThumbBarUpdateButtons)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                cbuttons,
+                pbutton,
+            )
+        }
+    }
+    pub unsafe fn ThumbBarSetImageList(
+        &self,
+        hwnd: HWND,
+        himl: *const _IMAGELIST,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ThumbBarSetImageList)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                himl,
+            )
+        }
+    }
+    pub unsafe fn SetOverlayIcon<P2>(
+        &self,
+        hwnd: HWND,
+        hicon: HICON,
+        pszdescription: P2,
+    ) -> windows_core::HRESULT
+    where
+        P2: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetOverlayIcon)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                hicon,
+                pszdescription.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn SetThumbnailTooltip<P1>(&self, hwnd: HWND, psztip: P1) -> windows_core::HRESULT
+    where
+        P1: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetThumbnailTooltip)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                psztip.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn SetThumbnailClip(
+        &self,
+        hwnd: HWND,
+        prcclip: *const RECT,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetThumbnailClip)(
+                windows_core::Interface::as_raw(self),
+                hwnd,
+                prcclip,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct ITaskbarList3_Vtbl {
+    pub base__: ITaskbarList2_Vtbl,
+    pub SetProgressValue:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, u64, u64) -> windows_core::HRESULT,
+    pub SetProgressState:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, TBPFLAG) -> windows_core::HRESULT,
+    pub RegisterTab:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, HWND) -> windows_core::HRESULT,
+    pub UnregisterTab:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND) -> windows_core::HRESULT,
+    pub SetTabOrder:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, HWND) -> windows_core::HRESULT,
+    pub SetTabActive:
+        unsafe extern "system" fn(*mut core::ffi::c_void, HWND, HWND, u32) -> windows_core::HRESULT,
+    pub ThumbBarAddButtons: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        u32,
+        *const THUMBBUTTON,
+    ) -> windows_core::HRESULT,
+    pub ThumbBarUpdateButtons: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        u32,
+        *const THUMBBUTTON,
+    ) -> windows_core::HRESULT,
+    pub ThumbBarSetImageList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        *const _IMAGELIST,
+    ) -> windows_core::HRESULT,
+    pub SetOverlayIcon: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        HICON,
+        windows_core::PCWSTR,
+    ) -> windows_core::HRESULT,
+    pub SetThumbnailTooltip: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        windows_core::PCWSTR,
+    ) -> windows_core::HRESULT,
+    pub SetThumbnailClip: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        HWND,
+        *const RECT,
+    ) -> windows_core::HRESULT,
+}
+impl windows_core::RuntimeName for ITaskbarList3 {}
+windows_core::imp::define_interface!(
+    IToastActivatedEventArgs,
+    IToastActivatedEventArgs_Vtbl,
+    0xE3BF92F3_C197_436F_8265_0625824F8DAC
+);
+impl windows_core::RuntimeType for IToastActivatedEventArgs {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastActivatedEventArgs",
+    );
+}
+#[repr(C)]
+pub struct IToastActivatedEventArgs_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Arguments: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
     IToastNotification,
     IToastNotification_Vtbl,
     0x997E2675_059E_4E60_8B06_1760917C8B80
@@ -2917,6 +3405,17 @@ pub struct IToastNotification_Vtbl {
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
+    SetExpirationTime: usize,
+    ExpirationTime: usize,
+    Dismissed: usize,
+    RemoveDismissed: usize,
+    pub Activated: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i64,
+    ) -> windows_core::HRESULT,
+    pub RemoveActivated:
+        unsafe extern "system" fn(*mut core::ffi::c_void, i64) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IToastNotification3,
@@ -4133,10 +4632,19 @@ pub type PUNICAST_IPADDRESS_CHANGE_CALLBACK = Option<
     ),
 >;
 pub type PWCHAR = *mut u16;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RECT {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
 pub type REGSAM = ACCESS_MASK;
 pub const REG_OPTION_NON_VOLATILE: i32 = 0;
 pub const REG_SZ: u32 = 1;
 pub const RRF_RT_REG_DWORD: i32 = 16;
+pub const RRF_RT_REG_EXPAND_SZ: i32 = 4;
 pub const RRF_RT_REG_SZ: i32 = 2;
 pub const RT_MANIFEST: windows_core::PCWSTR = windows_core::PCWSTR(24 as _);
 #[repr(C)]
@@ -4194,6 +4702,9 @@ pub struct SMALL_RECT {
     pub Right: i16,
     pub Bottom: i16,
 }
+pub const SND_ASYNC: i32 = 1;
+pub const SND_MEMORY: i32 = 4;
+pub const SND_NODEFAULT: i32 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SOCKADDR {
@@ -4264,6 +4775,7 @@ pub struct SOCKET_ADDRESS {
 }
 pub const SPI_GETCLIENTAREAANIMATION: i32 = 4162;
 pub const STD_OUTPUT_HANDLE: u32 = 4294967285;
+pub type TBPFLAG = u32;
 pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub const TH32CS_SNAPTHREAD: i32 = 4;
 #[repr(C)]
@@ -4278,7 +4790,26 @@ pub struct THREADENTRY32 {
     pub dwFlags: u32,
 }
 pub const THREAD_QUERY_LIMITED_INFORMATION: i32 = 2048;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct THUMBBUTTON {
+    pub dwMask: THUMBBUTTONMASK,
+    pub iId: u32,
+    pub iBitmap: u32,
+    pub hIcon: HICON,
+    pub szTip: [u16; 260],
+    pub dwFlags: THUMBBUTTONFLAGS,
+}
+impl Default for THUMBBUTTON {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type THUMBBUTTONFLAGS = u32;
+pub type THUMBBUTTONMASK = u32;
 pub type TUNNEL_TYPE = i32;
+pub const TaskbarList: windows_core::GUID =
+    windows_core::GUID::from_u128(0x56FDF344_FD6D_11D0_958A_006097C9A090);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TetheringCapability(pub i32);
@@ -4325,6 +4856,37 @@ impl windows_core::RuntimeType for TetheringOperationalState {
 }
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToastActivatedEventArgs(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ToastActivatedEventArgs,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl ToastActivatedEventArgs {
+    pub fn Arguments(&self) -> windows_core::Result<windows_core::HSTRING> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Arguments)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+}
+impl windows_core::RuntimeType for ToastActivatedEventArgs {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IToastActivatedEventArgs>();
+}
+unsafe impl windows_core::Interface for ToastActivatedEventArgs {
+    type Vtable = <IToastActivatedEventArgs as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IToastActivatedEventArgs as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ToastActivatedEventArgs {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastActivatedEventArgs";
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToastNotification(windows_core::IUnknown);
 windows_core::imp::interface_hierarchy!(
     ToastNotification,
@@ -4340,6 +4902,31 @@ impl ToastNotification {
                 &mut result__,
             )
             .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub fn Activated<F>(&self, handler: F) -> windows_core::Result<windows_core::EventRevoker>
+    where
+        F: Fn(windows_core::Ref<Self>, windows_core::Ref<windows_core::IInspectable>)
+            + Send
+            + 'static,
+    {
+        let handler = <TypedEventHandler<Self, windows_core::IInspectable>>::new(move |a0, a1| {
+            handler(a0, a1);
+            Ok(())
+        });
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let token__ = (windows_core::Interface::vtable(self).Activated)(
+                windows_core::Interface::as_raw(self),
+                windows_core::Interface::as_raw(&handler),
+                &mut result__,
+            )
+            .map(|| result__)?;
+            Ok(windows_core::EventRevoker::new(
+                self.clone(),
+                token__,
+                windows_core::Interface::vtable(self).RemoveActivated,
+            ))
         }
     }
     pub fn NotificationMirroring(&self) -> windows_core::Result<NotificationMirroring> {
@@ -4559,6 +5146,117 @@ impl windows_core::RuntimeName for ToastNotifier {
 }
 unsafe impl Send for ToastNotifier {}
 unsafe impl Sync for ToastNotifier {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TypedEventHandler<TSender, TResult>(
+    windows_core::IUnknown,
+    core::marker::PhantomData<TSender>,
+    core::marker::PhantomData<TResult>,
+)
+where
+    TSender: windows_core::RuntimeType + 'static,
+    TResult: windows_core::RuntimeType + 'static;
+unsafe impl<
+    TSender: windows_core::RuntimeType + 'static,
+    TResult: windows_core::RuntimeType + 'static,
+> windows_core::Interface for TypedEventHandler<TSender, TResult>
+{
+    type Vtable = TypedEventHandler_Vtbl<TSender, TResult>;
+    const IID: windows_core::GUID =
+        windows_core::GUID::from_signature(<Self as windows_core::RuntimeType>::SIGNATURE);
+}
+impl<TSender: windows_core::RuntimeType + 'static, TResult: windows_core::RuntimeType + 'static>
+    windows_core::RuntimeType for TypedEventHandler<TSender, TResult>
+{
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::new()
+        .push_slice(b"pinterface({9de1c534-6ae1-11e0-84e1-18a905bcc53f}")
+        .push_slice(b";")
+        .push_other(TSender::SIGNATURE)
+        .push_slice(b";")
+        .push_other(TResult::SIGNATURE)
+        .push_slice(b")");
+}
+impl<TSender: windows_core::RuntimeType + 'static, TResult: windows_core::RuntimeType + 'static>
+    TypedEventHandler<TSender, TResult>
+{
+    pub fn new<
+        F: Fn(windows_core::Ref<TSender>, windows_core::Ref<TResult>) -> windows_core::Result<()>
+            + Send
+            + 'static,
+    >(
+        invoke: F,
+    ) -> Self {
+        let com = windows_core::imp::DelegateBox::<Self, F>::new(
+            &TypedEventHandlerBox::<TSender, TResult, F>::VTABLE,
+            invoke,
+        );
+        unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+    }
+    pub fn Invoke<P0, P1>(&self, sender: P0, args: P1) -> windows_core::Result<()>
+    where
+        P0: windows_core::Param<TSender>,
+        P1: windows_core::Param<TResult>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).Invoke)(
+                windows_core::Interface::as_raw(self),
+                sender.param().abi(),
+                args.param().abi(),
+            )
+            .ok()
+        }
+    }
+}
+#[repr(C)]
+pub struct TypedEventHandler_Vtbl<TSender, TResult>
+where
+    TSender: windows_core::RuntimeType + 'static,
+    TResult: windows_core::RuntimeType + 'static,
+{
+    base__: windows_core::IUnknown_Vtbl,
+    Invoke: unsafe extern "system" fn(
+        this: *mut core::ffi::c_void,
+        sender: windows_core::imp::AbiType<TSender>,
+        args: windows_core::imp::AbiType<TResult>,
+    ) -> windows_core::HRESULT,
+    TSender: core::marker::PhantomData<TSender>,
+    TResult: core::marker::PhantomData<TResult>,
+}
+struct TypedEventHandlerBox<
+    TSender,
+    TResult,
+    F: Fn(windows_core::Ref<TSender>, windows_core::Ref<TResult>) -> windows_core::Result<()>
+        + Send
+        + 'static,
+>(core::marker::PhantomData<(TSender, TResult, fn() -> F)>)
+where
+    TSender: windows_core::RuntimeType + 'static,
+    TResult: windows_core::RuntimeType + 'static;
+impl<
+    TSender: windows_core::RuntimeType + 'static,
+    TResult: windows_core::RuntimeType + 'static,
+    F: Fn(windows_core::Ref<TSender>, windows_core::Ref<TResult>) -> windows_core::Result<()>
+        + Send
+        + 'static,
+> TypedEventHandlerBox<TSender, TResult, F>
+{
+    const VTABLE : TypedEventHandler_Vtbl < TSender , TResult , > = TypedEventHandler_Vtbl::< TSender , TResult , > { base__ : windows_core::IUnknown_Vtbl { QueryInterface : windows_core::imp::DelegateBox::< TypedEventHandler < TSender , TResult > , F >::QueryInterface , AddRef : windows_core::imp::DelegateBox::< TypedEventHandler < TSender , TResult > , F >::AddRef , Release : windows_core::imp::DelegateBox::< TypedEventHandler < TSender , TResult > , F >::Release , } , Invoke : Self::Invoke , TSender : core::marker::PhantomData::< TSender > , TResult : core::marker::PhantomData::< TResult > } ;
+    unsafe extern "system" fn Invoke(
+        this: *mut core::ffi::c_void,
+        sender: windows_core::imp::AbiType<TSender>,
+        args: windows_core::imp::AbiType<TResult>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            let this = &mut *(this as *mut *mut core::ffi::c_void
+                as *mut windows_core::imp::DelegateBox<TypedEventHandler<TSender, TResult>, F>);
+            (this.invoke)(
+                core::mem::transmute_copy(&sender),
+                core::mem::transmute_copy(&args),
+            )
+            .into()
+        }
+    }
+}
 pub type UDP_TABLE_CLASS = i32;
 pub const UDP_TABLE_OWNER_PID: UDP_TABLE_CLASS = 1;
 #[repr(transparent)]
@@ -5023,4 +5721,7 @@ impl windows_core::RuntimeName for XmlLoadSettings {
 }
 unsafe impl Send for XmlLoadSettings {}
 unsafe impl Sync for XmlLoadSettings {}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct _IMAGELIST(pub u8);
 pub const wlan_intf_opcode_current_connection: WLAN_INTF_OPCODE = 7;
