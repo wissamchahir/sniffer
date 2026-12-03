@@ -8,7 +8,7 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::lists::{self, Arrange, Naming};
 use crate::menu::{self, Choice, Menu};
-use crate::pages::{self, History};
+use crate::pages::{self, History, Remembered};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
 use crate::parts;
@@ -413,10 +413,19 @@ impl Shell {
                 })
                 .collect();
         }
+        let notebook = self.engine.notebook().ok();
+        if self.place == Place::History {
+            return self.history.as_ref().map_or_else(Vec::new, |history| {
+                history
+                    .rows(&query, notebook)
+                    .into_iter()
+                    .map(|summary| summary.address)
+                    .collect()
+            });
+        }
         let Some(view) = self.engine.view() else {
             return Vec::new();
         };
-        let notebook = self.engine.notebook().ok();
         peers::rows(&view.sightings, &self.place, self.sort, view.now)
             .into_iter()
             .filter_map(|index| view.sightings.rows.get(index))
@@ -702,8 +711,9 @@ impl Shell {
             .unwrap_or_default()
     }
 
-    fn load_history(&self, context: &Context<'_, Self>) {
+    fn load_history(&mut self, context: &Context<'_, Self>) {
         let Some(pending) = self.engine.sniffer().map(Sniffer::everyone) else {
+            self.history = Some(History::default());
             return;
         };
         context
@@ -1559,17 +1569,29 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         match &self.place {
             Place::History => {
-                return pages::history(
-                    self.history.as_ref()?,
-                    (self.engine.notebook().ok(), self.choices.addresses),
+                return Some(pages::history(
+                    &Remembered {
+                        history: self.history.as_ref(),
+                        notebook: self.engine.notebook().ok(),
+                        addresses: self.choices.addresses,
+                        query: &self.query(context),
+                        selection: self.selected.as_ref(),
+                    },
                     window.scale_factor(),
                     tokens,
-                );
+                    context,
+                ));
             }
             Place::Devices => {
                 let chosen = self.engine.view()?.capture.device_choice;
                 let icon_side = tokens::icon_side(window.scale_factor());
-                return pages::devices(&self.devices, chosen, tokens, icon_side, context);
+                return Some(pages::devices(
+                    &self.devices,
+                    chosen,
+                    (tokens, Inks::of(self.appearance())),
+                    icon_side,
+                    context,
+                ));
             }
             Place::Everyone
             | Place::Joined
@@ -1756,7 +1778,9 @@ impl Render for Shell {
             details::details(
                 &details::Shown {
                     address,
-                    sighting: in_capture.or(saved),
+                    sighting: in_capture
+                        .or(saved)
+                        .or_else(|| self.history.as_ref()?.sighting(address)),
                     is_in_capture: in_capture.is_some(),
                     now: current.map_or_else(SystemTime::now, |known| known.now),
                     has_city: is_city_shown(&self.engine),

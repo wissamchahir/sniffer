@@ -21,7 +21,7 @@ pub(crate) struct Shown<'shell> {
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
     let place = shown.place;
     let has_table = table.is_some();
-    let has_search = !matches!(place, Place::History | Place::Devices | Place::Settings);
+    let has_search = !matches!(place, Place::Devices | Place::Settings);
     let empty = if shown.has_filters {
         Some((
             wording::NO_FILTER_MATCH.into(),
@@ -132,8 +132,7 @@ fn empty_state(
             wording::empty_list(name).into(),
             wording::HOW_TO_ADD_TO_A_LIST.into(),
         )),
-        Place::History => Some((wording::NO_HISTORY.into(), wording::HISTORY_STEPS.into())),
         Place::Devices => Some((wording::NO_DEVICES.into(), wording::DEVICES_STEPS.into())),
-        Place::Settings => None,
+        Place::History | Place::Settings => None,
     }
 }

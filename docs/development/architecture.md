@@ -113,7 +113,10 @@ Outside a text field, the up and down arrows move the selection through the chos
 Escape closes the palette, an import, a menu, a text field's focus, Settings and then the details, in that order.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
+The search field narrows History as it narrows the peer table, with the history's own sightings.
+Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
+As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
 Settings replaces the sidebar with Back, a search field and the categories Appearance, Layout, Table, Capture, Alerts, Hide rules, Data and Shortcuts, in `crates/window/src/settings.rs`.
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.

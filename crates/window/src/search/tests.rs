@@ -1,20 +1,13 @@
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, save,
+    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, save, search,
 };
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
 const UNLISTED: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
-
-fn search(window: &mut VisualTestContext, text: &str) {
-    click(window, "Field Search");
-    window.simulate_keystrokes(&["backspace"; 16].join(" "));
-    window.simulate_input(text);
-    window.run_until_parked();
-}
 
 #[gpui::test]
 fn search_narrows_a_session_view_by_network_label_list_and_address(app: &mut TestAppContext) {

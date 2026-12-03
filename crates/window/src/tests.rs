@@ -129,6 +129,13 @@ pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {
     window.run_until_parked();
 }
 
+pub(crate) fn search(window: &mut VisualTestContext, text: &str) {
+    click(window, "Field Search");
+    window.simulate_keystrokes(&["backspace"; 16].join(" "));
+    window.simulate_input(text);
+    window.run_until_parked();
+}
+
 pub(crate) fn is_drawn(window: &mut VisualTestContext, text: &'static str) -> bool {
     window.debug_bounds(text).is_some()
 }
