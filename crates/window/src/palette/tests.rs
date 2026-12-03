@@ -4,6 +4,7 @@ use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, open_on};
+use crate::tokens::{Accent, Appearance};
 use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
@@ -155,7 +156,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(
         named("colorway"),
         [
-            "Change colorway\u{2026}",
+            "Change colorway",
             "Set Light colorway to Ember",
             "Set Dark colorway to Ember"
         ]
@@ -163,10 +164,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(named("city"), ["Turn on City"]);
     assert_eq!(
         named("typeface"),
-        [
-            "Choose Interface font\u{2026}",
-            "Choose Figures font\u{2026}"
-        ]
+        ["Choose Interface font", "Choose Figures font"]
     );
     assert_eq!(
         named("developer"),
@@ -246,7 +244,7 @@ fn hide_my_own_addresses_too_is_a_command_only_while_hide_addresses_is_on(
 fn the_palette_switches_appearance_and_opens_the_colorway_of_the_mode_on_screen(
     app: &mut TestAppContext,
 ) {
-    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    let (shell, window) = open_on(app, engine(TestCapture::opened()));
     let mode = |shown: &mut VisualTestContext| shown.update(|_, opened| Theme::global(opened).mode);
     assert_eq!(mode(window), ThemeMode::Light);
     press(window, Keys::Palette);
@@ -260,9 +258,16 @@ fn the_palette_switches_appearance_and_opens_the_colorway_of_the_mode_on_screen(
     window.run_until_parked();
     assert!(is_drawn(window, "Command Change colorway\u{2026}"));
     key(window, "enter");
-    assert!(is_drawn(window, "Title Appearance"));
-    assert!(is_drawn(window, "Highlighted Dark colorway"));
-    assert!(!is_drawn(window, "Highlighted Light colorway"));
+    assert!(
+        is_drawn(window, "Ultramarine Current"),
+        "the colorway of the dark theme is marked"
+    );
+    window.simulate_input("ember");
+    window.run_until_parked();
+    key(window, "enter");
+    let colorways = shell.read_with(window, |view, _| view.window_choices().colorways);
+    assert_eq!(colorways.of(Appearance::Dark), Accent::Ember);
+    assert_eq!(colorways.of(Appearance::Light), Accent::Ultramarine);
     press(window, Keys::Palette);
     window.simulate_input("switch appearance");
     window.run_until_parked();

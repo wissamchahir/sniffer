@@ -25,7 +25,7 @@ use crate::settings::{self, Category, Change, Facts, Key, Level, Spot};
 use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
-use crate::tokens::{self, Appearance, Inks, Tokens};
+use crate::tokens::{self, Accent, Appearance, Inks, Tokens};
 use crate::trail::{Trail, Visit, Way};
 use crate::transfer::{self, Format, Import, Preview};
 use crate::wording;
@@ -633,10 +633,7 @@ impl Shell {
                 };
                 self.change_setting(Change::Theme(theme), window, context);
             }
-            Command::ChangeColorway => {
-                self.choose(Place::Settings, context);
-                self.open_setting(Key::Colorway(self.appearance()), window, context);
-            }
+            Command::ChangeColorway => self.ask_colorway(window, context),
         }
         context.notify();
     }
@@ -2514,6 +2511,32 @@ impl Shell {
                 notices::say(sentence, tokens, deferred, app);
             }
         });
+    }
+
+    fn ask_colorway(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let mode = self.appearance();
+        let chosen = self.choices.colorways.of(mode);
+        let choices = Accent::VARIANTS
+            .iter()
+            .map(|&accent| {
+                let item = Item::new(wording::accent(accent));
+                let shown = if accent == chosen {
+                    item.with_subtitle(wording::CURRENT)
+                } else {
+                    item
+                };
+                (shown, accent)
+            })
+            .collect();
+        let question = One::new(
+            Prompt::new(wording::colorway(mode), wording::FILTER_COLORWAYS),
+            choices,
+            move |shell, accent, chosen_window, shell_context| {
+                shell.change_setting(Change::Colorway(mode, accent), chosen_window, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::One(question), window, context);
     }
 
     fn ask_font(&mut self, role: FontRole, window: &mut Window, context: &mut Context<'_, Self>) {

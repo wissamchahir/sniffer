@@ -611,7 +611,14 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
         families(window),
         ("JetBrains Mono".to_owned(), "JetBrains Mono".to_owned())
     );
-    click(window, "Figures font");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    press(window, Keys::Palette);
+    window.simulate_input("figures font");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Choose Figures font\u{2026}"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
     assert!(
         is_drawn(window, "JetBrains Mono Ships with Sniffer"),
         "the shipped font comes first"

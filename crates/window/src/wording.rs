@@ -109,6 +109,8 @@ pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+pub(crate) const CURRENT: &str = "Current";
+pub(crate) const FILTER_COLORWAYS: &str = "Filter colorways";
 pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";
 pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
@@ -1097,7 +1099,7 @@ pub(crate) fn font_missing(family: &str, shipped: &str) -> String {
 }
 
 pub(crate) fn choose_setting(name: &str) -> String {
-    format!("Choose {name}\u{2026}")
+    format!("Choose {name}")
 }
 
 pub(crate) fn appearance(appearance: Appearance) -> &'static str {
@@ -1536,7 +1538,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Navigate(Way::Back) => "Navigate back".to_owned(),
         Command::Navigate(Way::Forward) => "Navigate forward".to_owned(),
         Command::SwitchAppearance => "Switch appearance".to_owned(),
-        Command::ChangeColorway => "Change colorway\u{2026}".to_owned(),
+        Command::ChangeColorway => "Change colorway".to_owned(),
     }
 }
 

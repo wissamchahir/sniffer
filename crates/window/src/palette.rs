@@ -197,7 +197,16 @@ pub(crate) enum Keys {
 
 impl Command {
     pub(crate) fn asks(&self) -> bool {
-        matches!(self, Self::NewList | Self::ExportTable(_))
+        matches!(
+            self,
+            Self::NewList
+                | Self::ExportTable(_)
+                | Self::ChangeColorway
+                | Self::Setting(settings::Next {
+                    change: settings::Change::ChooseFont(_),
+                    ..
+                })
+        )
     }
 
     pub(crate) fn keys(&self) -> Option<Keys> {
