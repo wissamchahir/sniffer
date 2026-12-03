@@ -24,7 +24,13 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 The window follows the system's light or dark appearance unless Settings chooses Light or Dark.
 Its sidebar groups the Session views, the Saved views, and History and Devices under Browse, with Settings at the bottom.
 The Session views are Everyone, Joined, Left, No direct link, Services and relays, and Hidden.
-The sidebar counts the peers in each Session view and the people in each Saved view.
+The sidebar counts the peers in each Session view and the people in each Saved view, and leaves out a count of zero and the chosen view's count, which the main panel already shows.
+Selecting a group heading folds or opens its rows, and the heading shows its Collapse or Expand button, and New list on Saved, only while the pointer is on it.
+Dragging the sidebar's edge sets its width between 160 and 400 pixels, and below halfway to the 44-pixel icon width the sidebar shows every row as its icon alone, without headings.
+`choices::SidebarWidth` holds `Icons` or `Names` with whole pixels, so no width between the two can be stored.
+A row whose name is cut off, and every row while the sidebar shows icons, shows the full name in a tooltip.
+Right-clicking a row other than a list opens the palette's commands for that row, such as Show Joined, New list or Change adapter, and Hide sidebar.
+The sidebar's width, its folded groups, its side and its text size are window words, so they come back after a restart.
 The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
 
 The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from its own thread, because a `Sniffer`'s wake channel can't be shared between threads.
@@ -145,6 +151,8 @@ The dragged rows show how many people they carry, and Escape cancels the drag so
 An empty list says how to add people, and while the session has people its Add from session asks in the palette for the ones to add.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete list.
+Dragging a list onto another list in the sidebar moves it to that list's place through `Edit::MoveList`, and Escape cancels the drag.
+Double-clicking a list turns its name into a field, where Return or selecting another row keeps the new name, Escape keeps the old one, and a refused name shows its reason under the field.
 Rename asks for the new name in the palette, and the field starts with the present name.
 Enter on its Rename list row renames the list, and the palette refuses a name as New list does.
 Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
@@ -261,11 +269,14 @@ Show on hover floats the title bar over the top of the window while the pointer 
 Windows reads Ctrl+Alt as AltGr on some keyboards, so the Windows key leaves out Ctrl+Alt.
 While the title bar is away on the Mac, `set_native_titlebar_visibility` hides the window buttons too.
 Interface also holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the table's scroll thumb from 5 to 10 pixels.
+Interface holds Sidebar position, which puts the sidebar on the left or the right with its edge facing the table, and Sidebar text size, which sets the sidebar's text to 13, 14 or 15 points and scales its rows and gaps to match, rounded to whole pixels.
 About shows the version from Cargo and the license of flag-icons, Inter and JetBrains Mono, read from the files beside them in `crates/window/assets/`.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
 A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.
 Developer holds the Developer mode switch, and Port mirroring, the setting that can break a capture, exists only while it's on, so no page, search or command reaches it otherwise, while the picker still offers it.
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
+Reset layout also returns the sidebar to the left at 224 pixels.
+Showing or hiding the sidebar keeps the window's width, and the table takes or gives up the room.
 Restore window position, on at first, opens the window at the position and size it had when it closed, and maximized or full screen if it was.
 The window keeps its last bounds from `observe_window_bounds` and saves them as window words when it's asked to close or the app quits, so a drag writes nothing.
 `resume::Placement` keeps the display's UUID, and a display that's gone, or one too small for the saved size, opens the window centered at that size in the same state.
