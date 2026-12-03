@@ -243,6 +243,7 @@ The text size is a window choice that stays after a restart, and a column width 
 Navigate back and Navigate forward, on Option and Command with [ and ] or Alt with Left and Right, step through the pages, lists, selected peers and filters you looked at, in `crates/window/src/trail.rs`.
 The window keeps the last 50 places each way, the session history Chrome keeps, and the palette offers each only while there is a place to go.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
+With no notice open, the dismiss key closes the message line above the panels, and that line's close button names the key in its tooltip.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows.
 On a Mac, the menu bar holds the capture, copy, find, filter, palette, Go to…, layout, zoom, text size, navigation, import and export commands, each with its current key.
 Every palette command without data can have a key, and `Keys` in `crates/window/src/keymap.rs` names each command with its default keys.

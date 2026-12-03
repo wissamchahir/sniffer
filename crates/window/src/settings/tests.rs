@@ -21,6 +21,7 @@ use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture, outdated_npcap};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::Duration;
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
@@ -926,6 +927,34 @@ fn the_line_target_saves_an_address_and_refuses_anything_else(app: &mut TestAppC
             .line_target()
     });
     assert_eq!(target, IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)));
+}
+
+#[gpui::test]
+fn the_dismiss_key_closes_a_message_and_its_button_names_the_key(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let refused = "Sniffer didn\u{2019}t save the line target, because \u{201C}quad9\u{201D} isn\u{2019}t an IPv4 or IPv6 address. Type an address such as 1.1.1.1.";
+    click(window, "Settings");
+    click(window, "Capture");
+    click(window, "Advanced settings");
+    type_into(window, "Field Line target", "quad9");
+    window.simulate_keystrokes("enter escape");
+    window.run_until_parked();
+    assert!(is_drawn(window, refused));
+    hover(window, "Close message");
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        if cfg!(target_os = "macos") {
+            "Tooltip Close message \u{21E7}\u{2318}."
+        } else {
+            "Tooltip Close message Ctrl+Shift+."
+        }
+    ));
+    press(window, Keys::Dismiss);
+    assert!(!is_drawn(window, refused));
+    assert!(is_drawn(window, "Title Capture"));
 }
 
 #[gpui::test]

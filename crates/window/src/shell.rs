@@ -1187,6 +1187,8 @@ impl Shell {
                     newest.update(context, |notice, notice_context| {
                         notice.dismiss(window, notice_context);
                     });
+                } else {
+                    self.message = None;
                 }
             }
             Command::Source => self.open_picker(window, context),
@@ -4330,6 +4332,11 @@ impl Render for Shell {
                         icon_side,
                         tokens,
                     )
+                    .tooltip(parts::tooltip(
+                        wording::CLOSE_MESSAGE,
+                        Some(Keys::Dismiss),
+                        tokens,
+                    ))
                     .on_click(context.listener(
                         |shell, _, _, shell_context| {
                             shell.close_message(shell_context);
