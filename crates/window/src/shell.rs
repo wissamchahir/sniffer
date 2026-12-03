@@ -1931,6 +1931,7 @@ impl Shell {
                 layout: self.layout(window),
                 sort: self.sort,
                 pins: self.pins,
+                scale: window.scale_factor(),
             },
             tokens,
             context,

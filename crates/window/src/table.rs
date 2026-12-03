@@ -27,6 +27,7 @@ mod tests;
 
 const HEADING_HEIGHT: f32 = 28.0;
 const CELL_INSET: f32 = 8.0;
+const SORT_GAP: f32 = 2.0;
 const SELECTION_BAR: f32 = 2.0;
 pub(crate) const PINNED_LIMIT: usize = 3;
 const FREE_ROOM: f32 = 240.0;
@@ -261,6 +262,7 @@ pub(crate) struct Shown {
     pub(crate) layout: Layout,
     pub(crate) sort: Option<Sort>,
     pub(crate) pins: Pins,
+    pub(crate) scale: f32,
 }
 
 pub(crate) struct Lifted {
@@ -345,6 +347,7 @@ pub(crate) fn table(
         layout: shown_layout,
         sort,
         pins,
+        scale,
     } = shown;
     if rows.is_empty() {
         return None;
@@ -355,7 +358,7 @@ pub(crate) fn table(
         columns
             .iter()
             .map(|&(column, width)| {
-                heading(column, width, sort, tokens, context).into_any_element()
+                heading(column, width, (sort, scale), tokens, context).into_any_element()
             })
             .collect::<Vec<_>>()
     });
@@ -559,7 +562,7 @@ fn wide(columns: &[(Column, f32)]) -> f32 {
 fn heading(
     column: Column,
     width: f32,
-    sort: Option<Sort>,
+    (sort, scale): (Option<Sort>, f32),
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
@@ -608,7 +611,19 @@ fn heading(
                 }))
         })
         .when(order.is_some(), |sorted| sorted.text_color(tokens.text))
-        .child(text)
+        .gap(px(SORT_GAP))
+        .child(wording::heading(column))
+        .children(order.map(|is_descending| {
+            let chevron = if is_descending {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronUp
+            };
+            let mark = format!("Sorted {text}");
+            chevron
+                .draw(tokens.accent, tokens::small_icon_side(scale))
+                .debug_selector(|| mark)
+        }))
         .child(edge)
         .on_drag(column, move |&lifted, _, _, application| {
             application.new(|_| Lifted {

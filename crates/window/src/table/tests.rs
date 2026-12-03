@@ -278,12 +278,17 @@ fn clicking_a_number_heading_sorts_down_then_up_then_back(app: &mut TestAppConte
     let unanswered = "Address of 203.0.113.30: 203.0.113.30";
     click(window, "heading Sent");
     assert!(is_drawn(window, "heading Sent \u{2193}"));
+    assert!(
+        is_drawn(window, "Sorted Sent \u{2193}"),
+        "a chevron marks the sorted column"
+    );
     assert!(in_order(window, [unanswered, player, late, early]));
     click(window, "heading Sent \u{2193}");
     assert!(is_drawn(window, "heading Sent \u{2191}"));
     assert!(in_order(window, [late, early, player, unanswered]));
     click(window, "heading Sent \u{2191}");
     assert!(is_drawn(window, "heading Sent"));
+    assert!(!is_drawn(window, "Sorted Sent \u{2191}"));
     assert!(in_order(window, [player, late, early, unanswered]));
 }
 
