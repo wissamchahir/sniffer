@@ -10,6 +10,8 @@ mod tests;
 pub(crate) enum Icon {
     Computer,
     Devices,
+    Ethernet,
+    WiFi,
     Eye,
     EyeOff,
     Gear,
@@ -65,6 +67,8 @@ impl Icon {
         match self {
             Self::Computer => "icons/solid/computer.svg",
             Self::Devices => "icons/solid/devices.svg",
+            Self::Ethernet => "icons/solid/ethernet.svg",
+            Self::WiFi => "icons/solid/wifi.svg",
             Self::Eye => "icons/solid/eye.svg",
             Self::EyeOff => "icons/solid/eye-off.svg",
             Self::Gear => "icons/solid/gear.svg",
@@ -112,6 +116,8 @@ impl Icon {
         match self {
             Self::Computer => include_bytes!("../assets/icons/solid/computer.svg"),
             Self::Devices => include_bytes!("../assets/icons/solid/devices.svg"),
+            Self::Ethernet => include_bytes!("../assets/icons/solid/ethernet.svg"),
+            Self::WiFi => include_bytes!("../assets/icons/solid/wifi.svg"),
             Self::Eye => include_bytes!("../assets/icons/solid/eye.svg"),
             Self::EyeOff => include_bytes!("../assets/icons/solid/eye-off.svg"),
             Self::Gear => include_bytes!("../assets/icons/solid/gear.svg"),

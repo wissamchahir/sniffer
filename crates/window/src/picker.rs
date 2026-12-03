@@ -9,7 +9,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, Choice};
+use sniffer_engine::adapter::{Adapter, CaptureAdapter, Choice, Medium};
 use sniffer_engine::capturing::{Adapters, CaptureState, Snapshot};
 use sniffer_engine::devices::{DeviceChoice, Neighbour, Neighbourhood};
 use sniffer_engine::mirroring::Mirroring;
@@ -27,6 +27,7 @@ const LINE_HEIGHT: f32 = 15.0;
 const SOURCE_HEIGHT: f32 = 36.0;
 const ROW_PADDING: f32 = 7.0;
 const ROW_LINE_HEIGHT: f32 = 16.0;
+const TILE_SIDE: f32 = 28.0;
 pub(crate) const CONTEXT: &str = "picker";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +68,7 @@ impl Source {
         let devices = [Entry {
             title: wording::ALL_DEVICES.to_owned(),
             detail: wording::COUNTS_EVERY_DEVICE.to_owned(),
+            mark: Icon::Devices,
             is_on: self.device == DeviceChoice::AllDevices,
             act: Some(Act::Pick(Pick::Device(DeviceChoice::AllDevices))),
         }]
@@ -76,12 +78,14 @@ impl Source {
             Entry {
                 title: device_name(neighbour),
                 detail: device_detail(neighbour, own),
+                mark: Icon::Devices,
                 is_on: self.device == device,
                 act: Some(Act::Pick(Pick::Device(device))),
             }
         }));
         let automatic = Entry {
             title: wording::AUTOMATIC.to_owned(),
+            mark: Icon::Radar,
             detail: self.adapters.automatic.as_ref().map_or_else(
                 || wording::NO_AUTOMATIC_ADAPTER.to_owned(),
                 |automatic| wording::picks(&automatic.name()),
@@ -99,6 +103,7 @@ impl Source {
         let mirroring = Entry {
             title: wording::MIRRORING.to_owned(),
             detail: wording::switch(is_mirroring).to_owned(),
+            mark: Icon::Data,
             is_on: is_mirroring,
             act: Some(Act::Mirroring(if is_mirroring {
                 Mirroring::Off
@@ -136,6 +141,11 @@ impl Source {
         Entry {
             title: adapter.name(),
             detail: wording::adapter_detail(origin, &addresses),
+            mark: match adapter.medium {
+                Medium::Ethernet => Icon::Ethernet,
+                Medium::WiFi => Icon::WiFi,
+                Medium::Other | Medium::Unread => Icon::Computer,
+            },
             is_on: self.choice == chosen,
             act: (!adapter.addresses.is_empty()).then_some(Act::Pick(Pick::Adapter(chosen))),
         }
@@ -184,6 +194,7 @@ pub(crate) struct Section {
 struct Entry {
     title: String,
     detail: String,
+    mark: Icon,
     is_on: bool,
     act: Option<Act>,
 }
@@ -394,6 +405,8 @@ fn choice(
     let state_selector = format!("{name} {}", wording::chosen(is_on));
     let detail_selector = format!("detail of {name}: {detail}");
     let highlight_selector = format!("Highlighted {name}");
+    let mark_selector = format!("{:?} mark of {name}", entry.mark);
+    let mark_ink = if is_on { tokens.on_solid } else { tokens.faint };
     div()
         .id(id)
         .debug_selector(|| selector)
@@ -414,6 +427,17 @@ fn choice(
             row.cursor_pointer()
                 .hover(move |style| style.bg(tokens.hover))
         })
+        .child(
+            div()
+                .debug_selector(|| mark_selector)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(TILE_SIDE))
+                .when(is_on, |tile| tile.bg(tokens.solid))
+                .child(entry.mark.draw(mark_ink, icon_side)),
+        )
         .child(
             div()
                 .when(is_highlighted, |column| {

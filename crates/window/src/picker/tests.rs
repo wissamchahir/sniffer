@@ -1,7 +1,7 @@
 use crate::engine::{Engine, Launch};
 use crate::tests::{click, is_drawn, open_on, refresh};
 use gpui::{TestAppContext, VisualTestContext};
-use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
+use sniffer_engine::adapter::{Adapter, AdapterId, Choice, Medium};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
 use sniffer_engine::testing::{
     CONSOLE, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, THIS_COMPUTER, TestCapture,
@@ -163,6 +163,10 @@ fn a_replay_offers_its_one_adapter(app: &mut TestAppContext) {
     let (_, window) = open_on(app, Engine::start(launch));
     click(window, "Source All devices, reconnect.recording");
     assert!(is_drawn(window, "Pick reconnect.recording"));
+    assert!(
+        is_drawn(window, "Computer mark of reconnect.recording"),
+        "a replay reports no medium"
+    );
     assert!(is_drawn(window, "Pick Automatic"));
     assert!(is_drawn(window, "Pick All devices"));
     assert!(!is_drawn(window, "Pick Intel(R) Wi-Fi 6 AX201 160MHz"));
@@ -333,4 +337,42 @@ fn an_adapter_that_cant_be_used_stays_listed_with_its_reason_and_takes_no_highli
         window,
         "Realtek USB GbE Family Controller Not chosen"
     ));
+}
+
+#[gpui::test]
+fn each_row_carries_the_mark_of_its_device_or_its_adapters_medium(app: &mut TestAppContext) {
+    let wired = Adapter {
+        medium: Medium::Ethernet,
+        ..adapter(
+            "\\Device\\NPF_{6A7B8C9D-0E1F-4A2B-8C3D-4E5F6A7B8C9D}",
+            "Intel(R) Ethernet Connection I219-LM",
+            THIS_COMPUTER,
+        )
+    };
+    let tunnel = Adapter {
+        medium: Medium::Other,
+        ..adapter(
+            "\\Device\\NPF_{1A2B3C4D-5E6F-4071-8293-A4B5C6D7E8F9}",
+            "Tailscale Tunnel",
+            THIS_COMPUTER,
+        )
+    };
+    let scratch = Scratch::new();
+    let (_, window) = open_on(
+        app,
+        engine_with(&scratch, vec![wi_fi(), hotspot(), wired, tunnel]),
+    );
+    click(window, SOURCE);
+    for shown in [
+        "Devices mark of All devices",
+        "Devices mark of 00:00:5E:00:53:01",
+        "Radar mark of Automatic",
+        "WiFi mark of Intel(R) Wi-Fi 6 AX201 160MHz",
+        "WiFi mark of Microsoft Wi-Fi Direct Virtual Adapter #2",
+        "Ethernet mark of Intel(R) Ethernet Connection I219-LM",
+        "Computer mark of Tailscale Tunnel",
+        "Data mark of Port mirroring",
+    ] {
+        assert!(is_drawn(window, shown), "{shown} is drawn");
+    }
 }
