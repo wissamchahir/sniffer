@@ -104,11 +104,11 @@ pub(crate) fn chooser(
                     )),
                 )
                 .child(
-                    parts::button(wording::RESET, tokens).on_click(context.listener(
-                        |shell, _, _, shell_context| {
+                    parts::marked_button(wording::RESET, Icon::Reset, icon_side, tokens).on_click(
+                        context.listener(|shell, _, _, shell_context| {
                             shell.reset_columns(shell_context);
-                        },
-                    )),
+                        }),
+                    ),
                 ),
         )
         .child(div().py(px(tokens::FACT_INSET)).children(rows))

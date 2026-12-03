@@ -22,13 +22,27 @@ pub(crate) fn named_button(
     text: SharedString,
     tokens: Tokens,
 ) -> Stateful<Div> {
-    frame(id, label, tokens)
-        .px(px(tokens::BUTTON_INSET))
-        .border_1()
-        .border_color(tokens.strong())
-        .font_weight(FontWeight::MEDIUM)
-        .whitespace_nowrap()
-        .child(text)
+    outlined(frame(id, label, tokens), tokens).child(text)
+}
+
+pub(crate) fn marked_button(
+    name: &'static str,
+    icon: Icon,
+    side: f32,
+    tokens: Tokens,
+) -> Stateful<Div> {
+    let mark = format!("Mark {name}");
+    outlined(
+        frame(ElementId::Name(name.into()), name.into(), tokens),
+        tokens,
+    )
+    .gap(px(tokens::MARK_GAP))
+    .child(
+        div()
+            .debug_selector(|| mark)
+            .child(icon.draw(tokens.text, side)),
+    )
+    .child(name)
 }
 
 pub(crate) fn icon_button(
@@ -41,6 +55,15 @@ pub(crate) fn icon_button(
         .justify_center()
         .w(px(tokens::ITEM_HEIGHT))
         .child(icon.draw(tokens.muted, side))
+}
+
+fn outlined(button: Stateful<Div>, tokens: Tokens) -> Stateful<Div> {
+    button
+        .px(px(tokens::BUTTON_INSET))
+        .border_1()
+        .border_color(tokens.strong())
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
 }
 
 fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {

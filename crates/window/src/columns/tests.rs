@@ -46,6 +46,7 @@ fn the_chooser_hides_a_column_keeps_it_hidden_shows_all_and_resets(app: &mut Tes
     click(window, "Show all");
     assert!(is_drawn(window, "Column Note On"));
     assert!(is_drawn(window, "heading Note"));
+    assert!(is_drawn(window, "Mark Reset"), "Reset shows its mark");
     click(window, "Reset");
     assert!(is_drawn(window, "Column Note Off"));
     assert!(is_drawn(window, "Column Label On"));

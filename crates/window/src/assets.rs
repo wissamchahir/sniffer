@@ -43,6 +43,7 @@ pub(crate) enum Icon {
     Plus,
     Sidebar,
     Play,
+    Reset,
 }
 
 impl Icon {
@@ -91,6 +92,7 @@ impl Icon {
             Self::Plus => "icons/solid/plus.svg",
             Self::Sidebar => "icons/solid/sidebar.svg",
             Self::Play => "icons/solid/play.svg",
+            Self::Reset => "icons/solid/reset.svg",
         }
     }
 
@@ -131,6 +133,7 @@ impl Icon {
             Self::Plus => include_bytes!("../assets/icons/solid/plus.svg"),
             Self::Sidebar => include_bytes!("../assets/icons/solid/sidebar.svg"),
             Self::Play => include_bytes!("../assets/icons/solid/play.svg"),
+            Self::Reset => include_bytes!("../assets/icons/solid/reset.svg"),
         }
     }
 }
