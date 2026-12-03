@@ -1,14 +1,14 @@
 use crate::assets::Icon;
-use crate::engine::{Control, Unstarted};
+use crate::engine::Unstarted;
+use crate::keymap::Keys;
 use crate::palette::{Command, Hint, System};
 use crate::parts;
 use crate::shell::Shell;
-use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, MouseButton, Role, Stateful, deferred, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, Stateful, deferred,
+    div, prelude::*, px,
 };
 use sniffer_engine::adapter::{Absence, Origin};
 use sniffer_engine::capturing::{Snapshot, Source};
@@ -119,19 +119,16 @@ pub(crate) fn checklist(capture: &Snapshot) -> Vec<Line> {
     .collect()
 }
 
-pub(crate) fn keys() -> Vec<(String, String)> {
+pub(crate) fn keys(app: &App) -> Vec<(String, String)> {
     [
-        Command::Palette,
-        Command::Capture(Control::Start),
-        Command::Find,
-        Command::Filter,
-        Command::Show(Place::Settings),
+        Keys::Palette,
+        Keys::Capture,
+        Keys::Find,
+        Keys::Filter,
+        Keys::Settings,
     ]
-    .iter()
-    .filter_map(|command| {
-        let keys = command.keys()?;
-        Some((wording::shortcut_for(command), keys.shown(System::CURRENT)))
-    })
+    .into_iter()
+    .filter_map(|keys| Some((wording::shortcut(keys), keys.shown(app)?)))
     .collect()
 }
 
@@ -152,7 +149,7 @@ pub(crate) fn layer(shown: Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
             }))
             .into_any_element(),
         ),
-        Step::Finish => Some(keys_list(tokens).into_any_element()),
+        Step::Finish => Some(keys_list(tokens, context).into_any_element()),
         Step::Welcome | Step::Console | Step::Appearance => None,
     };
     let page = div()
@@ -295,13 +292,13 @@ fn capture(shown: &Shown<'_>, tokens: Tokens) -> Div {
         }))
 }
 
-fn keys_list(tokens: Tokens) -> Div {
+fn keys_list(tokens: Tokens, app: &App) -> Div {
     div()
         .flex()
         .flex_col()
         .border_t_1()
         .border_color(tokens.rule)
-        .children(keys().into_iter().map(|(name, written)| {
+        .children(keys(app).into_iter().map(|(name, written)| {
             let selector = format!("Keys {name} {written}");
             div()
                 .debug_selector(|| selector)

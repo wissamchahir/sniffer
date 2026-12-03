@@ -3,14 +3,15 @@ use crate::choices::{
     Addresses, Animation, Bar, Charts, Choices, Colorways, Details, Developer, FontRole,
     OwnAddresses, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
 };
+use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, ElementId, Entity, FontWeight, Role, SharedString, Stateful, Toggled,
-    div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Role, SharedString,
+    Stateful, Toggled, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::alerts::switch_of;
@@ -46,7 +47,7 @@ const FIELD_WIDTH: f32 = 220.0;
 const LICENSE_WIDTH: f32 = 380.0;
 const LICENSE_HEIGHT: f32 = 160.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub(crate) enum Category {
     #[default]
     General,
@@ -90,6 +91,7 @@ pub(crate) struct Spot {
     pub(crate) highlighted: Option<Key>,
     pub(crate) hovered: Option<Key>,
     pub(crate) is_advanced_shown: bool,
+    pub(crate) recording: Option<Keys>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +133,7 @@ pub(crate) enum Key {
     Import,
     Export,
     ExportTable(Format),
-    Shortcut(usize),
+    Shortcut(Keys),
     Developer,
     Version,
     Credit(Credit),
@@ -264,6 +266,8 @@ pub(crate) enum Change {
     Import,
     Export,
     ExportTable(Format),
+    Record(Keys),
+    Shortcut(Keys, Option<Choice>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,6 +282,7 @@ pub(crate) enum Control {
     Rule(Rule),
     Value(String),
     License(&'static str),
+    Shortcut(Listed),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,7 +306,7 @@ pub(crate) struct Facts {
     pub(crate) mirroring: Mirroring,
     pub(crate) line_target: Option<IpAddr>,
     pub(crate) rules: Vec<Rule>,
-    pub(crate) shortcuts: Vec<(String, String)>,
+    pub(crate) shortcuts: Vec<Listed>,
 }
 
 pub(crate) struct Shown<'shell> {
@@ -309,6 +314,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) query: &'shell str,
     pub(crate) facts: &'shell Facts,
     pub(crate) line_target: &'shell Entity<InputState>,
+    pub(crate) recorder: &'shell FocusHandle,
     pub(crate) icon_side: f32,
 }
 
@@ -644,15 +650,19 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Button(wording::EXPORT, Change::ExportTable(format)),
         )
     }));
-    all.extend(
-        facts
-            .shortcuts
-            .iter()
-            .enumerate()
-            .map(|(place, (name, keys))| {
-                entry(Key::Shortcut(place), name, "", Control::Value(keys.clone()))
-            }),
-    );
+    all.extend(facts.shortcuts.iter().map(|listed| {
+        let text = [wording::source(listed.source).to_owned()]
+            .into_iter()
+            .chain((!listed.sharing.is_empty()).then(|| wording::sharing(&listed.sharing)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        entry(
+            Key::Shortcut(listed.keys),
+            &listed.name,
+            &text,
+            Control::Shortcut(listed.clone()),
+        )
+    }));
     all.push(entry(
         Key::Developer,
         wording::DEVELOPER_MODE,
@@ -725,7 +735,8 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                 | Control::LineTarget
                 | Control::Rule(_)
                 | Control::Value(_)
-                | Control::License(_) => return None,
+                | Control::License(_)
+                | Control::Shortcut(_) => return None,
             };
             Some(Next {
                 key: entry.key,
@@ -841,9 +852,13 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         | Key::Import
         | Key::Export
         | Key::ExportTable(_)
-        | Key::Shortcut(_)
         | Key::Version
         | Key::Credit(_) => None,
+        Key::Shortcut(keys) => facts
+            .shortcuts
+            .iter()
+            .find(|listed| listed.keys == keys && listed.source != Source::Default)
+            .map(|_| Change::Shortcut(keys, None)),
     }
 }
 
@@ -855,8 +870,13 @@ pub(crate) fn found(entries: Vec<Entry>, category: Category, query: &str) -> Vec
             if words.is_empty() {
                 return entry.key.category() == category;
             }
+            let keys = if let Control::Shortcut(listed) = &entry.control {
+                listed.finding.as_str()
+            } else {
+                ""
+            };
             let text = format!(
-                "{} {} {} {}",
+                "{} {} {} {} {keys}",
                 wording::category(entry.key.category()),
                 entry.name,
                 entry.text,
@@ -1342,6 +1362,7 @@ fn control(
             )
             .into_any_element(),
         Control::Value(text) => value(&name, text, tokens).into_any_element(),
+        Control::Shortcut(listed) => shortcut(listed, (order, shown), tokens, context),
         Control::License(text) => div()
             .id(ElementId::NamedInteger("license".into(), order))
             .debug_selector(|| format!("License {name}"))
@@ -1502,6 +1523,69 @@ fn preview(name: &str, look: Tokens, width: f32) -> Div {
                         .child(line(look.faint, 0.5)),
                 ),
         )
+}
+
+fn shortcut(
+    listed: &Listed,
+    (order, shown): (u64, &Shown<'_>),
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let keys = listed.keys;
+    let name = &listed.name;
+    let is_recording = shown.spot.recording == Some(keys);
+    let held = if is_recording {
+        div()
+            .debug_selector(|| format!("Recording {name}"))
+            .key_context(RECORDING_CONTEXT)
+            .track_focus(shown.recorder)
+            .flex_none()
+            .px(px(tokens::GAP))
+            .border_1()
+            .border_color(tokens.solid)
+            .text_color(tokens.text)
+            .child(wording::PRESS_SHORTCUT)
+    } else {
+        let written = listed
+            .written
+            .clone()
+            .unwrap_or_else(|| wording::NO_SHORTCUT.to_owned());
+        value(&SharedString::from(name.clone()), &written, tokens)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(tokens::GAP))
+        .child(held)
+        .child(
+            parts::named_button(
+                ElementId::NamedInteger("record-shortcut".into(), order),
+                format!("{} {name}", wording::RECORD).into(),
+                wording::RECORD.into(),
+                tokens,
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(Change::Record(keys), window, shell_context);
+            })),
+        )
+        .when(listed.written.is_some(), |removable| {
+            removable.child(
+                parts::named_button(
+                    ElementId::NamedInteger("remove-shortcut".into(), order),
+                    format!("{} {name}", wording::REMOVE).into(),
+                    wording::REMOVE.into(),
+                    tokens,
+                )
+                .on_click(context.listener(
+                    move |shell, _, window, shell_context| {
+                        let removed = Change::Shortcut(keys, Some(Choice::Removed));
+                        shell.change_setting(removed, window, shell_context);
+                    },
+                )),
+            )
+        })
+        .into_any_element()
 }
 
 fn value(name: &SharedString, text: &str, tokens: Tokens) -> Div {

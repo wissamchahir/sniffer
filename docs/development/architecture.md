@@ -220,7 +220,17 @@ Navigate back and Navigate forward, on Option and Command with [ and ] or Alt wi
 The window keeps the last 50 places each way, the session history Chrome keeps, and the palette offers each only while there is a place to go.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows.
-On a Mac, the menu bar holds the capture, copy, find, filter, palette, Go to…, layout, zoom, text size, navigation, import and export commands.
+On a Mac, the menu bar holds the capture, copy, find, filter, palette, Go to…, layout, zoom, text size, navigation, import and export commands, each with its current key.
+Every palette command without data can have a key, and `Keys` in `crates/window/src/keymap.rs` names each command with its default keys.
+A key runs its command through one `Press` action, which the Mac menu bar and the tests dispatch too.
+Settings > Shortcuts lists every command with its key and where the key came from, and each row has Record, Remove and the reset under the pointer.
+Recording focuses a field under the key context `recording`, and every Sniffer binding needs `!recording`, so the next key is recorded instead of run.
+That holds for Command and [, Page Up and every other key, and Escape stops recording without a change.
+A row says when another command has the same key, and a key you set wins over a default key.
+The Settings search also finds a command by its key, as the window writes it or in GPUI's form such as `cmd-k`.
+The keymap is a window choice named `shortcut-` and the command's word, with `default`, `none` or the key's UTF-8 bytes in hexadecimal.
+The keys load through `KeyBinding::load` with key equivalents, and the window writes each key from the loaded binding, so a key that the keyboard layout moves shows where it moved.
+A change of keyboard layout loads the keys again.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
@@ -276,7 +286,7 @@ Leaving it from any page saves `first-run` as `seen`.
 Capture is a checklist read from the capture's snapshot on every draw, so each line ticks as the engine finds it met: Npcap installed, an adapter found, and the console's traffic passing through this PC through an adapter whose `Origin` is a console's.
 Capture also says how to turn on Mobile hotspot or Internet Connection Sharing, and first run never changes either.
 Console shows the Devices page's list, Appearance shows the Theme and colorway rows of Settings > Appearance with their previews, and Import runs Import saved people.
-Finish lists the keys for the palette, the capture, Find, Filter and Settings, as `Keys` writes them for the system.
+Finish lists the keys for the palette, the capture, Find, Filter and Settings from the keymap, as the window writes them for the system.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
 While the window isn't active, the same alerts go to the system's notifications, through `toast::show` on Windows and through GPUI on a Mac.

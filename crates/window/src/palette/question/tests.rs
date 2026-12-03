@@ -1,5 +1,6 @@
 use super::{Choice, Item, One, Picked, Prompt, Row, Several, Shown, Text};
-use crate::palette::{Command, Keys, System};
+use crate::keymap::Keys;
+use crate::palette::{Command, System};
 use crate::shell::Shell;
 use crate::tests::{engine, is_drawn, open_on};
 use gpui::{Entity, SharedString, TestAppContext, VisualTestContext};

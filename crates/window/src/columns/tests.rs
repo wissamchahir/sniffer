@@ -1,4 +1,5 @@
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};

@@ -3,49 +3,21 @@
     reason = "gpui's actions macro derives only partial equality for each action"
 )]
 
+use crate::keymap::Keys;
+
 gpui::actions!(
     sniffer,
     [
-        ShowPalette,
-        ShowSettings,
-        FindPeer,
-        FilterPeers,
-        ToggleCapture,
-        PauseCapture,
-        CopyAddress,
-        ImportNotebook,
-        ExportNotebook,
-        ToggleSidebar,
-        ExportTableCsv,
-        ExportTableJson,
         Quit,
-        DismissNotice,
-        MoveDetails,
-        ToggleCharts,
-        ToggleAddresses,
         ListNext,
         ListPrevious,
         ListPageDown,
         ListPageUp,
         ListFirst,
-        ListLast,
-        ZoomTable,
-        IncreaseTextSize,
-        DecreaseTextSize,
-        ResetTextSize,
-        NavigateBack,
-        NavigateForward,
-        RevealTitleBar,
-        GoTo,
-        GoToPage1,
-        GoToPage2,
-        GoToPage3,
-        GoToPage4,
-        GoToPage5,
-        GoToPage6,
-        GoToPage7,
-        GoToPage8,
-        GoToPage9,
-        Undo
+        ListLast
     ]
 );
+
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = sniffer, no_json)]
+pub(crate) struct Press(pub(crate) Keys);

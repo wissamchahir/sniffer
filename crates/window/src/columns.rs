@@ -220,11 +220,10 @@ pub(crate) fn heading_menu(
             .filter_map(|(command, order)| {
                 let keys = command.keys()?;
                 Some(
-                    menu::keyed_entry(wording::command(&command), keys, order, tokens).on_click(
-                        context.listener(move |shell, _, window, shell_context| {
+                    menu::keyed_entry(wording::command(&command), keys, (order, tokens), context)
+                        .on_click(context.listener(move |shell, _, window, shell_context| {
                             shell.run(command.clone(), window, shell_context);
-                        }),
-                    ),
+                        })),
                 )
             }),
         )

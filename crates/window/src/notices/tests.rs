@@ -1,7 +1,8 @@
 use super::raise;
 use crate::choices::Addresses;
 use crate::engine::{Control, LOOK_INTERVAL, News};
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::shell::Shell;
 use crate::tests::{engine_keeping, hearing, is_drawn, open_on, refresh, save};
 use crate::tokens::{Accent, Appearance, Tokens};

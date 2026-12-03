@@ -1,5 +1,6 @@
 use super::{Field, Filters, counts};
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::sidebar::Place;
 use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn};
 use gpui::{TestAppContext, VisualTestContext};

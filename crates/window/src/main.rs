@@ -15,6 +15,7 @@ mod filters;
 mod first_run;
 mod flags;
 mod hover;
+mod keymap;
 mod lists;
 mod menu;
 mod notices;
@@ -55,7 +56,8 @@ fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
     gpui_component::init(app);
     #[cfg(any(not(windows), test))]
     app.set_app_identity(toast::APP_ID, toast::APP_NAME);
-    palette::bind(app);
+    keymap::bind(app, keymap::Keymap::default());
+    keymap::follow_layout(app);
     app.text_system().add_fonts(tokens::fonts())?;
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), app);
     let options = WindowOptions {

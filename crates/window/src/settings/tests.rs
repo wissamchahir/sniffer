@@ -1,6 +1,7 @@
 use super::{Category, Facts, entries, found};
 use crate::choices::{Choices, FirstRun};
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{

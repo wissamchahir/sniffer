@@ -1,6 +1,7 @@
 use super::Shell;
 use crate::engine::{Engine, Unstarted};
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::sidebar::Place;
 use crate::tests::past_first_run;
 use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save};

@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
 use crate::tokens::{self, Tokens};
 use gpui::{
     AnyView, App, Div, ElementId, FontWeight, Hsla, MouseButton, Role, SharedString, Stateful,
@@ -121,7 +121,7 @@ pub(crate) fn tooltip(
     tokens: Tokens,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, app| {
-        let shown = keys.map(|pressed| pressed.shown(System::CURRENT));
+        let shown = keys.and_then(|pressed| pressed.shown(app));
         let selector = shown.as_ref().map_or_else(
             || format!("Tooltip {name}"),
             |written| format!("Tooltip {name} {written}"),

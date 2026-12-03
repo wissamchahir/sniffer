@@ -4,6 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::engine::Control;
+use crate::keymap::Keys;
 use crate::menu;
 use crate::peers::Status;
 use crate::settings::{self, Category};
@@ -14,9 +15,8 @@ use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, KeyBinding, Keystroke, Menu, MenuItem,
-    Modifiers, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred,
-    div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, KeyBinding, Keystroke, Modifiers, MouseButton,
+    Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::storage::ListName;
@@ -24,12 +24,7 @@ use std::net::IpAddr;
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
-    FilterPeers, FindPeer, GoTo, GoToPage1, GoToPage2, GoToPage3, GoToPage4, GoToPage5, GoToPage6,
-    GoToPage7, GoToPage8, GoToPage9, ImportNotebook, IncreaseTextSize, ListFirst, ListLast,
-    ListNext, ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
-    PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
-    ToggleCapture, ToggleCharts, ToggleSidebar, Undo, ZoomTable,
+    ListFirst, ListLast, ListNext, ListPageDown, ListPageUp, ListPrevious, Press, Quit,
 };
 pub(crate) use question::{
     Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text, matches,
@@ -45,18 +40,7 @@ const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
 const PICKER_FIELD_CONTEXT: &str = "picker > Input";
-pub(crate) const WINDOW_CONTEXT: &str = "window";
 const ROWS_SHOWN: u16 = 12;
-const LARGER_WITH_SHIFT: &str = if cfg!(target_os = "macos") {
-    "cmd-shift-="
-} else {
-    "ctrl-shift-="
-};
-const LARGER_AS_PLUS: &str = if cfg!(target_os = "macos") {
-    "cmd-+"
-} else {
-    "ctrl-+"
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum System {
@@ -117,6 +101,17 @@ impl Step {
             (Self::Last, System::Mac) => &["cmd-down"],
             (Self::Last, System::Windows) => &["ctrl-down"],
         }
+    }
+
+    pub(crate) fn bindings() -> Vec<KeyBinding> {
+        Self::VARIANTS
+            .iter()
+            .flat_map(|step| {
+                step.keys(System::CURRENT).iter().flat_map(|keys| {
+                    [FIELD_CONTEXT, PICKER_FIELD_CONTEXT].map(|field| step.binding(keys, field))
+                })
+            })
+            .collect()
     }
 
     fn binding(self, keys: &'static str, field: &'static str) -> KeyBinding {
@@ -185,7 +180,7 @@ pub(crate) enum Command {
     Undo,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, strum::VariantArray)]
 pub(crate) enum PageNumber {
     One,
     Two,
@@ -217,32 +212,17 @@ impl PageNumber {
         Place::in_order(lists).nth(usize::from(self.number().saturating_sub(1)))
     }
 
-    fn keys(self) -> (&'static str, &'static str) {
+    pub(crate) fn keys(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
-            Self::One => ("cmd-1", "ctrl-1"),
-            Self::Two => ("cmd-2", "ctrl-2"),
-            Self::Three => ("cmd-3", "ctrl-3"),
-            Self::Four => ("cmd-4", "ctrl-4"),
-            Self::Five => ("cmd-5", "ctrl-5"),
-            Self::Six => ("cmd-6", "ctrl-6"),
-            Self::Seven => ("cmd-7", "ctrl-7"),
-            Self::Eight => ("cmd-8", "ctrl-8"),
-            Self::Nine => ("cmd-9", "ctrl-9"),
-        }
-    }
-
-    fn binding(self) -> KeyBinding {
-        let keys = Keys::Page(self).binding(System::CURRENT);
-        match self {
-            Self::One => KeyBinding::new(keys, GoToPage1, None),
-            Self::Two => KeyBinding::new(keys, GoToPage2, None),
-            Self::Three => KeyBinding::new(keys, GoToPage3, None),
-            Self::Four => KeyBinding::new(keys, GoToPage4, None),
-            Self::Five => KeyBinding::new(keys, GoToPage5, None),
-            Self::Six => KeyBinding::new(keys, GoToPage6, None),
-            Self::Seven => KeyBinding::new(keys, GoToPage7, None),
-            Self::Eight => KeyBinding::new(keys, GoToPage8, None),
-            Self::Nine => KeyBinding::new(keys, GoToPage9, None),
+            Self::One => (&["cmd-1"], &["ctrl-1"]),
+            Self::Two => (&["cmd-2"], &["ctrl-2"]),
+            Self::Three => (&["cmd-3"], &["ctrl-3"]),
+            Self::Four => (&["cmd-4"], &["ctrl-4"]),
+            Self::Five => (&["cmd-5"], &["ctrl-5"]),
+            Self::Six => (&["cmd-6"], &["ctrl-6"]),
+            Self::Seven => (&["cmd-7"], &["ctrl-7"]),
+            Self::Eight => (&["cmd-8"], &["ctrl-8"]),
+            Self::Nine => (&["cmd-9"], &["ctrl-9"]),
         }
     }
 }
@@ -359,29 +339,6 @@ pub(crate) struct Offered<'shell> {
     pub(crate) list: Option<ListName>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Keys {
-    Palette,
-    Settings,
-    Find,
-    Filter,
-    Capture,
-    Pause,
-    Copy,
-    Sidebar,
-    Dismiss,
-    Zoom,
-    Larger,
-    Smaller,
-    ResetText,
-    Back,
-    Forward,
-    Reveal,
-    GoTo,
-    Undo,
-    Page(PageNumber),
-}
-
 impl Command {
     pub(crate) fn group(&self) -> Group {
         match self {
@@ -447,9 +404,24 @@ impl Command {
             Self::Capture(Control::Pause | Control::Resume) => Some(Keys::Pause),
             Self::Find => Some(Keys::Find),
             Self::Filter => Some(Keys::Filter),
-            Self::Copy => Some(Keys::Copy),
-            Self::Sidebar(_) => Some(Keys::Sidebar),
+            Self::ClearFilters => Some(Keys::ClearFilters),
+            Self::Columns => Some(Keys::Columns),
+            Self::Copy | Self::Row(menu::Choice::Copy) => Some(Keys::Copy),
             Self::DismissNotice => Some(Keys::Dismiss),
+            Self::Source => Some(Keys::Source),
+            Self::Import => Some(Keys::Import),
+            Self::Export => Some(Keys::Export),
+            Self::ExportTable(Format::Csv) => Some(Keys::ExportCsv),
+            Self::ExportTable(Format::Json) => Some(Keys::ExportJson),
+            Self::NewList => Some(Keys::NewList),
+            Self::AddToList | Self::Row(menu::Choice::AddToList) => Some(Keys::AddToList),
+            Self::Row(menu::Choice::CopyRow) => Some(Keys::CopyRow),
+            Self::Row(menu::Choice::Label) => Some(Keys::Label),
+            Self::Row(menu::Choice::Hide) => Some(Keys::Hide),
+            Self::Sidebar(_) => Some(Keys::Sidebar),
+            Self::Details(_) => Some(Keys::Details),
+            Self::Charts(_) => Some(Keys::Charts),
+            Self::Addresses(_) => Some(Keys::Addresses),
             Self::Zoom => Some(Keys::Zoom),
             Self::TextSize(Resize::Increase) => Some(Keys::Larger),
             Self::TextSize(Resize::Decrease) => Some(Keys::Smaller),
@@ -457,83 +429,23 @@ impl Command {
             Self::Navigate(Way::Back) => Some(Keys::Back),
             Self::Navigate(Way::Forward) => Some(Keys::Forward),
             Self::Show(Place::Settings) => Some(Keys::Settings),
+            Self::Category(category) => Some(Keys::Category(*category)),
+            Self::SwitchAppearance => Some(Keys::SwitchAppearance),
+            Self::ChangeColorway => Some(Keys::ChangeColorway),
+            Self::OpenFirstRun => Some(Keys::OpenFirstRun),
+            Self::CheckCaptureSetup => Some(Keys::CheckCaptureSetup),
             Self::RevealTitleBar => Some(Keys::Reveal),
             Self::GoTo => Some(Keys::GoTo),
             Self::GoToPage(page) => Some(Keys::Page(*page)),
             Self::Undo => Some(Keys::Undo),
-            Self::ClearFilters
-            | Self::Columns
-            | Self::Source
-            | Self::Import
-            | Self::Export
-            | Self::ExportTable(_)
-            | Self::NewList
-            | Self::AddToList
-            | Self::Show(_)
-            | Self::Category(_)
-            | Self::Details(_)
-            | Self::Charts(_)
-            | Self::Addresses(_)
+            Self::CopyVersion => Some(Keys::CopyVersion),
+            Self::CopyDebug => Some(Keys::CopyDebug),
+            Self::Show(_)
             | Self::Setting(_)
-            | Self::SwitchAppearance
-            | Self::ChangeColorway
-            | Self::OpenFirstRun
-            | Self::CheckCaptureSetup
             | Self::Peer(_)
-            | Self::CopyVersion
-            | Self::CopyDebug
-            | Self::Row(_)
+            | Self::Row(menu::Choice::ShowOnly(..) | menu::Choice::HideNetwork(_))
             | Self::DeleteList(_) => None,
         }
-    }
-}
-
-impl Keys {
-    pub(crate) fn binding(self, system: System) -> &'static str {
-        match (self, system) {
-            (Self::Palette, System::Mac) => "cmd-shift-p",
-            (Self::Palette, System::Windows) => "ctrl-shift-p",
-            (Self::Settings, System::Mac) => "cmd-,",
-            (Self::Settings, System::Windows) => "ctrl-,",
-            (Self::Find, System::Mac) => "cmd-f",
-            (Self::Find, System::Windows) => "ctrl-f",
-            (Self::Filter, System::Mac) => "cmd-shift-f",
-            (Self::Filter, System::Windows) => "ctrl-shift-f",
-            (Self::Capture, System::Mac) => "cmd-e",
-            (Self::Capture, System::Windows) => "ctrl-e",
-            (Self::Pause, System::Mac) => "cmd-shift-e",
-            (Self::Pause, System::Windows) => "ctrl-shift-e",
-            (Self::Copy, System::Mac) => "cmd-c",
-            (Self::Copy, System::Windows) => "ctrl-c",
-            (Self::Sidebar, System::Mac) => "cmd-/",
-            (Self::Sidebar, System::Windows) => "ctrl-/",
-            (Self::Dismiss, System::Mac) => "cmd-shift-.",
-            (Self::Dismiss, System::Windows) => "ctrl-shift-.",
-            (Self::Zoom, System::Mac) => "cmd-shift-enter",
-            (Self::Zoom, System::Windows) => "ctrl-shift-enter",
-            (Self::Larger, System::Mac) => "cmd-=",
-            (Self::Larger, System::Windows) => "ctrl-=",
-            (Self::Smaller, System::Mac) => "cmd--",
-            (Self::Smaller, System::Windows) => "ctrl--",
-            (Self::ResetText, System::Mac) => "cmd-0",
-            (Self::ResetText, System::Windows) => "ctrl-0",
-            (Self::Back, System::Mac) => "cmd-alt-[",
-            (Self::Back, System::Windows) => "alt-left",
-            (Self::Forward, System::Mac) => "cmd-alt-]",
-            (Self::Forward, System::Windows) => "alt-right",
-            (Self::Reveal, System::Mac) => "cmd-alt-t",
-            (Self::Reveal, System::Windows) => "ctrl-shift-t",
-            (Self::GoTo, System::Mac) => "cmd-k",
-            (Self::GoTo, System::Windows) => "ctrl-k",
-            (Self::Undo, System::Mac) => "cmd-z",
-            (Self::Undo, System::Windows) => "ctrl-z",
-            (Self::Page(page), System::Mac) => page.keys().0,
-            (Self::Page(page), System::Windows) => page.keys().1,
-        }
-    }
-
-    pub(crate) fn shown(self, system: System) -> String {
-        written(self.binding(system), system)
     }
 }
 
@@ -566,62 +478,6 @@ struct Drawn {
     hint_selector: String,
 }
 
-fn written(binding: &str, system: System) -> String {
-    let (prefix, pressed) = binding.strip_suffix("--").map_or_else(
-        || binding.rsplit_once('-').unwrap_or(("", binding)),
-        |held| (held, "-"),
-    );
-    let held: Vec<&str> = prefix.split('-').collect();
-    let modifiers = [
-        ("ctrl", "\u{2303}", "Ctrl+"),
-        ("alt", "\u{2325}", "Alt+"),
-        ("shift", "\u{21E7}", "Shift+"),
-        ("cmd", "\u{2318}", "Win+"),
-    ]
-    .into_iter()
-    .filter(|(name, _, _)| held.contains(name))
-    .map(|(_, mac, windows)| match system {
-        System::Mac => mac,
-        System::Windows => windows,
-    });
-    let key = match (pressed, system) {
-        ("enter", System::Mac) => "\u{21A9}".to_owned(),
-        ("enter", System::Windows) => "Enter".to_owned(),
-        ("left", System::Mac) => "\u{2190}".to_owned(),
-        ("left", System::Windows) => "Left".to_owned(),
-        ("right", System::Mac) => "\u{2192}".to_owned(),
-        ("right", System::Windows) => "Right".to_owned(),
-        (other, _) => other.to_uppercase(),
-    };
-    modifiers.chain([key.as_str()]).collect()
-}
-
-pub(crate) fn listen_for_pages(root: Div, context: &Context<'_, Shell>) -> Div {
-    fn heard<A>(root: Div, page: PageNumber, context: &Context<'_, Shell>) -> Div
-    where
-        A: gpui::Action,
-    {
-        root.on_action(
-            context.listener(move |shell, _: &A, window, shell_context| {
-                shell.run(Command::GoToPage(page), window, shell_context);
-            }),
-        )
-    }
-    PageNumber::VARIANTS
-        .iter()
-        .fold(root, |heard_so_far, &page| match page {
-            PageNumber::One => heard::<GoToPage1>(heard_so_far, page, context),
-            PageNumber::Two => heard::<GoToPage2>(heard_so_far, page, context),
-            PageNumber::Three => heard::<GoToPage3>(heard_so_far, page, context),
-            PageNumber::Four => heard::<GoToPage4>(heard_so_far, page, context),
-            PageNumber::Five => heard::<GoToPage5>(heard_so_far, page, context),
-            PageNumber::Six => heard::<GoToPage6>(heard_so_far, page, context),
-            PageNumber::Seven => heard::<GoToPage7>(heard_so_far, page, context),
-            PageNumber::Eight => heard::<GoToPage8>(heard_so_far, page, context),
-            PageNumber::Nine => heard::<GoToPage9>(heard_so_far, page, context),
-        })
-}
-
 pub(crate) fn placeholder(shown: &Shown) -> SharedString {
     match shown {
         Shown::Commands(Scope::Everything) => wording::SEARCH_COMMANDS.into(),
@@ -642,116 +498,6 @@ pub(crate) fn page() -> usize {
 
 fn rows_height() -> f32 {
     ROW_HEIGHT * f32::from(ROWS_SHOWN)
-}
-
-pub(crate) fn bind(app: &mut App) {
-    let binding = |keys: Keys| keys.binding(System::CURRENT);
-    app.bind_keys([
-        KeyBinding::new(binding(Keys::Palette), ShowPalette, None),
-        KeyBinding::new(binding(Keys::GoTo), GoTo, None),
-        KeyBinding::new(binding(Keys::Settings), ShowSettings, None),
-        KeyBinding::new(binding(Keys::Find), FindPeer, None),
-        KeyBinding::new(binding(Keys::Filter), FilterPeers, None),
-        KeyBinding::new(binding(Keys::Capture), ToggleCapture, None),
-        KeyBinding::new(binding(Keys::Pause), PauseCapture, None),
-        KeyBinding::new(binding(Keys::Copy), CopyAddress, Some(WINDOW_CONTEXT)),
-        KeyBinding::new(binding(Keys::Undo), Undo, Some(WINDOW_CONTEXT)),
-        KeyBinding::new(binding(Keys::Sidebar), ToggleSidebar, None),
-        KeyBinding::new(binding(Keys::Dismiss), DismissNotice, None),
-        KeyBinding::new(binding(Keys::Zoom), ZoomTable, None),
-        KeyBinding::new(binding(Keys::Larger), IncreaseTextSize, None),
-        KeyBinding::new(LARGER_WITH_SHIFT, IncreaseTextSize, None),
-        KeyBinding::new(LARGER_AS_PLUS, IncreaseTextSize, None),
-        KeyBinding::new(binding(Keys::Smaller), DecreaseTextSize, None),
-        KeyBinding::new(binding(Keys::ResetText), ResetTextSize, None),
-        KeyBinding::new(binding(Keys::Back), NavigateBack, None),
-        KeyBinding::new(binding(Keys::Forward), NavigateForward, None),
-        KeyBinding::new(binding(Keys::Reveal), RevealTitleBar, None),
-    ]);
-    app.bind_keys(PageNumber::VARIANTS.iter().map(|page| page.binding()));
-    app.bind_keys(Step::VARIANTS.iter().flat_map(|step| {
-        step.keys(System::CURRENT).iter().flat_map(|keys| {
-            [FIELD_CONTEXT, PICKER_FIELD_CONTEXT].map(|field| step.binding(keys, field))
-        })
-    }));
-    if System::CURRENT == System::Mac {
-        app.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        app.on_action(|_: &Quit, application| application.quit());
-        app.set_menus([
-            Menu::new(wording::NAME).items([
-                MenuItem::action(wording::MENU_SETTINGS, ShowSettings),
-                MenuItem::separator(),
-                MenuItem::action(wording::MENU_QUIT, Quit),
-            ]),
-            Menu::new(wording::MENU_FILE).items([
-                MenuItem::action(wording::MENU_IMPORT, ImportNotebook),
-                MenuItem::action(wording::MENU_EXPORT, ExportNotebook),
-                MenuItem::separator(),
-                MenuItem::action(wording::MENU_EXPORT_CSV, ExportTableCsv),
-                MenuItem::action(wording::MENU_EXPORT_JSON, ExportTableJson),
-            ]),
-            Menu::new(wording::MENU_CAPTURE).items([
-                MenuItem::action(wording::MENU_START_OR_STOP, ToggleCapture),
-                MenuItem::action(wording::MENU_PAUSE_OR_RESUME, PauseCapture),
-            ]),
-            Menu::new(wording::MENU_EDIT).items([
-                MenuItem::action(wording::MENU_UNDO, Undo),
-                MenuItem::separator(),
-                MenuItem::action(wording::MENU_COPY_ADDRESS, CopyAddress),
-                MenuItem::action(wording::MENU_FIND_PEER, FindPeer),
-                MenuItem::action(wording::MENU_FILTER_PEERS, FilterPeers),
-            ]),
-            Menu::new(wording::MENU_VIEW).items([
-                MenuItem::action(wording::MENU_PALETTE, ShowPalette),
-                MenuItem::action(wording::MENU_GO_TO, GoTo),
-                MenuItem::action(wording::MENU_SIDEBAR, ToggleSidebar),
-                MenuItem::action(wording::MENU_REVEAL_TITLE_BAR, RevealTitleBar),
-                MenuItem::action(wording::MENU_DETAILS, MoveDetails),
-                MenuItem::action(wording::MENU_CHARTS, ToggleCharts),
-                MenuItem::action(wording::MENU_ADDRESSES, ToggleAddresses),
-                MenuItem::action(wording::MENU_ZOOM, ZoomTable),
-                MenuItem::separator(),
-                MenuItem::action(wording::MENU_LARGER, IncreaseTextSize),
-                MenuItem::action(wording::MENU_SMALLER, DecreaseTextSize),
-                MenuItem::action(wording::MENU_RESET_TEXT, ResetTextSize),
-                MenuItem::separator(),
-                MenuItem::action(wording::MENU_BACK, NavigateBack),
-                MenuItem::action(wording::MENU_FORWARD, NavigateForward),
-            ]),
-        ]);
-    }
-}
-
-pub(crate) fn shortcuts() -> Vec<(String, String)> {
-    [
-        Command::Palette,
-        Command::GoTo,
-        Command::Show(Place::Settings),
-        Command::Find,
-        Command::Filter,
-        Command::Capture(Control::Start),
-        Command::Capture(Control::Pause),
-        Command::Copy,
-        Command::Undo,
-        Command::Sidebar(Sidebar::Hidden),
-        Command::DismissNotice,
-        Command::Zoom,
-        Command::TextSize(Resize::Increase),
-        Command::TextSize(Resize::Decrease),
-        Command::TextSize(Resize::Reset),
-        Command::Navigate(Way::Back),
-        Command::Navigate(Way::Forward),
-        Command::RevealTitleBar,
-    ]
-    .into_iter()
-    .chain(PageNumber::VARIANTS.iter().copied().map(Command::GoToPage))
-    .collect::<Vec<_>>()
-    .iter()
-    .filter_map(|command| {
-        let keys = command.keys()?;
-        Some((wording::shortcut_for(command), keys.shown(System::CURRENT)))
-    })
-    .collect()
 }
 
 pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<Command> {
@@ -883,7 +629,7 @@ pub(crate) fn hints(palette: &Palette) -> [(Hint, SharedString); 2] {
     }
 }
 
-fn drawn(row: &Row, shown: &Shown) -> Drawn {
+fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
     let plain = |title: SharedString| Drawn {
         selector: format!("Row {title}"),
         hint_selector: String::new(),
@@ -916,7 +662,8 @@ fn drawn(row: &Row, shown: &Shown) -> Drawn {
             };
             let hint = command
                 .keys()
-                .map_or_else(String::new, |keys| keys.shown(System::CURRENT));
+                .and_then(|keys| keys.shown(app))
+                .unwrap_or_default();
             Drawn {
                 selector: format!("Command {title}"),
                 hint_selector: format!("Keys {title} {hint}"),
@@ -1106,7 +853,7 @@ pub(crate) fn layer(
         let is_on = usize::try_from(order).is_ok_and(|place| place == chosen);
         row(
             (each, order),
-            drawn(each, shown),
+            drawn(each, shown, context),
             is_on,
             (tokens, icon_side),
             context,

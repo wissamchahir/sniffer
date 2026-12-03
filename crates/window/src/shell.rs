@@ -10,6 +10,7 @@ use crate::details::{self, Fact, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::first_run;
+use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Dragged};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
@@ -34,7 +35,7 @@ use crate::transfer::{self, Format, Import, Preview};
 use crate::wording;
 use gpui::{
     AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, Div, ElementId, Entity,
-    FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    FocusHandle, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, MouseUpEvent,
     PathPromptOptions, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle,
     ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, canvas, div,
     prelude::*, px,
@@ -106,6 +107,7 @@ pub(crate) struct Shell {
     sort: Option<Sort>,
     pins: Pins,
     focus: FocusHandle,
+    recorder: FocusHandle,
     fields: Fields,
     overlay: Option<Overlay>,
     source_area: Area,
@@ -284,9 +286,11 @@ impl Shell {
                 },
             )
             .detach();
-        let choices = engine.sniffer().map_or_else(Choices::default, |sniffer| {
-            Choices::read(&sniffer.window_choices())
-        });
+        let saved = engine
+            .sniffer()
+            .map_or_else(BTreeMap::new, Sniffer::window_choices);
+        let choices = Choices::read(&saved);
+        keymap::bind(context, Keymap::read(&saved));
         let opening = (choices.first_run == FirstRun::Unseen && engine.notebook().is_ok())
             .then_some(first_run::Step::Welcome);
         let shell = Self {
@@ -316,6 +320,7 @@ impl Shell {
             sort: None,
             pins: Pins::default(),
             focus: context.focus_handle(),
+            recorder: context.focus_handle(),
             fields,
             overlay: None,
             source_area: Area::default(),
@@ -408,7 +413,7 @@ impl Shell {
             charts: self.choices.charts,
             addresses: self.choices.addresses,
             lists,
-            settings: settings::commands(&self.facts()),
+            settings: settings::commands(&self.facts(context)),
             ways: [Way::Back, Way::Forward]
                 .into_iter()
                 .filter(|&way| self.trail.can_go(way))
@@ -1006,6 +1011,41 @@ impl Shell {
         }
     }
 
+    pub(crate) fn press(
+        &mut self,
+        keys: Keys,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        match (keys, keys.command()) {
+            (Keys::Palette, _) => self.toggle_palette(Scope::Everything, window, context),
+            (Keys::GoTo, _) => self.toggle_palette(Scope::GoTo, window, context),
+            (Keys::Settings, _) if self.place == Place::Settings => {
+                self.leave_settings(window, context);
+            }
+            (Keys::Capture, _) => self.run_first([Control::Start, Control::Stop], window, context),
+            (Keys::Pause, _) => self.run_first([Control::Pause, Control::Resume], window, context),
+            (Keys::Sidebar, _) => {
+                let other = self.choices.sidebar.other();
+                self.run(Command::Sidebar(other), window, context);
+            }
+            (Keys::Details, _) => {
+                let other = self.choices.details.other();
+                self.run(Command::Details(other), window, context);
+            }
+            (Keys::Charts, _) => {
+                let other = self.choices.charts.other();
+                self.run(Command::Charts(other), window, context);
+            }
+            (Keys::Addresses, _) => {
+                let other = self.choices.addresses.other();
+                self.run(Command::Addresses(other), window, context);
+            }
+            (_, Some(command)) => self.run(command, window, context),
+            (_, None) => {}
+        }
+    }
+
     fn run_first(
         &mut self,
         wanted: [Control; 2],
@@ -1164,6 +1204,11 @@ impl Shell {
             context.notify();
             return;
         }
+        if self.record(keystroke, window, context) {
+            context.stop_propagation();
+            context.notify();
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Picker(_))) {
             let is_bare = !keystroke.modifiers.modified();
             match key {
@@ -1223,6 +1268,33 @@ impl Shell {
             },
         }
         context.stop_propagation();
+    }
+
+    fn record(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(keys) = self.spot.recording else {
+            return false;
+        };
+        if !self.recorder.is_focused(window) {
+            self.spot.recording = None;
+            return false;
+        }
+        let is_escape = keystroke.key == "escape" && !keystroke.modifiers.modified();
+        let recorded = keymap::recorded(keystroke).filter(|_| !is_escape);
+        if recorded.is_none() && !is_escape {
+            return true;
+        }
+        self.spot.recording = None;
+        window.focus(&self.focus, context);
+        if let Some(combination) = recorded {
+            let chosen = Change::Shortcut(keys, Some(keymap::Choice::Changed(combination)));
+            self.change_setting(chosen, window, context);
+        }
+        true
     }
 
     fn move_highlight(&mut self, step: Step, context: &mut Context<'_, Self>) {
@@ -1321,21 +1393,25 @@ impl Shell {
 
     fn open_first_setting(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let query = self.settings_search.read(context).value().to_string();
-        let first = settings::found(settings::entries(&self.facts()), self.spot.category, &query)
-            .first()
-            .map(|entry| entry.key);
+        let first = settings::found(
+            settings::entries(&self.facts(context)),
+            self.spot.category,
+            &query,
+        )
+        .first()
+        .map(|entry| entry.key);
         if let Some(key) = first {
             self.open_setting(key, window, context);
         }
     }
 
-    fn facts(&self) -> Facts {
+    fn facts(&self, app: &App) -> Facts {
         let Some(sniffer) = self.engine.sniffer() else {
             return Facts {
                 choices: self.choices.clone(),
                 is_motion_reduced: self.motion == Motion::Reduced,
                 missing_fonts: self.missing_fonts(),
-                shortcuts: palette::shortcuts(),
+                shortcuts: keymap::listed(app),
                 ..Facts::default()
             };
         };
@@ -1350,7 +1426,7 @@ impl Shell {
             mirroring: sniffer.mirroring(),
             line_target: Some(sniffer.line_target()),
             rules: sniffer.rules().unwrap_or_default(),
-            shortcuts: palette::shortcuts(),
+            shortcuts: keymap::listed(app),
         }
     }
 
@@ -1506,6 +1582,18 @@ impl Shell {
             Change::ExportTable(format) => {
                 self.export_table(format, window, context);
                 None
+            }
+            Change::Record(keys) => {
+                self.spot.recording = Some(keys);
+                window.focus(&self.recorder, context);
+                None
+            }
+            Change::Shortcut(keys, choice) => {
+                let mut changed = keymap::keymap(context);
+                changed.set(keys, choice, System::CURRENT);
+                let saved = changed.saved(keys);
+                keymap::bind(context, changed);
+                saved
             }
         };
         if let Some(value) = saved {
@@ -3382,13 +3470,14 @@ impl Render for Shell {
                     context,
                 )
             });
-        let facts = self.facts();
+        let facts = self.facts(context);
         let query = self.settings_search.read(context).value().to_string();
         let settings_shown = settings::Shown {
             spot: self.spot,
             query: &query,
             facts: &facts,
             line_target: &self.line_target,
+            recorder: &self.recorder,
             icon_side,
         };
         let main_panel = div()
@@ -3647,8 +3736,8 @@ impl Render for Shell {
                 self.is_native_bar_shown = Some(is_shown);
             }
         }
-        palette::listen_for_pages(div(), context)
-            .key_context(palette::WINDOW_CONTEXT)
+        div()
+            .key_context(keymap::WINDOW_CONTEXT)
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
             .on_action(
@@ -3682,159 +3771,8 @@ impl Render for Shell {
                 }),
             )
             .on_action(context.listener(
-                |shell, _: &palette::ShowPalette, action_window, shell_context| {
-                    shell.toggle_palette(Scope::Everything, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::GoTo, action_window, shell_context| {
-                    shell.toggle_palette(Scope::GoTo, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ShowSettings, action_window, shell_context| {
-                    if shell.place == Place::Settings {
-                        shell.leave_settings(action_window, shell_context);
-                    } else {
-                        shell.run(Command::Show(Place::Settings), action_window, shell_context);
-                    }
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::DismissNotice, action_window, shell_context| {
-                    shell.run(Command::DismissNotice, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ZoomTable, action_window, shell_context| {
-                    shell.run(Command::Zoom, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::IncreaseTextSize, action_window, shell_context| {
-                    let command = Command::TextSize(Resize::Increase);
-                    shell.run(command, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::DecreaseTextSize, action_window, shell_context| {
-                    let command = Command::TextSize(Resize::Decrease);
-                    shell.run(command, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ResetTextSize, action_window, shell_context| {
-                    let command = Command::TextSize(Resize::Reset);
-                    shell.run(command, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::NavigateBack, action_window, shell_context| {
-                    shell.run(Command::Navigate(Way::Back), action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::NavigateForward, action_window, shell_context| {
-                    shell.run(
-                        Command::Navigate(Way::Forward),
-                        action_window,
-                        shell_context,
-                    );
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::RevealTitleBar, action_window, shell_context| {
-                    shell.run(Command::RevealTitleBar, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::FindPeer, action_window, shell_context| {
-                    shell.run(Command::Find, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::FilterPeers, action_window, shell_context| {
-                    shell.run(Command::Filter, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::Undo, action_window, shell_context| {
-                    shell.run(Command::Undo, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::CopyAddress, action_window, shell_context| {
-                    shell.run(Command::Copy, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ImportNotebook, action_window, shell_context| {
-                    shell.run(Command::Import, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ExportNotebook, action_window, shell_context| {
-                    shell.run(Command::Export, action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ToggleSidebar, action_window, shell_context| {
-                    let other = shell.choices.sidebar.other();
-                    shell.run(Command::Sidebar(other), action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::MoveDetails, action_window, shell_context| {
-                    let other = shell.choices.details.other();
-                    shell.run(Command::Details(other), action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ToggleCharts, action_window, shell_context| {
-                    let other = shell.choices.charts.other();
-                    shell.run(Command::Charts(other), action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ToggleAddresses, action_window, shell_context| {
-                    let other = shell.choices.addresses.other();
-                    shell.run(Command::Addresses(other), action_window, shell_context);
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ExportTableCsv, action_window, shell_context| {
-                    shell.run(
-                        Command::ExportTable(Format::Csv),
-                        action_window,
-                        shell_context,
-                    );
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ExportTableJson, action_window, shell_context| {
-                    shell.run(
-                        Command::ExportTable(Format::Json),
-                        action_window,
-                        shell_context,
-                    );
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::ToggleCapture, action_window, shell_context| {
-                    shell.run_first(
-                        [Control::Start, Control::Stop],
-                        action_window,
-                        shell_context,
-                    );
-                },
-            ))
-            .on_action(context.listener(
-                |shell, _: &palette::PauseCapture, action_window, shell_context| {
-                    shell.run_first(
-                        [Control::Pause, Control::Resume],
-                        action_window,
-                        shell_context,
-                    );
+                |shell, pressed: &palette::Press, action_window, shell_context| {
+                    shell.press(pressed.0, action_window, shell_context);
                 },
             ))
             .relative()

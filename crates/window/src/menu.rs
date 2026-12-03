@@ -1,13 +1,13 @@
 use crate::choices::Addresses;
 use crate::details::Fact;
 use crate::filters::Field;
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
+    AnyElement, App, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
     anchored, deferred, div, prelude::*, px,
 };
 use sniffer_engine::hiding::Target;
@@ -170,8 +170,15 @@ pub(crate) fn popover(
         .into_any_element()
 }
 
-pub(crate) fn keyed_entry(text: String, keys: Keys, order: u64, tokens: Tokens) -> Stateful<Div> {
-    let hint = keys.shown(System::CURRENT);
+pub(crate) fn keyed_entry(
+    text: String,
+    keys: Keys,
+    (order, tokens): (u64, Tokens),
+    app: &App,
+) -> Stateful<Div> {
+    let Some(hint) = keys.shown(app) else {
+        return entry(text, order, tokens);
+    };
     let selector = format!("Keys {text} {hint}");
     entry(text, order, tokens).child(
         div()

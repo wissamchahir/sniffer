@@ -6,9 +6,10 @@ use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
 use crate::first_run::{self, Check, Mark};
+use crate::keymap::{Keys, Source};
 use crate::lists::Arrange;
 use crate::menu::Choice;
-use crate::palette::{Command, Presence};
+use crate::palette::{Command, Presence, System};
 use crate::peers::{Column, Status, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
@@ -210,6 +211,10 @@ pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
 pub(crate) const NOTHING_MATCHES: &str = "Nothing matches.";
 pub(crate) const RUN: &str = "Run";
 pub(crate) const CHANGE_SHORTCUT: &str = "Change shortcut";
+pub(crate) const PRESS_SHORTCUT: &str = "Press the new shortcut";
+pub(crate) const NO_SHORTCUT: &str = "No shortcut";
+pub(crate) const RECORD: &str = "Record";
+pub(crate) const REMOVE: &str = "Remove";
 pub(crate) const TICK: &str = "Tick";
 pub(crate) const MENU_SETTINGS: &str = "Settings\u{2026}";
 pub(crate) const MENU_QUIT: &str = "Quit Sniffer";
@@ -1733,47 +1738,53 @@ pub(crate) fn command(command: &Command) -> String {
     }
 }
 
-pub(crate) fn shortcut_for(command: &Command) -> String {
-    match command {
-        Command::Capture(Control::Start | Control::Stop) => "Start or stop capture".to_owned(),
-        Command::Capture(Control::Pause | Control::Resume) => "Pause or resume capture".to_owned(),
-        Command::Sidebar(_) => "Show or hide sidebar".to_owned(),
-        Command::Palette
-        | Command::Find
-        | Command::Filter
-        | Command::ClearFilters
-        | Command::Columns
-        | Command::Copy
-        | Command::DismissNotice
-        | Command::Source
-        | Command::Import
-        | Command::Export
-        | Command::ExportTable(_)
-        | Command::NewList
-        | Command::AddToList
-        | Command::Show(_)
-        | Command::Category(_)
-        | Command::Details(_)
-        | Command::Charts(_)
-        | Command::Addresses(_)
-        | Command::Setting(_)
-        | Command::Zoom
-        | Command::TextSize(_)
-        | Command::Navigate(_)
-        | Command::SwitchAppearance
-        | Command::ChangeColorway
-        | Command::OpenFirstRun
-        | Command::CheckCaptureSetup
-        | Command::RevealTitleBar
-        | Command::Peer(_)
-        | Command::GoTo
-        | Command::GoToPage(_)
-        | Command::CopyVersion
-        | Command::CopyDebug
-        | Command::Row(_)
-        | Command::DeleteList(_)
-        | Command::Undo => self::command(command),
+pub(crate) fn shortcut(keys: Keys) -> String {
+    match (keys, keys.command()) {
+        (Keys::Capture, _) => "Start or stop capture".to_owned(),
+        (Keys::Pause, _) => "Pause or resume capture".to_owned(),
+        (Keys::Sidebar, _) => "Show or hide sidebar".to_owned(),
+        (Keys::Details, _) => "Move details".to_owned(),
+        (Keys::Charts, _) => "Show or hide charts".to_owned(),
+        (Keys::Addresses, _) => "Show or hide addresses".to_owned(),
+        (_, Some(command)) => self::command(&command),
+        (_, None) => String::new(),
     }
+}
+
+pub(crate) fn source(source: Source) -> &'static str {
+    match source {
+        Source::Default => "Uses its default key.",
+        Source::Changed => "Uses the key you set.",
+        Source::Removed => "Has no key, because you removed it.",
+    }
+}
+
+pub(crate) fn sharing(names: &[String]) -> String {
+    format!("Shares its key with {}.", names.join(", "))
+}
+
+pub(crate) fn key_name(key: &str, system: System) -> Option<&'static str> {
+    let (mac, windows) = match key {
+        "enter" => ("\u{21A9}", "Enter"),
+        "left" => ("\u{2190}", "Left"),
+        "right" => ("\u{2192}", "Right"),
+        "up" => ("\u{2191}", "Up"),
+        "down" => ("\u{2193}", "Down"),
+        "pageup" => ("\u{21DE}", "Page Up"),
+        "pagedown" => ("\u{21DF}", "Page Down"),
+        "home" => ("\u{2196}", "Home"),
+        "end" => ("\u{2198}", "End"),
+        "escape" => ("\u{238B}", "Esc"),
+        "backspace" => ("\u{232B}", "Backspace"),
+        "delete" => ("\u{2326}", "Delete"),
+        "tab" => ("\u{21E5}", "Tab"),
+        "space" => ("Space", "Space"),
+        _ => return None,
+    };
+    Some(match system {
+        System::Mac => mac,
+        System::Windows => windows,
+    })
 }
 
 pub(crate) fn field(field: Field) -> &'static str {

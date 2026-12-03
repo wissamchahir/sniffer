@@ -834,14 +834,14 @@ fn font_name(role: FontRole) -> String {
     format!("font-{word}")
 }
 
-fn hex(family: &str) -> String {
+pub(crate) fn hex(family: &str) -> String {
     family.bytes().fold(String::new(), |mut text, byte| {
         let _written = write!(text, "{byte:02x}");
         text
     })
 }
 
-fn unhex(text: &str) -> Option<String> {
+pub(crate) fn unhex(text: &str) -> Option<String> {
     let bytes = text
         .as_bytes()
         .chunks(2)

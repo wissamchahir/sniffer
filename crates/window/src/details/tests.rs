@@ -14,7 +14,8 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::details::Fact;
 use crate::engine::Engine;
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::shell::Shell;
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));

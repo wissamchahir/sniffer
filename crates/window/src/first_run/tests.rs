@@ -1,5 +1,6 @@
 use crate::engine::Engine;
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::shell::Shell;
 use crate::tests::{click, engine_keeping, is_drawn, open_first, open_on, past_first_run};
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -219,7 +220,7 @@ fn the_finish_step_lists_keys_from_the_keymap_starting_with_the_palette(app: &mu
         .expect("the capture key shows");
     assert!(palette.origin.y < start.origin.y, "the palette comes first");
     assert_eq!(
-        Keys::Palette.shown(System::CURRENT),
+        Keys::Palette.written(System::CURRENT).unwrap_or_default(),
         if cfg!(target_os = "macos") {
             "\u{21E7}\u{2318}P"
         } else {

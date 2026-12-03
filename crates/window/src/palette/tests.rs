@@ -72,7 +72,12 @@ fn key(window: &mut VisualTestContext, name: &str) {
 
 #[test]
 fn each_system_writes_a_shortcut_its_own_way() {
-    let shown = |keys: Keys| (keys.shown(System::Mac), keys.shown(System::Windows));
+    let shown = |keys: Keys| {
+        (
+            keys.written(System::Mac).unwrap_or_default(),
+            keys.written(System::Windows).unwrap_or_default(),
+        )
+    };
     assert_eq!(
         shown(Keys::Palette),
         ("\u{21E7}\u{2318}P".to_owned(), "Ctrl+Shift+P".to_owned())
@@ -665,9 +670,9 @@ fn the_view_menu_actions_change_the_layout(app: &mut TestAppContext) {
         layout(window),
         (Details::Right, Charts::Shown, Addresses::Shown)
     );
-    window.dispatch_action(super::MoveDetails);
-    window.dispatch_action(super::ToggleCharts);
-    window.dispatch_action(super::ToggleAddresses);
+    window.dispatch_action(super::Press(Keys::Details));
+    window.dispatch_action(super::Press(Keys::Charts));
+    window.dispatch_action(super::Press(Keys::Addresses));
     window.run_until_parked();
     assert_eq!(
         layout(window),
@@ -828,7 +833,10 @@ fn the_number_keys_go_to_the_pages_in_sidebar_order(app: &mut TestAppContext) {
 fn each_system_writes_the_page_keys_its_own_way() {
     let shown = |page| {
         let keys = Keys::Page(page);
-        (keys.shown(System::Mac), keys.shown(System::Windows))
+        (
+            keys.written(System::Mac).unwrap_or_default(),
+            keys.written(System::Windows).unwrap_or_default(),
+        )
     };
     assert_eq!(
         [PageNumber::One, PageNumber::Nine].map(shown),

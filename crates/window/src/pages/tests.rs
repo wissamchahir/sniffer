@@ -1,5 +1,6 @@
 use crate::engine::Engine;
-use crate::palette::{Keys, System};
+use crate::keymap::Keys;
+use crate::palette::System;
 use crate::shell::Shell;
 use crate::tests::{
     capturing, click, engine_keeping, is_drawn, label, open_on, refresh, save, search,

@@ -1,5 +1,6 @@
 use crate::engine::{Engine, Unstarted};
-use crate::palette::{ExportTableCsv, ShowPalette, ShowSettings};
+use crate::keymap::Keys;
+use crate::palette::Press;
 use crate::tests::{
     capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, open_on, refresh,
     save,
@@ -317,7 +318,7 @@ fn confirm(window: &mut VisualTestContext) {
 }
 
 fn run_command(window: &mut VisualTestContext, typed: &str) {
-    window.dispatch_action(ShowPalette);
+    window.dispatch_action(Press(Keys::Palette));
     window.run_until_parked();
     window.simulate_input(typed);
     window.run_until_parked();
@@ -515,7 +516,7 @@ fn export_table_covers_the_addresses_while_hide_addresses_is_on(app: &mut TestAp
 fn export_table_in_settings_saves_the_table_even_when_it_is_empty(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
-    window.dispatch_action(ShowSettings);
+    window.dispatch_action(Press(Keys::Settings));
     window.run_until_parked();
     click(window, "Data");
     click(window, "Export table as JSON");
@@ -529,7 +530,7 @@ fn export_table_in_settings_saves_the_table_even_when_it_is_empty(app: &mut Test
 #[gpui::test]
 fn export_table_says_why_when_sniffer_isnt_running(app: &mut TestAppContext) {
     let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
-    window.dispatch_action(ExportTableCsv);
+    window.dispatch_action(Press(Keys::ExportCsv));
     window.run_until_parked();
     assert!(is_drawn(
         window,
