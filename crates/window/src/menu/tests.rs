@@ -407,3 +407,35 @@ fn the_row_menu_shows_a_key_set_for_an_entry(app: &mut TestAppContext) {
     right_click(window, ROW);
     assert!(is_drawn(window, LABEL_KEYS));
 }
+
+#[gpui::test]
+fn a_menu_closes_when_the_window_loses_focus(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    window.update(|focused, _| focused.activate_window());
+    window.run_until_parked();
+    right_click(window, ROW);
+    assert!(is_drawn(window, "Menu Copy address"));
+    window.deactivate_window();
+    assert!(!is_drawn(window, "Menu Copy address"));
+    assert!(is_drawn(window, "Close details"), "the row stays selected");
+}
+
+#[gpui::test]
+fn a_question_stays_when_the_window_loses_focus(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    save(&shell, window, vec![listed(AWAY, "Friends")]);
+    window.update(|focused, _| focused.activate_window());
+    window.run_until_parked();
+    right_click(window, "Friends");
+    click(window, "Menu Delete list");
+    assert!(is_drawn(
+        window,
+        "Delete Friends? The 1 person on it keeps their label, note and other lists."
+    ));
+    window.deactivate_window();
+    assert!(is_drawn(
+        window,
+        "Delete Friends? The 1 person on it keeps their label, note and other lists."
+    ));
+}

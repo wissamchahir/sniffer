@@ -257,6 +257,7 @@ Outside a text field and with no menu or import open, the up and down arrows mov
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
 An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Delete question or the Hide anyway question.
+Every menu closes when the window loses focus, the picker, Filter and Columns among them, while the palette and the two questions stay open.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
 The search field narrows History as it narrows the peer table, with the history's own sightings.

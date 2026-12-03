@@ -89,6 +89,22 @@ pub(crate) enum Overlay {
     Fact(Fact, Point<Pixels>),
 }
 
+impl Overlay {
+    const fn is_menu(&self) -> bool {
+        match self {
+            Self::Row(_)
+            | Self::Picker(_)
+            | Self::Filter(_)
+            | Self::Columns
+            | Self::Heading(..)
+            | Self::Arrange(..)
+            | Self::Place(..)
+            | Self::Fact(..) => true,
+            Self::Palette(_) | Self::Delete(..) | Self::Hide(..) => false,
+        }
+    }
+}
+
 pub(crate) struct Shell {
     engine: Engine,
     system: Appearance,
@@ -154,7 +170,7 @@ impl Shell {
             .observe_window_appearance(window, Self::follow_system)
             .detach();
         context
-            .observe_window_activation(window, Self::follow_motion)
+            .observe_window_activation(window, Self::follow_activation)
             .detach();
         context
             .observe_window_bounds(window, |shell, bounds_window, shell_context| {
@@ -3508,9 +3524,12 @@ impl Shell {
         context.notify();
     }
 
-    fn follow_motion(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+    fn follow_activation(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         if window.is_window_active() {
             self.follow_system_motion(effects::motion().unwrap_or(self.motion), context);
+        } else if self.overlay.as_ref().is_some_and(Overlay::is_menu) {
+            window.focus(&self.focus, context);
+            self.close_overlay(context);
         }
     }
 
