@@ -22,6 +22,7 @@ use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
+use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::PlaceColumn;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
@@ -73,6 +74,9 @@ pub(crate) const DELETE_LIST: &str = "Delete list";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
 pub(crate) const CLOSE_MESSAGE: &str = "Close message";
+pub(crate) const NPCAP_VERSION: &str = "Npcap version";
+pub(crate) const CAPTURE_ACCESS: &str = "Capture access";
+const NPCAP_DOWNLOAD: &str = "https://npcap.com/#download";
 pub(crate) const SEARCH: &str = "Search";
 pub(crate) const SEARCH_COVERS: &str =
     "Search looks through labels, notes, lists, addresses, countries and networks.";
@@ -790,6 +794,61 @@ pub(crate) fn alert_does(kind: AlertKind) -> String {
     format!(
         "sniffer watch notifies you when {when}. This window doesn\u{2019}t raise notifications."
     )
+}
+
+pub(crate) fn npcap_version(npcap: Option<Result<Npcap, Defect>>) -> (String, String) {
+    match npcap {
+        None => (
+            "Checking".to_owned(),
+            "Sniffer is checking Npcap.".to_owned(),
+        ),
+        Some(Ok(found)) => (
+            found.version.to_string(),
+            format!(
+                "Sniffer captures with this Npcap, and it needs Npcap {} or newer.",
+                Version::MINIMUM
+            ),
+        ),
+        Some(Err(Defect::Missing)) => (
+            "Missing".to_owned(),
+            format!(
+                "Npcap is missing. Its license doesn\u{2019}t let Sniffer install it for you, so install it from {NPCAP_DOWNLOAD} and then open Sniffer again."
+            ),
+        ),
+        Some(Err(Defect::Outdated(version))) => (
+            version.to_string(),
+            format!(
+                "Npcap {version} is too old. Sniffer needs Npcap {} or newer, so install the newest Npcap from {NPCAP_DOWNLOAD} over this one.",
+                Version::MINIMUM
+            ),
+        ),
+        Some(Err(Defect::Broken)) => (
+            "Can\u{2019}t load".to_owned(),
+            format!(
+                "Npcap is installed, but Sniffer can\u{2019}t load it. Repair it with FixInstall.bat in Npcap\u{2019}s folder, or reinstall it from {NPCAP_DOWNLOAD}."
+            ),
+        ),
+    }
+}
+
+pub(crate) fn capture_access(npcap: Option<Result<Npcap, Defect>>) -> (&'static str, &'static str) {
+    match npcap {
+        Some(Ok(Npcap {
+            access: CaptureAccess::StandardUser,
+            ..
+        })) => ("Standard user", "Sniffer captures as a standard user."),
+        Some(Ok(Npcap {
+            access: CaptureAccess::Administrators,
+            ..
+        })) => (
+            "Administrators only",
+            "Npcap was installed for administrators only, so each capture start asks for administrator approval.",
+        ),
+        None | Some(Err(_)) => (
+            "Unknown",
+            "Sniffer knows who can capture once it loads Npcap.",
+        ),
+    }
 }
 
 pub(crate) fn rule_target(target: &Target, addresses: Addresses) -> String {

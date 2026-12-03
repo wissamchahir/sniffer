@@ -132,6 +132,7 @@ A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `
 The theme, the color, the row height, the layout, Show sources and Hide addresses are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 The alert switches change what `sniffer watch` raises, because the window raises no notifications.
+Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 
 ## The engine stays one crate
 

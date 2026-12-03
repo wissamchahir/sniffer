@@ -544,6 +544,7 @@ impl Shell {
             is_lookups_enabled: sniffer.is_lookups_enabled(),
             places: sniffer.columns(),
             alerts: sniffer.alert_settings(),
+            npcap: sniffer.capture().npcap,
             mirroring: sniffer.mirroring(),
             rules: sniffer.rules().unwrap_or_default(),
             shortcuts: palette::shortcuts(),

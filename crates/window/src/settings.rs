@@ -12,6 +12,7 @@ use gpui_component::input::{Input, InputState};
 use sniffer_engine::alerts::{AlertKind, AlertSettings};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::mirroring::Mirroring;
+use sniffer_engine::npcap::{Defect, Npcap};
 use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use strum::VariantArray;
 
@@ -107,6 +108,7 @@ pub(crate) struct Facts {
     pub(crate) is_lookups_enabled: bool,
     pub(crate) places: PlaceColumns,
     pub(crate) alerts: AlertSettings,
+    pub(crate) npcap: Option<Result<Npcap, Defect>>,
     pub(crate) mirroring: Mirroring,
     pub(crate) rules: Vec<Rule>,
     pub(crate) shortcuts: Vec<(String, String)>,
@@ -273,6 +275,8 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     } else {
         Mirroring::On
     };
+    let (npcap_value, npcap_text) = wording::npcap_version(facts.npcap);
+    let (access_value, access_text) = wording::capture_access(facts.npcap);
     all.extend([
         entry(
             Category::Capture,
@@ -294,6 +298,18 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::MIRRORING,
             wording::MIRRORING_DOES,
             Control::Switch(is_mirroring, Change::Mirroring(other_mirroring)),
+        ),
+        entry(
+            Category::Capture,
+            wording::NPCAP_VERSION,
+            &npcap_text,
+            Control::Value(npcap_value),
+        ),
+        entry(
+            Category::Capture,
+            wording::CAPTURE_ACCESS,
+            access_text,
+            Control::Value(access_value.to_owned()),
         ),
         entry(
             Category::Capture,

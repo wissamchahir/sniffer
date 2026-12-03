@@ -6,12 +6,14 @@ use crate::tests::{
     capturing, click, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
 };
 use crate::tokens::{Accent, Appearance};
+use crate::wording::{capture_access, npcap_version};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::Target;
+use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
-use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
+use sniffer_engine::testing::{FRIEND, Scratch, TestCapture, outdated_npcap};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -48,6 +50,8 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
             "Adapter and device",
             "Look up peers",
             "Port mirroring",
+            "Npcap version",
+            "Capture access",
             "Line target"
         ]
     );
@@ -376,4 +380,84 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
         window,
         "There are no hide rules. To add one, right-click a peer and select Hide."
     ));
+}
+
+#[gpui::test]
+fn capture_shows_the_npcap_version_and_who_can_capture(app: &mut TestAppContext) {
+    let administrators = TestCapture {
+        npcap: Some(Ok(Npcap {
+            version: Version::MINIMUM,
+            access: CaptureAccess::Administrators,
+        })),
+        ..TestCapture::opened()
+    };
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, administrators));
+    click(window, "Settings");
+    click(window, "Capture");
+    assert!(is_drawn(window, "Npcap version 1.86"));
+    assert!(is_drawn(
+        window,
+        "Sniffer captures with this Npcap, and it needs Npcap 1.86 or newer."
+    ));
+    assert!(is_drawn(window, "Capture access Administrators only"));
+    assert!(is_drawn(
+        window,
+        "Npcap was installed for administrators only, so each capture start asks for administrator approval."
+    ));
+}
+
+#[gpui::test]
+fn capture_says_how_to_fix_a_missing_npcap(app: &mut TestAppContext) {
+    let missing = TestCapture::opened().refusing(Defect::Missing);
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, missing));
+    click(window, "Settings");
+    click(window, "Capture");
+    assert!(is_drawn(window, "Npcap version Missing"));
+    assert!(is_drawn(
+        window,
+        "Npcap is missing. Its license doesn\u{2019}t let Sniffer install it for you, so install it from https://npcap.com/#download and then open Sniffer again."
+    ));
+    assert!(is_drawn(window, "Capture access Unknown"));
+}
+
+#[test]
+fn names_who_can_capture_once_npcap_loads() {
+    let standard = Npcap {
+        version: Version::MINIMUM,
+        access: CaptureAccess::StandardUser,
+    };
+    assert_eq!(
+        capture_access(Some(Ok(standard))),
+        ("Standard user", "Sniffer captures as a standard user.")
+    );
+    assert_eq!(
+        capture_access(None),
+        (
+            "Unknown",
+            "Sniffer knows who can capture once it loads Npcap."
+        )
+    );
+    assert_eq!(
+        npcap_version(None),
+        (
+            "Checking".to_owned(),
+            "Sniffer is checking Npcap.".to_owned()
+        )
+    );
+    assert_eq!(
+        npcap_version(Some(outdated_npcap())),
+        (
+            "1.85".to_owned(),
+            "Npcap 1.85 is too old. Sniffer needs Npcap 1.86 or newer, so install the newest Npcap from https://npcap.com/#download over this one.".to_owned()
+        )
+    );
+    assert_eq!(
+        npcap_version(Some(Err(Defect::Broken))),
+        (
+            "Can\u{2019}t load".to_owned(),
+            "Npcap is installed, but Sniffer can\u{2019}t load it. Repair it with FixInstall.bat in Npcap\u{2019}s folder, or reinstall it from https://npcap.com/#download.".to_owned()
+        )
+    );
 }
