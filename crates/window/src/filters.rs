@@ -102,6 +102,10 @@ impl Filters {
         }
     }
 
+    pub(crate) fn show_only(&mut self, field: Field, value: String) {
+        self.0.insert(field, BTreeSet::from([value]));
+    }
+
     pub(crate) fn clear_field(&mut self, field: Field) {
         self.0.remove(&field);
     }

@@ -13,7 +13,7 @@ use crate::pages::{self, History, Remembered};
 use crate::palette::{self, Command, Offered};
 use crate::panel;
 use crate::parts;
-use crate::peers::{self, Column, Sort, Status};
+use crate::peers::{Column, Sort, Status};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
@@ -34,12 +34,13 @@ use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
-use sniffer_engine::sightings::Sightings;
+use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
     Edit, ImportMode, ListName, NonEmptyText, PeerHistory, Pending, Policy, Problem, SavedFile,
     SettingValue,
 };
+use sniffer_engine::watch::View;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -437,13 +438,34 @@ impl Shell {
         let Some(view) = self.engine.view() else {
             return Vec::new();
         };
-        peers::rows(&view.sightings, &self.place, self.sort, view.now)
+        self.peer_rows_shown(view, &query)
             .into_iter()
             .filter_map(|index| view.sightings.rows.get(index))
-            .filter(|sighting| query.matches(sighting.address, Some(sighting), notebook))
-            .filter(|sighting| self.filters.passes(sighting, notebook))
             .map(|sighting| sighting.address)
             .collect()
+    }
+
+    fn peer_rows_shown(&self, view: &View, query: &Query) -> Vec<usize> {
+        table::rows(
+            view,
+            (&self.place, self.sort),
+            query,
+            (self.engine.notebook().ok(), &self.filters),
+        )
+    }
+
+    fn selected_text(&self, address: IpAddr, window: &Window, context: &App) -> String {
+        let Some(view) = self.engine.view() else {
+            return String::new();
+        };
+        let layout = self.layout(window);
+        self.peer_rows_shown(view, &self.query(context))
+            .into_iter()
+            .filter_map(|index| view.sightings.rows.get(index))
+            .filter(|sighting| sighting.address == address || self.is_selected(sighting.address))
+            .map(|sighting| table::text(sighting, view, (&layout, self.choices.addresses)))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn step(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -1232,17 +1254,36 @@ impl Shell {
                 color: list.color,
             }
         });
-        let is_hidden = self.engine.view().is_some_and(|view| {
+        let notebook = self.engine.notebook().ok();
+        let sighting = self.engine.view().and_then(|view| {
             view.sightings
                 .rows
                 .iter()
-                .any(|sighting| sighting.address == address && sighting.is_hidden())
+                .find(|sighting| sighting.address == address)
         });
-        [Choice::Copy, Choice::Label]
+        let is_hidden = sighting.is_some_and(Sighting::is_hidden);
+        let copy_row = (self.place.is_session() && sighting.is_some()).then_some(Choice::CopyRow);
+        let only = sighting.into_iter().flat_map(|found| {
+            [filters::Field::Country, filters::Field::Network]
+                .into_iter()
+                .filter_map(move |field| {
+                    let value = field.values(found, notebook).into_iter().next()?;
+                    Some(Choice::ShowOnly(field, value))
+                })
+        });
+        let network = sighting
+            .filter(|_| !is_hidden)
+            .and_then(|found| found.network.as_ref())
+            .map(|network| Choice::HideNetwork(network.number));
+        [Choice::Copy]
             .into_iter()
+            .chain(copy_row)
+            .chain([Choice::Label])
             .chain(lists)
             .chain([Choice::NewList])
+            .chain(only)
             .chain((!is_hidden).then_some(Choice::Hide))
+            .chain(network)
             .collect()
     }
 
@@ -1269,12 +1310,23 @@ impl Shell {
                 .update(context, |input, input_context| {
                     input.focus(window, input_context);
                 }),
+            Choice::CopyRow => {
+                let text = self.selected_text(address, window, context);
+                context.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            Choice::ShowOnly(field, value) => {
+                if !self.place.is_session() {
+                    self.place = Place::Everyone;
+                }
+                self.filters.show_only(*field, value.clone());
+            }
             Choice::Hide => {
                 if let Err(error) = self.engine.hide(Target::Address(address)) {
                     let shown = wording::address(address, self.choices.addresses);
                     self.message = Some(wording::unhidden(&shown, &error).into());
                 }
             }
+            Choice::HideNetwork(network) => self.hide(Target::Network(*network)),
         }
         context.notify();
     }
@@ -1632,15 +1684,11 @@ impl Shell {
             return saved::table(&saved, tokens, context);
         }
         table::table(
-            self.engine.view()?,
-            &Shown {
-                place: &self.place,
+            Shown {
+                rows: self.peer_rows_shown(self.engine.view()?, &query),
                 layout: self.layout(window),
                 sort: self.sort,
                 pins: self.pins,
-                query: &query,
-                notebook: self.engine.notebook().ok(),
-                filters: &self.filters,
             },
             tokens,
             context,

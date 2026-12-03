@@ -15,6 +15,7 @@ use gpui::{
     uniform_list,
 };
 use sniffer_engine::setting::PlaceColumns;
+use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::NotebookFile;
 use sniffer_engine::watch::View;
 use std::collections::BTreeSet;
@@ -226,14 +227,11 @@ pub(crate) struct Peer<'view> {
     pub(crate) sparkline: Option<Sparkline>,
 }
 
-pub(crate) struct Shown<'shell> {
-    pub(crate) place: &'shell Place,
+pub(crate) struct Shown {
+    pub(crate) rows: Vec<usize>,
     pub(crate) layout: Layout,
     pub(crate) sort: Option<Sort>,
     pub(crate) pins: Pins,
-    pub(crate) query: &'shell Query,
-    pub(crate) notebook: Option<&'shell NotebookFile>,
-    pub(crate) filters: &'shell Filters,
 }
 
 fn width(column: Column, room: f32) -> f32 {
@@ -254,33 +252,60 @@ fn width(column: Column, room: f32) -> f32 {
     }
 }
 
-pub(crate) fn table(
+pub(crate) fn rows(
     view: &View,
-    shown: &Shown<'_>,
-    tokens: Tokens,
-    context: &Context<'_, Shell>,
-) -> Option<Stateful<Div>> {
-    let rows: Vec<usize> = peers::rows(&view.sightings, shown.place, shown.sort, view.now)
+    (place, sort): (&Place, Option<Sort>),
+    query: &Query,
+    (notebook, filters): (Option<&NotebookFile>, &Filters),
+) -> Vec<usize> {
+    peers::rows(&view.sightings, place, sort, view.now)
         .into_iter()
         .filter(|index| {
             view.sightings.rows.get(*index).is_some_and(|sighting| {
-                shown
-                    .query
-                    .matches(sighting.address, Some(sighting), shown.notebook)
-                    && shown.filters.passes(sighting, shown.notebook)
+                query.matches(sighting.address, Some(sighting), notebook)
+                    && filters.passes(sighting, notebook)
             })
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn text(
+    sighting: &Sighting,
+    view: &View,
+    (layout, addresses): (&Layout, Addresses),
+) -> String {
+    let status = Status::of(sighting, &view.sightings);
+    layout
+        .left
+        .iter()
+        .chain(&layout.middle)
+        .filter(|&&(column, _)| column != Column::Traffic)
+        .map(|&(column, _)| wording::cell(&column.value(sighting, status, view.now), addresses))
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+pub(crate) fn table(
+    shown: Shown,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> Option<Stateful<Div>> {
+    let Shown {
+        rows,
+        layout: shown_layout,
+        sort,
+        pins,
+    } = shown;
     if rows.is_empty() {
         return None;
     }
-    let layout = &shown.layout;
-    let across = shown.pins.across(layout);
+    let layout = &shown_layout;
+    let across = pins.across(layout);
     let [left, middle] = [&layout.left, &layout.middle].map(|columns| {
         columns
             .iter()
             .map(|&(column, width)| {
-                heading(column, width, shown.sort, tokens, context).into_any_element()
+                heading(column, width, sort, tokens, context).into_any_element()
             })
             .collect::<Vec<_>>()
     });
@@ -319,7 +344,7 @@ pub(crate) fn table(
             .overflow_hidden()
             .child(header)
             .child(list)
-            .children(thumb(layout, across, shown.pins, tokens, context))
+            .children(thumb(layout, across, pins, tokens, context))
             .when(!layout.left.is_empty(), |pinned| {
                 pinned.child(
                     div()
@@ -331,7 +356,7 @@ pub(crate) fn table(
                         .bg(tokens.rule),
                 )
             })
-            .child(divider(layout, shown.pins, tokens, context))
+            .child(divider(layout, pins, tokens, context))
             .on_scroll(
                 context.listener(|shell, event: &ScrollEvent, window, shell_context| {
                     shell.scroll_across(event, window, shell_context);

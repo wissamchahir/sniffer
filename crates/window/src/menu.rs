@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::filters::Field;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
@@ -6,6 +7,7 @@ use gpui::{
     AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful, Svg,
     anchored, deferred, div, prelude::*, px,
 };
+use sniffer_engine::location::AsNumber;
 use sniffer_engine::storage::ListColor;
 use std::net::IpAddr;
 
@@ -17,6 +19,7 @@ const MENU_WIDTH: f32 = 240.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     Copy,
+    CopyRow,
     Label,
     List {
         name: String,
@@ -24,7 +27,9 @@ pub(crate) enum Choice {
         is_on: bool,
     },
     NewList,
+    ShowOnly(Field, String),
     Hide,
+    HideNetwork(AsNumber),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,7 +55,13 @@ pub(crate) fn layer(
                         .debug_selector(|| selector),
                 )
             }
-            Choice::Copy | Choice::Label | Choice::NewList | Choice::Hide => None,
+            Choice::Copy
+            | Choice::CopyRow
+            | Choice::Label
+            | Choice::NewList
+            | Choice::ShowOnly(..)
+            | Choice::Hide
+            | Choice::HideNetwork(_) => None,
         };
         marked_entry(text, mark, order, tokens).on_click(context.listener(
             move |shell, _, window, shell_context| {

@@ -96,6 +96,8 @@ A list's table shows Also in instead of Lists, and only while someone in the lis
 A Saved table leaves out Note below 1,100 pixels of room, City below 900 and Network below 700, the prototype's widths.
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
+For a peer in the open capture, the menu also shows only its country or only its network, which sets that filter to that one value, and hides its network through `Sniffer::hide` with `Target::Network`.
+In a Session view, Copy row copies the shown cells of each selected row in the table's order, one row a line with a tab between cells.
 Hide adds a hide rule for the address through `Sniffer::hide` with no confirmation, so an address in a Game server network stays shown and the window says how to hide it.
 A Session view's header holds Filter, which filters the rows by country, network, IP type, IP version, port, list and seen before, in `crates/window/src/filters.rs`.
 Each field lists the values the view's peers have, with how many peers have each, before search and the other filters.

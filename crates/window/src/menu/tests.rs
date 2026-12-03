@@ -2,6 +2,8 @@ use crate::tests::{
     capturing, click, engine, engine_keeping, hearing, is_drawn, label, listed, refresh, save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use sniffer_engine::hiding::Target;
+use sniffer_engine::location::AsNumber;
 use sniffer_engine::storage::{Edit, ListColor, ListName};
 use sniffer_engine::testing::Scratch;
 use std::collections::BTreeSet;
@@ -12,6 +14,8 @@ use crate::shell::Shell;
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const AWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
+const QUAD: &str = "Address of 9.9.9.9: 9.9.9.9";
+const DOCUMENTATION: &str = "Address of 203.0.113.9: 203.0.113.9";
 
 fn right_click(window: &mut VisualTestContext, text: &'static str) {
     let middle = window
@@ -42,16 +46,23 @@ fn a_session_row_menu_offers_each_action(app: &mut TestAppContext) {
     right_click(window, ROW);
     for entry in [
         "Menu Copy address",
+        "Menu Copy row",
         "Menu Label",
         "Menu Add to Friends",
         "Menu Add to a new list",
-        "Menu Hide",
+        "Menu Show only this country",
+        "Menu Show only this network",
+        "Menu Hide this address",
+        "Menu Hide this network",
     ] {
         assert!(is_drawn(window, entry), "{entry} is drawn");
     }
     window.simulate_keystrokes("escape");
     window.run_until_parked();
-    assert!(!is_drawn(window, "Menu Hide"), "escape closes the menu");
+    assert!(
+        !is_drawn(window, "Menu Hide this address"),
+        "escape closes the menu"
+    );
     assert!(is_drawn(window, "Close details"), "the row stays selected");
 }
 
@@ -123,19 +134,22 @@ fn hide_in_the_menu_moves_the_peer_to_hidden(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
     assert!(is_drawn(window, "Everyone 1"));
     right_click(window, ROW);
-    click(window, "Menu Hide");
+    click(window, "Menu Hide this address");
     assert!(is_drawn(window, "Everyone 0"));
     assert!(is_drawn(window, "Hidden 1"));
     click(window, "Hidden 1");
     right_click(window, ROW);
-    assert!(!is_drawn(window, "Menu Hide"), "a hidden peer has no Hide");
+    assert!(
+        !is_drawn(window, "Menu Hide this address"),
+        "a hidden peer has no Hide"
+    );
 }
 
 #[gpui::test]
 fn hide_without_a_notebook_says_why(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     right_click(window, ROW);
-    click(window, "Menu Hide");
+    click(window, "Menu Hide this address");
     assert!(is_drawn(
         window,
         "Sniffer didn't hide 8.8.8.8. Sniffer can't find its folders, so it can't open your notebook."
@@ -159,4 +173,99 @@ fn a_saved_person_has_the_same_menu(app: &mut TestAppContext) {
         lists_of(&shell, window, AWAY),
         BTreeSet::from(["Crew".to_owned()])
     );
+}
+
+#[gpui::test]
+fn show_only_this_country_filters_the_table_to_the_country_of_the_row(app: &mut TestAppContext) {
+    let documentation = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER, documentation])), 2);
+    right_click(window, ROW);
+    click(window, "Menu Show only this country");
+    assert!(is_drawn(window, ROW));
+    assert!(!is_drawn(window, DOCUMENTATION));
+}
+
+#[gpui::test]
+fn show_only_this_network_filters_the_table_to_the_network_of_the_row(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER, AWAY])), 2);
+    assert!(is_drawn(window, QUAD));
+    right_click(window, QUAD);
+    click(window, "Menu Show only this network");
+    assert!(is_drawn(window, QUAD));
+    assert!(!is_drawn(window, ROW));
+}
+
+#[gpui::test]
+fn hide_this_network_adds_a_network_rule_and_moves_the_peer_to_hidden(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    click(window, "Menu Hide this network");
+    assert!(is_drawn(window, "Hidden 1"));
+    let rules = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .rules()
+            .expect("the rules read")
+    });
+    assert_eq!(
+        rules
+            .into_iter()
+            .map(|rule| rule.target)
+            .collect::<Vec<_>>(),
+        vec![Target::Network(AsNumber(15_169))]
+    );
+    click(window, "Hidden 1");
+    right_click(window, ROW);
+    assert!(!is_drawn(window, "Menu Hide this network"));
+    assert!(!is_drawn(window, "Menu Hide this address"));
+}
+
+#[gpui::test]
+fn copy_row_copies_the_cells_of_each_selected_row_in_table_order(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER, AWAY])), 2);
+    right_click(window, ROW);
+    click(window, "Menu Copy row");
+    let copied = window
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("a row is copied");
+    assert_eq!(copied, "8.8.8.8\t\tUnited States\tGoogle LLC\t0\t0\t");
+    let middle = window
+        .debug_bounds(QUAD)
+        .expect("the row is drawn")
+        .center();
+    let secondary = window.update(|_, application| Modifiers::secondary_key(application));
+    window.simulate_click(middle, secondary);
+    window.run_until_parked();
+    right_click(window, QUAD);
+    click(window, "Menu Copy row");
+    let both = window
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("rows are copied");
+    let lines: Vec<&str> = both.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().any(|line| line.starts_with("8.8.8.8\t")));
+    assert!(lines.iter().any(|line| line.starts_with("9.9.9.9\t")));
+}
+
+#[gpui::test]
+fn copy_row_covers_the_address_while_hide_addresses_is_on(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, "Settings");
+    click(window, "Table");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let row: &'static str = format!("Address of 8.8.8.8: {covered}").leak();
+    right_click(window, row);
+    click(window, "Menu Copy row");
+    let copied = window
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("a row is copied");
+    assert!(copied.starts_with(&format!("{covered}\t")));
+    assert!(!copied.contains("8.8.8.8"));
 }
