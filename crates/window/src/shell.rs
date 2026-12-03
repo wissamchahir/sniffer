@@ -21,14 +21,14 @@ use crate::selection::{Click, Selection};
 use crate::settings::{self, Category, Change, Facts};
 use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
-use crate::table::{self, Layout, Peer, Pins, Shown};
+use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
 use crate::tokens::{self, Appearance, Inks, Tokens};
 use crate::transfer::{self, Import, Preview};
 use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
-    KeyDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, Point, Render, ScrollEvent,
-    SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    Render, ScrollEvent, SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sniffer_engine::devices::Neighbourhood;
@@ -1507,6 +1507,19 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn start_width(
+        &mut self,
+        (column, x): (Column, f32),
+        window: &Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let room = self.table_room(f32::from(window.viewport_size().width));
+        let from_width = self.choices.widths.of(column, room);
+        self.pins
+            .start_width(column, x - self.table_left(), from_width);
+        context.notify();
+    }
+
     pub(crate) fn drag_table(
         &mut self,
         event: &MouseMoveEvent,
@@ -1515,8 +1528,29 @@ impl Shell {
     ) {
         let layout = self.layout(window);
         let at = f32::from(event.position.x) - self.table_left();
-        if self.pins.drag(event, at, &layout) {
+        let before = self.pins.drag;
+        if self
+            .pins
+            .drag(event, at, (&layout, &mut self.choices.widths))
+        {
+            if self.pins.drag.is_none() {
+                self.finish_drag(before, context);
+            }
             context.notify();
+        }
+    }
+
+    fn end_drag(&mut self, context: &mut Context<'_, Self>) {
+        let ended = self.pins.drag.take();
+        self.finish_drag(ended, context);
+        context.notify();
+    }
+
+    fn finish_drag(&self, ended: Option<Drag>, context: &Context<'_, Self>) {
+        if let Some(Drag::Width { column, .. }) = ended
+            && let Some(value) = self.choices.widths.saved(column)
+        {
+            self.submit(Edit::from(value), context);
         }
     }
 
@@ -1561,7 +1595,10 @@ impl Shell {
     fn layout(&self, window: &Window) -> Layout {
         let room = self.table_room(f32::from(window.viewport_size().width));
         Layout::of(
-            (self.engine.places(), &self.choices.hidden),
+            Column::shown(self.engine.places(), &self.choices.hidden)
+                .into_iter()
+                .map(|column| (column, self.choices.widths.of(column, room)))
+                .collect(),
             self.pins.pinned,
             (room, self.has_details_beside()),
             self.choices.rows.height(),
@@ -2201,6 +2238,12 @@ impl Render for Shell {
                     shell.drag_table(event, event_window, shell_context);
                 },
             ))
+            .on_mouse_up(
+                MouseButton::Left,
+                context.listener(|shell, _: &MouseUpEvent, _, shell_context| {
+                    shell.end_drag(shell_context);
+                }),
+            )
             .child(bar::bar(
                 &self.engine,
                 (!is_settings).then_some(self.choices.sidebar),

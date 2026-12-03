@@ -1,5 +1,5 @@
 use super::{
-    Addresses, Charts, Choice as _, Choices, Details, Rows, Sidebar, SourceLines, Theme,
+    Addresses, Charts, Choice as _, Choices, Details, Rows, Sidebar, SourceLines, Theme, Widths,
     column_saved, hidden_at_first,
 };
 use crate::peers::Column;
@@ -7,6 +7,8 @@ use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
+
+const ROOM: f32 = 1_200.0;
 
 fn saved(pairs: &[(&str, &str)]) -> BTreeMap<WindowWord, WindowWord> {
     pairs
@@ -32,6 +34,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         sources: SourceLines::Hidden,
         addresses: Addresses::Shown,
         hidden: hidden_at_first(),
+        widths: Widths::default(),
     };
     assert_eq!(Choices::read(&BTreeMap::new()), first);
     assert_eq!(Choices::default(), first);
@@ -111,4 +114,24 @@ fn reads_each_hidden_column_with_the_first_defaults_and_saves_a_column_as_hidden
         (name.text(), value.text()),
         ("column-received-rate", "hidden")
     );
+}
+
+#[test]
+fn reads_each_saved_width_within_48_and_600_pixels_and_the_default_for_the_rest() {
+    let widths = Choices::read(&saved(&[
+        ("column-width-label", "200"),
+        ("column-width-note", "9999"),
+        ("column-width-city", "wide"),
+    ]))
+    .widths;
+    assert!((widths.of(Column::Label, ROOM) - 200.0).abs() < 0.5);
+    assert!((widths.of(Column::Note, ROOM) - 600.0).abs() < 0.5);
+    assert!((widths.of(Column::City, ROOM) - 100.0).abs() < 0.5);
+    let mut changed = widths;
+    changed.set(Column::Sent, 12.4);
+    let Some(SettingValue::Window { name, value }) = changed.saved(Column::Sent) else {
+        panic!("a window choice");
+    };
+    assert_eq!((name.text(), value.text()), ("column-width-sent", "48"));
+    assert_eq!(changed.saved(Column::Received), None);
 }

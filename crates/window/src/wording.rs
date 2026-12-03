@@ -701,6 +701,10 @@ pub(crate) fn pinned(count: usize) -> String {
     }
 }
 
+pub(crate) fn resize(column: Column) -> String {
+    format!("Resize {}", heading(column))
+}
+
 pub(crate) fn sort_by(column: Column) -> String {
     format!("Sort by {}", heading(column))
 }

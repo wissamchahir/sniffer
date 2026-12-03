@@ -1,5 +1,8 @@
+use crate::choices::Choices;
 use crate::engine::Engine;
+use crate::peers::Column;
 use crate::shell::Shell;
+use crate::tests::{capturing, engine_keeping, hearing, refresh};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px,
@@ -8,7 +11,9 @@ use gpui_component::Root;
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::session::{Numbers, Owner};
-use sniffer_engine::testing::{NOW, Opening, ScriptedOwners, TestCapture, TestEngine, wi_fi};
+use sniffer_engine::testing::{
+    NOW, Opening, Scratch, ScriptedOwners, TestCapture, TestEngine, wi_fi,
+};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
@@ -376,4 +381,54 @@ fn the_details_beside_the_table_hide_seen_before_and_last_packet_when_they_crowd
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     assert!(is_drawn(window, "heading Seen before"));
+}
+
+fn drag_by(window: &mut VisualTestContext, handle: &'static str, by: f32) {
+    let start = window
+        .debug_bounds(handle)
+        .unwrap_or_else(|| panic!("{handle} is drawn"))
+        .center();
+    let end = point(px(f32::from(start.x) + by), start.y);
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
+fn wide(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .size
+            .width,
+    )
+}
+
+#[gpui::test]
+fn dragging_a_heading_edge_resizes_its_column_between_48_and_600_pixels_and_keeps_the_width(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[IpAddr::V4(PLAYER)])),
+        1,
+    );
+    assert!((wide(window, "heading Label") - 156.0).abs() < 0.5);
+    drag_by(window, "edge Label", 100.0);
+    assert!((wide(window, "heading Label") - 256.0).abs() < 0.5);
+    assert!(is_drawn(window, "heading Label"), "a resize doesn't sort");
+    refresh(&shell, window);
+    let saved = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+    });
+    assert!((Choices::read(&saved).widths.of(Column::Label, 1_200.0) - 256.0).abs() < 0.5);
+    drag_by(window, "edge Label", -250.0);
+    assert!((wide(window, "heading Label") - 48.0).abs() < 0.5);
+    drag_by(window, "edge Label", 700.0);
+    assert!((wide(window, "heading Label") - 600.0).abs() < 0.5);
 }

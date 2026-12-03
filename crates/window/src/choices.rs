@@ -1,4 +1,5 @@
 use crate::peers::Column;
+use crate::table;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
@@ -9,6 +10,8 @@ use strum::VariantArray;
 mod tests;
 
 const HIDDEN: &str = "hidden";
+const NARROWEST: f32 = 48.0;
+const WIDEST: f32 = 600.0;
 const SHOWN: &str = "shown";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
@@ -253,6 +256,7 @@ pub(crate) struct Choices {
     pub(crate) sources: SourceLines,
     pub(crate) addresses: Addresses,
     pub(crate) hidden: BTreeSet<Column>,
+    pub(crate) widths: Widths,
 }
 
 impl Choices {
@@ -280,6 +284,7 @@ impl Choices {
             sources: SourceLines::read(saved),
             addresses: Addresses::read(saved),
             hidden,
+            widths: Widths::read(saved),
         }
     }
 }
@@ -288,6 +293,57 @@ impl Default for Choices {
     fn default() -> Self {
         Self::read(&BTreeMap::new())
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Widths(BTreeMap<Column, u16>);
+
+impl Widths {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        Self(
+            Column::VARIANTS
+                .iter()
+                .filter_map(|&column| {
+                    let name = width_name(column);
+                    let (_, value) = saved.iter().find(|(found, _)| found.text() == name)?;
+                    let width = value.text().parse::<u16>().ok()?;
+                    Some((column, whole(f32::from(width))))
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn of(&self, column: Column, room: f32) -> f32 {
+        self.0
+            .get(&column)
+            .map_or_else(|| table::width(column, room), |&width| f32::from(width))
+    }
+
+    pub(crate) fn set(&mut self, column: Column, width: f32) {
+        self.0.insert(column, whole(width));
+    }
+
+    pub(crate) fn saved(&self, column: Column) -> Option<SettingValue> {
+        let width = self.0.get(&column)?;
+        Some(SettingValue::Window {
+            name: WindowWord::parse(&width_name(column))?,
+            value: WindowWord::parse(&width.to_string())?,
+        })
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the width is clamped to 48 through 600 pixels first, which a u16 holds exactly"
+)]
+fn whole(width: f32) -> u16 {
+    width.clamp(NARROWEST, WIDEST).round() as u16
+}
+
+fn width_name(column: Column) -> String {
+    format!("column-width-{}", column.word())
 }
 
 pub(crate) fn hidden_at_first() -> BTreeSet<Column> {

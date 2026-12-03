@@ -1,4 +1,5 @@
 use crate::choices::Addresses;
+use crate::choices::Widths;
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
 use crate::peers::{self, Column, Sort, Status};
@@ -14,11 +15,9 @@ use gpui::{
     MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, Window, canvas, div, prelude::*, px,
     uniform_list,
 };
-use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::NotebookFile;
 use sniffer_engine::watch::View;
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::ops::Range;
 
@@ -33,6 +32,7 @@ const FREE_ROOM: f32 = 240.0;
 const EDGE: f32 = 4.0;
 const PULL_REACH: f32 = 12.0;
 const DIVIDER_HIT: f32 = 11.0;
+const EDGE_HIT: f32 = 7.0;
 const DIVIDER_HANDLE: f32 = 20.0;
 const THUMB_TRACK: f32 = 12.0;
 const THUMB_HEIGHT: f32 = 5.0;
@@ -43,8 +43,18 @@ const STRIP_BOTTOM: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Drag {
-    Divider { pull: f32 },
-    Thumb { from_x: f32, from_across: f32 },
+    Divider {
+        pull: f32,
+    },
+    Thumb {
+        from_x: f32,
+        from_across: f32,
+    },
+    Width {
+        column: Column,
+        from_x: f32,
+        from_width: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +87,14 @@ impl Pins {
         });
     }
 
+    pub(crate) fn start_width(&mut self, column: Column, x: f32, from_width: f32) {
+        self.drag = Some(Drag::Width {
+            column,
+            from_x: x,
+            from_width,
+        });
+    }
+
     pub(crate) fn across(&self, layout: &Layout) -> f32 {
         self.across.clamp(0.0, layout.most())
     }
@@ -91,7 +109,12 @@ impl Pins {
         true
     }
 
-    pub(crate) fn drag(&mut self, event: &MouseMoveEvent, at: f32, layout: &Layout) -> bool {
+    pub(crate) fn drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        at: f32,
+        (layout, widths): (&Layout, &mut Widths),
+    ) -> bool {
         let Some(drag) = self.drag else {
             return false;
         };
@@ -122,6 +145,11 @@ impl Pins {
                 let moved = (at - from_x) * most / (room - length).max(1.0);
                 self.across = (from_across + moved).clamp(0.0, most);
             }
+            Drag::Width {
+                column,
+                from_x,
+                from_width,
+            } => widths.set(column, from_width + at - from_x),
         }
         true
     }
@@ -138,18 +166,16 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn of(
-        (places, hidden): (PlaceColumns, &BTreeSet<Column>),
+        mut middle: Vec<(Column, f32)>,
         pinned: usize,
         (room, has_details): (f32, bool),
         row_height: f32,
     ) -> Self {
-        let shown = Column::shown(places, hidden);
-        let has_strip = room < STRIP_ROOM && shown.contains(&Column::Traffic);
-        let mut middle: Vec<(Column, f32)> = shown
-            .into_iter()
-            .filter(|column| !(has_strip && *column == Column::Traffic))
-            .map(|column| (column, width(column, room)))
-            .collect();
+        let has_strip =
+            room < STRIP_ROOM && middle.iter().any(|(column, _)| *column == Column::Traffic);
+        if has_strip {
+            middle.retain(|(column, _)| *column != Column::Traffic);
+        }
         if has_details {
             for dropped in [Column::SeenBefore, Column::LastPacket] {
                 let over = EDGE + wide(&middle) - room;
@@ -234,7 +260,7 @@ pub(crate) struct Shown {
     pub(crate) pins: Pins,
 }
 
-fn width(column: Column, room: f32) -> f32 {
+pub(crate) fn width(column: Column, room: f32) -> f32 {
     match column {
         Column::Traffic if room < NARROW_TRAFFIC_ROOM => {
             tokens::SPARKLINE_NARROW + 2.0 * CELL_INSET
@@ -400,7 +426,7 @@ fn divider(
 ) -> Stateful<Div> {
     let pull = match pins.drag {
         Some(Drag::Divider { pull }) => Some(pull),
-        Some(Drag::Thumb { .. }) | None => None,
+        Some(Drag::Thumb { .. } | Drag::Width { .. }) | None => None,
     };
     let x = layout.edge() + pull.unwrap_or(0.0);
     let color = if pull.is_some() {
@@ -519,7 +545,31 @@ fn heading(
     let selector = format!("heading {text}");
     let id = ElementId::Name(format!("heading {}", wording::heading(column)).into());
     let is_sortable = column.is_sortable();
+    let edge = div()
+        .id(ElementId::Name(
+            format!("edge {}", wording::heading(column)).into(),
+        ))
+        .debug_selector(|| format!("edge {}", wording::heading(column)))
+        .role(Role::Splitter)
+        .aria_label(wording::resize(column))
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(EDGE_HIT))
+        .h_full()
+        .cursor_col_resize()
+        .hover(move |style| style.bg(tokens.muted))
+        .on_mouse_down(
+            MouseButton::Left,
+            context.listener(
+                move |shell, event: &MouseDownEvent, window, shell_context| {
+                    shell_context.stop_propagation();
+                    shell.start_width((column, f32::from(event.position.x)), window, shell_context);
+                },
+            ),
+        );
     cell(column, width)
+        .relative()
         .id(id)
         .debug_selector(|| selector)
         .when(is_sortable, |sortable| {
@@ -534,6 +584,7 @@ fn heading(
         })
         .when(order.is_some(), |sorted| sorted.text_color(tokens.text))
         .child(text)
+        .child(edge)
         .on_mouse_down(
             MouseButton::Right,
             context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {

@@ -57,6 +57,7 @@ Columns in the header opens the chooser in `crates/window/src/columns.rs`, which
 IP type, Received, Sent and Note start hidden, as in the prototype, and Reset returns every column to that start, unpins them and clears the sort.
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
+Dragging the right edge of a heading resizes its column between 48 and 600 pixels, the prototype's bounds, and the width is a window choice that stays after a restart.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
 Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
