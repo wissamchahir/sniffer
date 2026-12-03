@@ -337,6 +337,30 @@ fn searching_settings_shows_matches_from_every_category_or_says_none_match(
 }
 
 #[gpui::test]
+fn a_search_result_names_its_page_and_opens_it_with_the_setting_highlighted(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    type_into(window, "Field Search settings", "whois");
+    assert!(is_drawn(window, "Place Look up peers Capture"));
+    click(window, "Setting Look up peers");
+    assert!(is_drawn(window, "Title Capture"));
+    assert!(is_drawn(window, "Highlighted Look up peers"));
+    assert!(!is_drawn(window, "Place Look up peers Capture"));
+    assert!(!is_drawn(window, "Highlighted Port mirroring"));
+    type_into(window, "Field Search settings", "night");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Appearance"));
+    assert!(is_drawn(window, "Highlighted Theme"));
+    click(window, "Layout");
+    click(window, "Appearance");
+    assert!(!is_drawn(window, "Highlighted Theme"));
+}
+
+#[gpui::test]
 fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));

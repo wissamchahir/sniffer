@@ -18,7 +18,7 @@ use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
-use crate::settings::{self, Category, Change, Facts};
+use crate::settings::{self, Category, Change, Facts, Key, Spot};
 use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
@@ -81,7 +81,7 @@ pub(crate) struct Shell {
     choices: Choices,
     place: Place,
     before_settings: Place,
-    category: Category,
+    spot: Spot,
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
     command_search: Entity<InputState>,
@@ -190,10 +190,13 @@ impl Shell {
         let settings_search = context
             .new(|input| InputState::new(window, input).placeholder(wording::SEARCH_SETTINGS));
         context
-            .subscribe(
+            .subscribe_in(
                 &settings_search,
-                |_, _, event: &InputEvent, shell_context| {
-                    if matches!(event, InputEvent::Change) {
+                window,
+                |shell, _, event: &InputEvent, event_window, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        shell.open_first_setting(event_window, shell_context);
+                    } else if matches!(event, InputEvent::Change) {
                         shell_context.notify();
                     }
                 },
@@ -256,7 +259,7 @@ impl Shell {
             choices,
             place: Place::Everyone,
             before_settings: Place::Everyone,
-            category: Category::default(),
+            spot: Spot::default(),
             settings_search,
             line_target,
             command_search,
@@ -806,12 +809,35 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.category = category;
+        self.spot = Spot {
+            category,
+            highlighted: None,
+        };
         self.settings_search
             .update(context, |input, input_context| {
                 input.set_value("", window, input_context);
             });
         context.notify();
+    }
+
+    pub(crate) fn open_setting(
+        &mut self,
+        key: Key,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.choose_category(key.category(), window, context);
+        self.spot.highlighted = Some(key);
+    }
+
+    fn open_first_setting(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let query = self.settings_search.read(context).value().to_string();
+        let first = settings::found(settings::entries(&self.facts()), self.spot.category, &query)
+            .first()
+            .map(|entry| entry.key);
+        if let Some(key) = first {
+            self.open_setting(key, window, context);
+        }
     }
 
     fn facts(&self) -> Facts {
@@ -2377,7 +2403,7 @@ impl Render for Shell {
         let facts = self.facts();
         let query = self.settings_search.read(context).value().to_string();
         let settings_shown = settings::Shown {
-            category: self.category,
+            spot: self.spot,
             query: &query,
             facts: &facts,
             line_target: &self.line_target,

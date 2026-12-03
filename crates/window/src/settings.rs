@@ -60,6 +60,12 @@ impl Category {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spot {
+    pub(crate) category: Category,
+    pub(crate) highlighted: Option<Key>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
     Theme,
@@ -166,7 +172,7 @@ pub(crate) struct Facts {
 }
 
 pub(crate) struct Shown<'shell> {
-    pub(crate) category: Category,
+    pub(crate) spot: Spot,
     pub(crate) query: &'shell str,
     pub(crate) facts: &'shell Facts,
     pub(crate) line_target: &'shell Entity<InputState>,
@@ -465,7 +471,7 @@ pub(crate) fn sidebar(
         .iter()
         .zip(0_u64..)
         .map(|(&category, order)| {
-            let is_on = !is_searching && category == shown.category;
+            let is_on = !is_searching && category == shown.spot.category;
             item(
                 ElementId::NamedInteger("category".into(), order),
                 wording::category(category),
@@ -542,7 +548,7 @@ fn item(
 
 pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
     let is_searching = !shown.query.trim().is_empty();
-    let rows = found(entries(shown.facts), shown.category, shown.query);
+    let rows = found(entries(shown.facts), shown.spot.category, shown.query);
     let nothing = match (rows.is_empty(), is_searching) {
         (false, _) => None,
         (true, true) => Some(wording::NO_SETTINGS_MATCH),
@@ -551,7 +557,7 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
     let title = if is_searching {
         wording::SEARCH_RESULTS
     } else {
-        wording::category(shown.category)
+        wording::category(shown.spot.category)
     };
     div()
         .flex()
@@ -585,11 +591,9 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(title),
                         )
-                        .children(
-                            rows.iter()
-                                .zip(0_u64..)
-                                .map(|(entry, order)| row(entry, order, shown, tokens, context)),
-                        )
+                        .children(rows.iter().zip(0_u64..).map(|(entry, order)| {
+                            row(entry, order, (shown, is_searching), tokens, context)
+                        }))
                         .children(nothing.map(|text| {
                             div()
                                 .debug_selector(|| text.to_owned())
@@ -603,12 +607,36 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
 fn row(
     entry: &Entry,
     order: u64,
-    shown: &Shown<'_>,
+    (shown, is_searching): (&Shown<'_>, bool),
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> Div {
     let name_selector = format!("Setting {}", entry.name);
     let control = control(entry, order, shown, tokens, context);
+    let key = entry.key;
+    let is_highlighted = !is_searching && shown.spot.highlighted == Some(key);
+    let place = wording::category(key.category());
+    let place_selector = format!("Place {} {place}", entry.name);
+    let words = div()
+        .id(ElementId::NamedInteger("setting-words".into(), order))
+        .flex_1()
+        .min_w_0()
+        .when(is_searching, |linked| {
+            linked
+                .role(Role::Link)
+                .aria_label(format!("{place} {}", entry.name))
+                .cursor_pointer()
+                .on_click(context.listener(move |shell, _, window, shell_context| {
+                    shell.open_setting(key, window, shell_context);
+                }))
+                .child(
+                    div()
+                        .debug_selector(|| place_selector)
+                        .text_size(px(TEXT_SIZE))
+                        .text_color(tokens.muted)
+                        .child(place),
+                )
+        });
     div()
         .flex()
         .flex_none()
@@ -618,20 +646,22 @@ fn row(
         .py(px(tokens::GAP))
         .border_b_1()
         .border_color(tokens.rule)
+        .when(is_highlighted, |row| {
+            row.bg(tokens.selected)
+                .debug_selector(|| format!("Highlighted {}", entry.name))
+        })
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
+            words
                 .child(
                     div()
                         .debug_selector(|| name_selector)
                         .font_weight(FontWeight::MEDIUM)
                         .child(entry.name.clone()),
                 )
-                .when(!entry.text.is_empty(), |words| {
+                .when(!entry.text.is_empty(), |described| {
                     let text = entry.text.clone();
                     let selector = text.to_string();
-                    words.child(
+                    described.child(
                         div()
                             .debug_selector(|| selector)
                             .text_size(px(TEXT_SIZE))

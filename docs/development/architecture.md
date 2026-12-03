@@ -170,6 +170,7 @@ It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
 A search looks through each category's name and each setting's name, description and synonyms, and every word must match.
 Each setting is a `settings::Key`, and `wording::synonyms` gives each key the words a search matches but never shows, such as night for Theme.
+Each result names its category above its name, and choosing it, or pressing Enter for the first result, opens that category with the setting highlighted until another category opens.
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
