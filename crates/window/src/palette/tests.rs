@@ -13,6 +13,7 @@ use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::storage::{Edit, ListName};
 use sniffer_engine::testing::{Scratch, TestCapture};
+use std::env::consts;
 use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
@@ -138,10 +139,13 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
             Command::CheckCaptureSetup
         ]
     );
-    assert_eq!(commands(&offered(false), Scope::Everything, "copy"), []);
+    assert_eq!(
+        commands(&offered(false), Scope::Everything, "copy"),
+        [Command::CopyVersion, Command::CopyDebug]
+    );
     assert_eq!(
         commands(&offered(true), Scope::Everything, "COPY"),
-        [Command::Copy]
+        [Command::Copy, Command::CopyVersion, Command::CopyDebug]
     );
     assert_eq!(
         commands(&offered(false), Scope::Everything, "show friends"),
@@ -811,4 +815,64 @@ fn each_system_writes_the_page_keys_its_own_way() {
             ("\u{2318}9".to_owned(), "Ctrl+9".to_owned()),
         ]
     );
+}
+
+fn copied(window: &VisualTestContext) -> String {
+    window
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default()
+}
+
+#[gpui::test]
+fn copy_version_info_copies_the_version_and_the_system(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    window.simulate_input("copy version info");
+    window.run_until_parked();
+    key(window, "enter");
+    let system = if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Windows"
+    };
+    assert_eq!(
+        copied(window),
+        format!(
+            "Sniffer {} on {system} {}",
+            env!("CARGO_PKG_VERSION"),
+            consts::ARCH
+        )
+    );
+}
+
+#[gpui::test]
+fn copy_debug_info_counts_peers_but_never_holds_an_address(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
+    save(
+        &shell,
+        window,
+        vec![label(GOOGLE, "Alice"), label(CLOUDFLARE, "Bob")],
+    );
+    press(window, Keys::Palette);
+    window.simulate_input("copy debug info");
+    window.run_until_parked();
+    key(window, "enter");
+    let info = copied(window);
+    let lines: Vec<&str> = info.lines().skip(1).collect();
+    assert_eq!(
+        lines,
+        [
+            "Npcap: 1.86",
+            "Capture: Capturing",
+            "Peers: 2",
+            "Lists: 0",
+            "Saved people: 2",
+            "Hide addresses: Off"
+        ]
+    );
+    for address in [GOOGLE, QUAD, CLOUDFLARE] {
+        assert!(!info.contains(&address.to_string()));
+    }
 }

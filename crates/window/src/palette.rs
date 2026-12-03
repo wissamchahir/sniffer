@@ -173,6 +173,8 @@ pub(crate) enum Command {
     Peer(Person),
     GoTo,
     GoToPage(PageNumber),
+    CopyVersion,
+    CopyDebug,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::VariantArray)]
@@ -403,7 +405,9 @@ impl Command {
             | Self::CheckCaptureSetup
             | Self::RevealTitleBar
             | Self::GoTo
-            | Self::GoToPage(_) => Group::Commands,
+            | Self::GoToPage(_)
+            | Self::CopyVersion
+            | Self::CopyDebug => Group::Commands,
         }
     }
 
@@ -460,7 +464,9 @@ impl Command {
             | Self::ChangeColorway
             | Self::OpenFirstRun
             | Self::CheckCaptureSetup
-            | Self::Peer(_) => None,
+            | Self::Peer(_)
+            | Self::CopyVersion
+            | Self::CopyDebug => None,
         }
     }
 }
@@ -769,6 +775,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
         .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
+        .chain([Command::CopyVersion, Command::CopyDebug])
         .chain(people.filter(|_| !query.trim().is_empty()));
     ranked(listed, query)
 }

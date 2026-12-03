@@ -845,6 +845,21 @@ impl Shell {
         match command {
             Command::Palette => self.open_palette(Scope::Everything, window, context),
             Command::GoTo => self.ask(palette::Shown::Commands(Scope::GoTo), window, context),
+            Command::CopyVersion => {
+                context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
+            }
+            Command::CopyDebug => {
+                let saved = self
+                    .engine
+                    .notebook()
+                    .map_or(0, |notebook| saved::count(notebook, None));
+                let info = wording::debug_info(
+                    self.engine.view(),
+                    (self.engine.lists().len(), saved),
+                    self.choices.addresses,
+                );
+                context.write_to_clipboard(ClipboardItem::new_string(info));
+            }
             Command::GoToPage(page) => {
                 if let Some(place) = page.place(self.list_places()) {
                     self.choose(place, context);

@@ -39,6 +39,8 @@ use sniffer_engine::storage::{
 };
 use sniffer_engine::text;
 use sniffer_engine::toast::{self, Blocker, Notice, Step};
+use sniffer_engine::watch::View;
+use std::env::consts;
 use std::io;
 use std::net::IpAddr;
 use std::time::Duration;
@@ -970,6 +972,55 @@ pub(crate) fn searched(command: &Command) -> Vec<String> {
     }
 }
 
+pub(crate) fn version_info() -> String {
+    let system = match consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        other => other,
+    };
+    format!(
+        "{NAME} {} on {system} {}",
+        env!("CARGO_PKG_VERSION"),
+        consts::ARCH
+    )
+}
+
+pub(crate) fn debug_info(
+    view: Option<&View>,
+    (lists, saved): (usize, usize),
+    addresses: Addresses,
+) -> String {
+    let npcap = match view.and_then(|known| known.capture.npcap) {
+        None => "Not checked".to_owned(),
+        Some(Ok(found)) => found.version.to_string(),
+        Some(Err(Defect::Missing)) => "Missing".to_owned(),
+        Some(Err(Defect::Broken)) => "Broken".to_owned(),
+        Some(Err(Defect::Outdated(version))) => format!("Outdated, {version}"),
+    };
+    let capture = match view.map(|known| &known.capture.state) {
+        None => "Not running",
+        Some(CaptureState::Stopped) => "Stopped",
+        Some(CaptureState::Capturing { .. }) => "Capturing",
+        Some(CaptureState::Paused { .. }) => "Paused",
+        Some(CaptureState::Failed { .. }) => "Failed",
+    };
+    let peers = view.map_or(0, |known| known.capture.peer_count);
+    let hidden = match addresses {
+        Addresses::Shown => "Off",
+        Addresses::Hidden => "On",
+    };
+    [
+        version_info(),
+        format!("Npcap: {npcap}"),
+        format!("Capture: {capture}"),
+        format!("Peers: {}", text::grouped(wide(peers))),
+        format!("Lists: {}", text::grouped(wide(lists))),
+        format!("Saved people: {}", text::grouped(wide(saved))),
+        format!("Hide addresses: {hidden}"),
+    ]
+    .join("\n")
+}
+
 pub(crate) fn presence(presence: Presence) -> &'static str {
     match presence {
         Presence::Here(Status::Unmeasured) => HERE_NOW,
@@ -1665,6 +1716,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Peer(person) => person.title().to_string(),
         Command::GoTo => "Go to".to_owned(),
         Command::GoToPage(page) => format!("Go to page {}", page.number()),
+        Command::CopyVersion => "Copy version info".to_owned(),
+        Command::CopyDebug => "Copy debug info".to_owned(),
     }
 }
 
@@ -1702,7 +1755,9 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::RevealTitleBar
         | Command::Peer(_)
         | Command::GoTo
-        | Command::GoToPage(_) => self::command(command),
+        | Command::GoToPage(_)
+        | Command::CopyVersion
+        | Command::CopyDebug => self::command(command),
     }
 }
 
