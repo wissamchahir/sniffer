@@ -81,7 +81,7 @@ fn an_arrival_in_the_open_list_leaves_it_seen(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_list_menu_marks_a_list_seen_or_unseen_and_mutes_it_until_a_restart(
+fn the_list_menu_marks_a_list_seen_or_unseen_and_mutes_it_and_both_stay_after_a_restart(
     app: &mut TestAppContext,
 ) {
     let scratch = Scratch::new();
