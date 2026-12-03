@@ -6062,6 +6062,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "raw-window-handle",
  "sniffer-engine",
  "strum",
 ]

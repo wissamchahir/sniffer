@@ -1,18 +1,22 @@
-use super::raise;
+use super::{Opens, Reach, Unseen, badge as badge_label, raise};
 use crate::choices::Addresses;
 use crate::engine::{Control, LOOK_INTERVAL, News};
 use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
-use crate::tests::{engine_keeping, hearing, is_drawn, open_on, refresh, save};
+use crate::sidebar::Place;
+use crate::tests::{click, engine_keeping, hearing, is_drawn, open_on, refresh, save};
 use crate::tokens::{Accent, Appearance, Tokens};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
-use sniffer_engine::alerts::{Alert, AlertKind};
+use gpui::{
+    App, Entity, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext, point,
+    px,
+};
+use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::Observation;
 use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, wi_fi};
-use sniffer_engine::toast::{Blocker, Refusal};
+use sniffer_engine::toast::{Blocker, Notice, Refusal};
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
@@ -156,7 +160,7 @@ fn an_arp_warning_stays_in_the_window_after_an_alert_would_go(app: &mut TestAppC
 #[gpui::test]
 fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext) {
     let scratch = Scratch::new();
-    let (_, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
     window.deactivate_window();
     let news = News {
         alerts: vec![
@@ -172,14 +176,24 @@ fn a_refused_system_notification_says_why_in_the_window(app: &mut TestAppContext
         arrivals: Vec::new(),
     };
     let asked = Cell::new(0_u32);
+    let mut unseen = Unseen::default();
     window.update(|opened, opened_app| {
         raise(
             &news,
-            Addresses::Hidden,
-            Tokens::of(Appearance::Dark, Accent::default()),
-            |_, _| {
-                asked.set(asked.get().saturating_add(1));
-                Err(Refusal::Off(Blocker::ThisApp))
+            &mut Reach {
+                addresses: Addresses::Hidden,
+                tokens: Tokens::of(Appearance::Dark, Accent::default()),
+                settings: AlertSettings::default()
+                    .with(AlertKind::NewPeer, true)
+                    .with(AlertKind::LineLoss, true),
+                unseen: &mut unseen,
+                looking_at: None,
+                shell: shell.downgrade(),
+                system: |_: &Notice, _: &Opens, _: &App| {
+                    asked.set(asked.get().saturating_add(1));
+                    Err(Refusal::Off(Blocker::ThisApp))
+                },
+                sound: |_| {},
             },
             opened,
             opened_app,
@@ -225,4 +239,201 @@ fn the_dismiss_key_closes_a_notice_that_would_stay(app: &mut TestAppContext) {
         window,
         "Someone on this network may be ARP spoofing"
     ));
+}
+
+fn deliveries_off(shell: &Entity<Shell>, window: &mut VisualTestContext, ways: &[Delivery]) {
+    save(
+        shell,
+        window,
+        vec![Edit::Set(
+            ways.iter()
+                .map(|&delivery| SettingValue::Delivery {
+                    kind: AlertKind::NewPeer,
+                    delivery,
+                    is_on: false,
+                })
+                .collect(),
+        )],
+    );
+}
+
+fn badge(shell: &Entity<Shell>, window: &VisualTestContext) -> Option<String> {
+    shell.read_with(window, |view, _| view.badge())
+}
+
+#[gpui::test]
+fn an_alert_in_the_background_marks_its_place_and_counts_until_you_come_back(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.deactivate_window();
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    window.update(|opened, _| opened.activate_window());
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window), None);
+}
+
+#[gpui::test]
+fn an_alert_about_another_place_stays_marked_until_you_open_that_place(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    click(window, "Everyone");
+    assert!(!is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window), None);
+}
+
+#[gpui::test]
+fn an_alert_on_the_place_you_look_at_is_already_seen(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.update(|opened, _| opened.activate_window());
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "New peer"));
+    assert!(!is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window), None);
+}
+
+#[gpui::test]
+fn each_delivery_switched_off_leaves_out_only_its_own_way(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    deliveries_off(
+        &shell,
+        window,
+        &[Delivery::Mark, Delivery::System, Delivery::Sound],
+    );
+    window.deactivate_window();
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "New peer"));
+    assert!(!is_drawn(window, "Unseen Everyone"));
+    assert_eq!(told(window), []);
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    deliveries_off(&shell, window, &[Delivery::Badge]);
+    assert_eq!(badge(&shell, window), None);
+}
+
+#[gpui::test]
+fn clicking_a_system_notification_opens_the_peer_it_names(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    click(window, "Devices");
+    window.deactivate_window();
+    start(&shell, window, 1);
+    let tag = window
+        .shown_system_notifications()
+        .first()
+        .map(|notification| notification.tag.clone())
+        .expect("a system notification");
+    assert!(!is_drawn(window, "Details Country: United States"));
+    window.simulate_system_notification_response(SystemNotificationResponse {
+        tag,
+        action_id: None,
+    });
+    window.run_until_parked();
+    assert!(is_drawn(window, "Details Country: United States"));
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Everyone
+    );
+    assert!(!is_drawn(window, "Unseen Everyone"));
+}
+
+#[test]
+fn a_notification_names_what_it_opens_in_its_tag_and_reads_it_back() {
+    let notice = Notice {
+        title: "2 listed peers joined".to_owned(),
+        body: "8.8.8.8 (Crew); 1.1.1.1 (Crew, Rivals)".to_owned(),
+    };
+    for opens in [
+        Opens::Peer(GOOGLE),
+        Opens::Place(Place::List("Crew".into())),
+        Opens::Place(Place::Everyone),
+        Opens::Place(Place::Devices),
+    ] {
+        assert_eq!(Opens::parse(&opens.tag(&notice)), Some(opens));
+    }
+    assert_eq!(
+        Opens::Peer(GOOGLE).tag(&notice),
+        "peer 8.8.8.8\n2 listed peers joined\n8.8.8.8 (Crew); 1.1.1.1 (Crew, Rivals)"
+    );
+    assert_eq!(Opens::parse("gpui-component/notification/Id"), None);
+    assert_eq!(Opens::parse("peer 8.8.8"), None);
+}
+
+#[test]
+fn a_group_opens_its_one_peer_the_list_all_share_or_everyone() {
+    let crew = |address| Alert::ListedPeer {
+        address,
+        lists: vec!["Crew".to_owned(), "Rivals".to_owned()],
+    };
+    let rivals = Alert::ListedPeer {
+        address: GOOGLE,
+        lists: vec!["Rivals".to_owned()],
+    };
+    let other = Alert::ListedPeer {
+        address: GOOGLE,
+        lists: vec!["Other".to_owned()],
+    };
+    let one = crew(GOOGLE);
+    let two = crew(IpAddr::V4(ROUTER));
+    assert_eq!(
+        Opens::of(AlertKind::ListedPeer, &[&one]),
+        Opens::Peer(GOOGLE)
+    );
+    assert_eq!(
+        Opens::of(AlertKind::ListedPeer, &[&one, &two, &rivals]),
+        Opens::Place(Place::List("Rivals".into()))
+    );
+    assert_eq!(
+        Opens::of(AlertKind::ListedPeer, &[&one, &other]),
+        Opens::Place(Place::Everyone)
+    );
+    let device = Alert::NewDevice {
+        hardware: PHONE_HARDWARE,
+        addresses: Vec::new(),
+        maker: None,
+    };
+    assert_eq!(
+        Opens::of(AlertKind::NewDevice, &[&device]),
+        Opens::Place(Place::Devices)
+    );
+}
+
+#[test]
+fn the_badge_counts_to_99_and_then_says_99_and_more() {
+    assert_eq!(badge_label(0), None);
+    assert_eq!(badge_label(1).as_deref(), Some("1"));
+    assert_eq!(badge_label(99).as_deref(), Some("99"));
+    assert_eq!(badge_label(100).as_deref(), Some("99+"));
+}
+
+#[gpui::test]
+fn clicking_a_notice_in_the_window_opens_the_peer_it_names(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    tick(window, SETTLED);
+    click(window, "New peer");
+    assert!(is_drawn(window, "Details Country: United States"));
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::Everyone
+    );
 }

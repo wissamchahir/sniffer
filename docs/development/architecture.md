@@ -334,7 +334,14 @@ Each alert from `View.alerts` rises as a notice, one notice per kind of alert, t
 Notices sit in the window's bottom-right corner until Settings > Notifications places them elsewhere, in a window diagram with six spots at the top or bottom, on the left, in the center or on the right, kept as the `notices` window choice.
 Settings > Notifications shows, under each alert kind that is on, its switches for the sidebar mark, the notification, the taskbar badge and the sound, and one Sound volume row below them with the steps Off, 25%, 50%, 75% and 100%.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
-While the window isn't active, the same alerts go to the system's notifications, through `toast::show` on Windows and through GPUI on a Mac.
+While the window isn't active, each alert kind whose notification switch is on also goes to the system's notifications, through `toast::show_opening` on Windows and through GPUI on a Mac.
+Selecting a notice or a notification opens the peer it names, or else the list all its peers share, Devices for a new device, or Everyone.
+A notification carries that place in its tag, and the shell replaces gpui-component's handler for a selected notification, because Sniffer never sends one through gpui-component.
+An alert stays unseen in `notices::Unseen` until its place is open while the window is active.
+The sidebar marks each place that has an unseen alert whose sidebar mark switch is on with the same accent square as a list's unseen mark, so a list shows it for either reason.
+On Windows, the taskbar button shows the count of unseen alerts whose badge switch is on through `badge::show`, and above 99 it shows 99+, as Windows' own badges do.
+Each batch of alerts with a sound switch on plays the notification sound once at the Sound volume, through `sound::play` on Windows.
+The Mac build plays no sound and shows no Dock badge.
 A notification that Windows refuses says why in a notice that stays.
 Each ARP warning from `View.arp_warnings` stays as a notice until you close it, because the engine hands each warning over once.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
@@ -449,7 +456,7 @@ A command that needs one part opens that part alone, as `StorageOnly` opens the 
 - `watch::Watcher::look` reads a `View` and stamps it with a `Revision` that moves exactly when what the view shows changes, so the program renders a frame once per revision.
 - `Sniffer::check` joins the capture, the adapters, the console's devices and the uplink into findings, and changes nothing.
 - `Sniffer::alerts` joins the rows a front end already read into the alerts since its last call, reads only the alerts you switched on, and sends nothing.
-  Each front end words its own notifications and raises them on Windows through `toast::show`, which refuses one that Windows has turned off.
+  Each front end words its own notifications and raises them on Windows through `toast::show` or `toast::show_opening`, which refuse one that Windows has turned off.
 - `Stored::readable` refuses a notebook that can't be opened in one place for every read, and `NotebookFile::export` reads its own text back as an import would.
 
 ## Games and platforms

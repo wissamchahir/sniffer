@@ -1,4 +1,6 @@
-use super::{Accent, Appearance, Tokens, contrast, gray, lightness_chroma_hue, oklch, readable};
+use super::{
+    Accent, Appearance, Tokens, contrast, gray, lightness_chroma_hue, oklch, readable, rgb,
+};
 use gpui::WindowAppearance;
 use sniffer_engine::storage::ListColor;
 use strum::VariantArray as _;
@@ -127,4 +129,20 @@ fn accent_text_is_readable_on_the_background_in_every_theme_and_accent() {
             );
         }
     }
+}
+
+#[test]
+fn a_color_turns_into_the_bytes_of_its_red_green_and_blue() {
+    assert_eq!(rgb(gray(1.0)), [255, 255, 255]);
+    assert_eq!(rgb(gray(0.0)), [0, 0, 0]);
+    assert_eq!(
+        rgb(gpui::Rgba {
+            r: 0.5,
+            g: 0.2,
+            b: 1.0,
+            a: 1.0
+        }
+        .into()),
+        [128, 51, 255]
+    );
 }

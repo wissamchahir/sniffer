@@ -9,13 +9,13 @@ use crate::choices::{
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
-use crate::engine::{Control, Engine, LOOK_INTERVAL};
+use crate::engine::{Control, Engine, LOOK_INTERVAL, News};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Listing, Menu, Room, Stop};
-use crate::notices;
+use crate::notices::{self, Opens, Reach, Unseen};
 use crate::pages::{self, History, Remembered};
 use crate::palette::{
     self, Command, Item, Offered, One, Palette, Prompt, Scope, Step, System, Text,
@@ -45,6 +45,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
+use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::effects::{self, Motion};
 use sniffer_engine::hiding::{HideError, Refusal, Target};
@@ -161,6 +162,8 @@ pub(crate) struct Shell {
     first_run: Option<first_run::Step>,
     kept: Resume,
     placement: Placement,
+    unseen: Unseen,
+    badged: usize,
 }
 
 impl Shell {
@@ -208,14 +211,13 @@ impl Shell {
                             let has_changed = opened.engine.follow();
                             let news = opened.engine.take_news();
                             opened.mark_arrivals(&news.arrivals, shell_context);
-                            notices::raise(
-                                &news,
-                                opened.choices.addresses,
-                                opened.tokens(),
-                                notices::system,
-                                opened_window,
-                                shell_context,
-                            );
+                            opened.raise(&news, opened_window, shell_context);
+                            for tag in notices::activated() {
+                                if let Some(opens) = Opens::parse(&tag) {
+                                    opened.open(&opens, opened_window, shell_context);
+                                }
+                            }
+                            opened.show_badge(opened_window);
                             if has_changed {
                                 shell_context.notify();
                             }
@@ -226,6 +228,18 @@ impl Shell {
                 }
             })
             .detach();
+        let responding = context.weak_entity();
+        let responded = window.window_handle();
+        context.on_system_notification_response(move |response, app| {
+            let Some(opens) = Opens::parse(&response.tag) else {
+                return;
+            };
+            let _opened = responded.update(app, |_, response_window, response_app| {
+                responding.update(response_app, |shell, shell_context| {
+                    shell.open(&opens, response_window, shell_context);
+                })
+            });
+        });
         let fields = Fields::new(window, context);
         context
             .subscribe_in(
@@ -427,6 +441,8 @@ impl Shell {
             first_run: opening,
             kept,
             placement: Placement::of(window, context),
+            unseen: Unseen::default(),
+            badged: 0,
         };
         shell.choose(shell.kept.place.clone(), context);
         shell.restyle(context);
@@ -2059,8 +2075,71 @@ impl Shell {
         }
     }
 
+    fn raise(&mut self, news: &News, window: &mut Window, context: &mut Context<'_, Self>) {
+        let tokens = self.tokens();
+        let settings = self.alert_settings();
+        notices::raise(
+            news,
+            &mut Reach {
+                addresses: self.choices.addresses,
+                tokens,
+                settings,
+                unseen: &mut self.unseen,
+                looking_at: Some(&self.place),
+                shell: context.weak_entity(),
+                system: notices::system,
+                sound: notices::sound,
+            },
+            window,
+            context,
+        );
+    }
+
+    fn alert_settings(&self) -> AlertSettings {
+        self.engine
+            .sniffer()
+            .map_or_else(AlertSettings::default, Sniffer::alert_settings)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn badge(&self) -> Option<String> {
+        notices::badge(self.unseen.count(self.alert_settings()))
+    }
+
+    fn show_badge(&mut self, window: &Window) {
+        let count = self.unseen.count(self.alert_settings());
+        if count != self.badged {
+            self.badged = count;
+            notices::show_badge(
+                notices::badge(count).as_deref(),
+                &wording::badge(count),
+                self.tokens(),
+                window,
+            );
+        }
+    }
+
+    pub(crate) fn open(
+        &mut self,
+        opens: &Opens,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        window.activate_window();
+        match opens {
+            Opens::Peer(address) => {
+                if !self.place.is_session() {
+                    self.choose(Place::Everyone, context);
+                }
+                self.select(*address, window, context);
+            }
+            Opens::Place(place) => self.choose(place.clone(), context),
+        }
+    }
+
     pub(crate) fn choose(&mut self, place: Place, context: &mut Context<'_, Self>) {
         self.keep_renaming(context);
+        self.unseen.saw(&place);
         match place {
             Place::History => self.load_history(context),
             Place::Devices => self.devices = self.neighbourhood(),
@@ -3704,6 +3783,7 @@ impl Shell {
 
     fn follow_activation(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         if window.is_window_active() {
+            self.unseen.saw(&self.place);
             self.follow_system_motion(effects::motion().unwrap_or(self.motion), context);
         } else if self.overlay.as_ref().is_some_and(Overlay::is_menu) {
             window.focus(&self.focus, context);
@@ -4282,7 +4362,11 @@ impl Render for Shell {
                         self.engine.lists(),
                         self.engine.attention(),
                     ),
-                    self.engine.view().map(|view| &view.sightings),
+                    (
+                        self.engine.view().map(|view| &view.sightings),
+                        &self.unseen,
+                        self.alert_settings(),
+                    ),
                     (
                         tokens,
                         tokens::sized_icon_side(

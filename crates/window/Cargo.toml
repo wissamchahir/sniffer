@@ -13,6 +13,9 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", features =
 sniffer-engine = { path = "../engine", version = "0.1.0" }
 strum = { version = "=0.28.0", features = ["derive"] }
 
+[target."cfg(windows)".dependencies]
+raw-window-handle = "=0.6.2"
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.15", features = ["test-support"] }
 sniffer-engine = { path = "../engine", version = "0.1.0", features = ["testing"] }

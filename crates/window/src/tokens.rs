@@ -395,6 +395,20 @@ pub(crate) fn contrast(first: Hsla, second: Hsla) -> f32 {
     (one.max(two) + 0.05) / (one.min(two) + 0.05)
 }
 
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "only the taskbar badge draws in bytes")
+)]
+pub(crate) fn rgb(color: Hsla) -> [u8; 3] {
+    let rgba = Rgba::from(color);
+    [rgba.r, rgba.g, rgba.b].map(|channel| {
+        let wanted = channel.clamp(0.0, 1.0) * f32::from(u8::MAX);
+        (0..=u8::MAX)
+            .find(|&value| f32::from(value) + 0.5 > wanted)
+            .unwrap_or(u8::MAX)
+    })
+}
+
 fn luminance(color: Hsla) -> f32 {
     let [red, green, blue] = linear(color);
     0.2126 * red + 0.7152 * green + 0.0722 * blue

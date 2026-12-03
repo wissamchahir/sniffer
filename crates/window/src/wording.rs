@@ -1506,6 +1506,14 @@ pub(crate) fn delivery_does(kind: AlertKind, delivery: Delivery) -> String {
     }
 }
 
+pub(crate) fn badge(count: usize) -> String {
+    if count == 1 {
+        "1 unseen alert".to_owned()
+    } else {
+        format!("{count} unseen alerts")
+    }
+}
+
 fn alert_place(kind: AlertKind) -> &'static str {
     match kind {
         AlertKind::NewPeer | AlertKind::LineLoss => EVERYONE,

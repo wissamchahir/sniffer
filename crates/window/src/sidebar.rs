@@ -4,6 +4,7 @@ use crate::hover::{self, Measure};
 use crate::keymap::Keys;
 use crate::lists::Dragged;
 use crate::menu::{self, Entry, Listing, Part};
+use crate::notices::Unseen;
 use crate::palette::{Command, PageNumber};
 use crate::parts;
 use crate::peers::{self, Status};
@@ -17,6 +18,7 @@ use gpui::{
     px,
 };
 use gpui_component::input::{Input, InputState};
+use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{Attention, ListColor, ListName, NotebookFile, SavedList};
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,7 +246,7 @@ pub(crate) fn sidebar(
         &[SavedList],
         &BTreeMap<String, Attention>,
     ),
-    sightings: Option<&Sightings>,
+    (sightings, unseen, alerts): (Option<&Sightings>, &Unseen, AlertSettings),
     (tokens, icon_side): (Tokens, f32),
     window: &Window,
     context: &Context<'_, Shell>,
@@ -277,10 +279,11 @@ pub(crate) fn sidebar(
                 | Place::Hidden => sightings.map(|known| peers::count(known, &place)),
                 Place::History | Place::Devices | Place::Settings => None,
             };
-            let held = place
+            let mut held = place
                 .list_name()
                 .and_then(|name| attention.get(name).copied())
                 .unwrap_or_default();
+            held.is_unseen |= unseen.is_marked(&place, alerts);
             item(
                 (place, order),
                 mark,
