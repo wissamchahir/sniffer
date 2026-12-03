@@ -894,6 +894,7 @@ impl Shell {
             Command::DeleteList(list) => {
                 self.ask_delete(&list, palette::spot(self.width), window, context);
             }
+            Command::ChangeShortcut => self.ask_which_shortcut(window, context),
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
             }
@@ -1288,9 +1289,41 @@ impl Shell {
         let Some(palette::Row::Command(command)) = self.highlighted(context) else {
             return;
         };
-        let Some(keys) = command.keys() else {
-            return;
-        };
+        if let Some(keys) = command.keys() {
+            self.ask_shortcut_for(keys, window, context);
+        }
+    }
+
+    fn ask_which_shortcut(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let choices = Keys::all()
+            .into_iter()
+            .map(|keys| {
+                let written = keys
+                    .shown(context)
+                    .unwrap_or_else(|| wording::NO_SHORTCUT.to_owned());
+                (
+                    Item::new(wording::shortcut(keys)).with_subtitle(written),
+                    keys,
+                )
+            })
+            .collect();
+        let question = One::new(
+            Prompt::new(wording::CHANGE_SHORTCUT, wording::FILTER_COMMANDS),
+            choices,
+            |shell, keys, chosen_window, shell_context| {
+                shell.ask_shortcut_for(keys, chosen_window, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::One(question), window, context);
+    }
+
+    fn ask_shortcut_for(
+        &mut self,
+        keys: Keys,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
         let name = wording::shortcut(keys);
         let prompt = Prompt::new(wording::changing_shortcut(&name), wording::PRESS_SHORTCUT);
         let shortcut = palette::Shortcut { prompt, keys };

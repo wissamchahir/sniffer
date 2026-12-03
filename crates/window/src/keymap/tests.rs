@@ -71,6 +71,12 @@ const REMOVE_HINT: &str = if cfg!(target_os = "macos") {
     "Hint Delete Remove"
 };
 
+const ZOOM_ROW_ON_PAGE_UP: &str = if cfg!(target_os = "macos") {
+    "Keys Zoom table \u{21DE}"
+} else {
+    "Keys Zoom table Page Up"
+};
+
 fn combination(text: &str) -> Combination {
     Combination::parse(text).expect("a key GPUI reads")
 }
@@ -335,4 +341,29 @@ fn the_palette_records_or_removes_a_commands_key_from_its_row(app: &mut TestAppC
     assert!(is_drawn(window, "Command Zoom table"));
     assert!(!is_drawn(window, ZOOM_ROW_CHANGED));
     assert!(!is_drawn(window, ZOOM_ROW_AT_FIRST));
+}
+
+#[gpui::test]
+fn change_shortcut_asks_which_command_and_records_page_up(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    window.simulate_keystrokes(PALETTE_KEYS);
+    window.simulate_input("change shortcut");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Change shortcut\u{2026}"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Change shortcut"));
+    window.simulate_input("zoom table");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Title Change shortcut for Zoom table"));
+    window.simulate_keystrokes("pageup");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Recording Zoom table"));
+    window.simulate_keystrokes(PALETTE_KEYS);
+    window.simulate_input("zoom table");
+    window.run_until_parked();
+    assert!(is_drawn(window, ZOOM_ROW_ON_PAGE_UP));
 }

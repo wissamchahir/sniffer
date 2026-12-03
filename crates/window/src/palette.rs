@@ -176,6 +176,7 @@ pub(crate) enum Command {
     GoToPage(PageNumber),
     CopyVersion,
     CopyDebug,
+    ChangeShortcut,
     Row(menu::Choice),
     DeleteList(ListName),
     Undo,
@@ -377,6 +378,7 @@ impl Command {
             | Self::GoToPage(_)
             | Self::CopyVersion
             | Self::CopyDebug
+            | Self::ChangeShortcut
             | Self::Row(_)
             | Self::DeleteList(_)
             | Self::Undo => Group::Commands,
@@ -387,6 +389,7 @@ impl Command {
         matches!(
             self,
             Self::NewList
+                | Self::ChangeShortcut
                 | Self::GoTo
                 | Self::AddToList
                 | Self::ExportTable(_)
@@ -442,6 +445,7 @@ impl Command {
             Self::CopyVersion => Some(Keys::CopyVersion),
             Self::CopyDebug => Some(Keys::CopyDebug),
             Self::Show(_)
+            | Self::ChangeShortcut
             | Self::Setting(_)
             | Self::Peer(_)
             | Self::Row(menu::Choice::ShowOnly(..) | menu::Choice::HideNetwork(_))
@@ -562,7 +566,11 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
         .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
-        .chain([Command::CopyVersion, Command::CopyDebug])
+        .chain([
+            Command::ChangeShortcut,
+            Command::CopyVersion,
+            Command::CopyDebug,
+        ])
         .chain(people.filter(|_| !query.trim().is_empty()));
     ranked(listed, query)
 }

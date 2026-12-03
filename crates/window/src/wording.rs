@@ -129,6 +129,7 @@ pub(crate) const FILTER_COLORWAYS: &str = "Filter colorways";
 pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";
 pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
+pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
 pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
@@ -1732,6 +1733,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::GoToPage(page) => format!("Go to page {}", page.number()),
         Command::CopyVersion => "Copy version info".to_owned(),
         Command::CopyDebug => "Copy debug info".to_owned(),
+        Command::ChangeShortcut => CHANGE_SHORTCUT.to_owned(),
         Command::Row(chosen) => choice(chosen),
         Command::DeleteList(_) => DELETE_LIST.to_owned(),
         Command::Undo => MENU_UNDO.to_owned(),
