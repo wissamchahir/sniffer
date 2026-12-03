@@ -190,6 +190,7 @@ The engine reads the names from that file on the first call, and a code the file
 `Sniffer::is_lookups_enabled`, `alert_settings`, `columns`, `line_target`, `choice`, `device_choice` and `mirroring` read the saved values, so a window shows them while it runs a `Sniffer`.
 A window keeps its own choices, such as its theme, as `SettingValue::Window` pairs of `WindowWord`s, and `Sniffer::window_choices` reads them back.
 `effects::motion` says whether Windows asks apps to animate, from `SystemParametersInfoW` with `SPI_GETCLIENTAREAANIMATION`, the switch Settings > Accessibility > Visual effects > Animation effects turns.
+It answers `Motion::Animated` or `Motion::Reduced`, or a `Message` when Windows refuses the call.
 On any other system it answers `Motion::Animated`.
 The engine stores each pair under its name and never reads its meaning, and `sniffer settings` doesn't list them.
 
@@ -206,6 +207,8 @@ The engine stores each pair under its name and never reads its meaning, and `sni
   `saved_lists` is an array of every saved list in the user's order, each an object with its `name` and its `color` word, so an empty list, the colors and the order survive an export.
   A file without `saved_lists`, as files written before it are, reads with no saved lists, and its import makes each list from its members as before.
   The part only adds to version 1, and an older Sniffer skips it and still imports the members.
+  An import refuses a `saved_lists` that isn't an array with `ImportFailure::SavedListsNotOrdered`.
+  It refuses a bad entry with `ImportFailure::SavedList`, which names the entry's place and its `SavedListProblem`, such as a name that is empty, too long or given twice, or an unknown color.
 - An import makes each list in `saved_lists` that the notebook lacks, after the notebook's own lists and in the file's order, with the file's color.
   A list the notebook already has keeps its place, and keeps its color unless `ImportMode::Replace` gives it the file's.
   `ImportReport::saved_lists` and `Contents::saved_lists` count the lists, apart from `lists`, which counts list entries.
@@ -223,6 +226,7 @@ The engine stores each pair under its name and never reads its meaning, and `sni
   An `Attention` says whether the list is muted and whether it is marked unseen, and holds `seen_through`, the latest arrival the user has seen in it.
   `Edit::MuteList` mutes or unmutes a list, and `Edit::MarkList` with `Mark::Unseen` marks it unseen.
   `Mark::Seen` clears that mark and moves `seen_through` forward to its time, and never back.
+  With no time, `Mark::Seen` only clears the mark and leaves `seen_through` as it was.
   `seen_through` keeps every microsecond, so an arrival read again after a restart compares equal to the one the user saw.
   A list keeps its attention through a restart and a rename, and attention stays out of a notebook file, because it belongs to this PC.
 - `Sniffer::edit_together` saves several edits in one transaction or none, as one step to undo.
