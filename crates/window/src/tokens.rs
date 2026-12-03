@@ -107,6 +107,8 @@ pub(crate) struct Tokens {
     pub(crate) muted: Hsla,
     pub(crate) faint: Hsla,
     pub(crate) accent: Hsla,
+    pub(crate) solid: Hsla,
+    pub(crate) on_solid: Hsla,
     pub(crate) unlinked: Hsla,
     appearance: Appearance,
 }
@@ -162,6 +164,13 @@ impl Tokens {
             (Accent::Marble, Appearance::Dark) => gray(0.95),
             (Accent::Marble, Appearance::Light) => gray(0.2),
         };
+        let (solid, on_solid) = match (accent, appearance) {
+            (Accent::Ultramarine, _) => (oklch(0.5, 0.27, 266.0), gray(1.0)),
+            (Accent::Ember, _) => (oklch(0.54, 0.21, 20.0), gray(1.0)),
+            (Accent::Acid, _) => (oklch(0.86, 0.2, 128.0), gray(0.15)),
+            (Accent::Marble, Appearance::Dark) => (gray(0.95), gray(0.15)),
+            (Accent::Marble, Appearance::Light) => (gray(0.2), gray(1.0)),
+        };
         match appearance {
             Appearance::Dark => Self {
                 background: gray(0.15),
@@ -173,6 +182,8 @@ impl Tokens {
                 muted: gray(0.76),
                 faint: gray(0.65),
                 accent: accent_color,
+                solid,
+                on_solid,
                 unlinked: oklch(0.74, 0.1, 240.0),
                 appearance,
             },
@@ -186,6 +197,8 @@ impl Tokens {
                 muted: gray(0.4),
                 faint: gray(0.5),
                 accent: accent_color,
+                solid,
+                on_solid,
                 unlinked: oklch(0.52, 0.12, 245.0),
                 appearance,
             },

@@ -398,14 +398,16 @@ pub(crate) fn layer(
             .h(px(ROW_HEIGHT))
             .px(px(tokens::HEADER_INSET))
             .cursor_pointer()
-            .when(is_on, |row| row.bg(tokens.selected).text_color(tokens.text))
+            .when(is_on, |row| {
+                row.bg(tokens.solid).text_color(tokens.on_solid)
+            })
             .when(!is_on, |row| row.hover(move |style| style.bg(tokens.hover)))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(
                 div()
                     .debug_selector(|| hint_selector)
                     .text_size(px(tokens::HEADING_SIZE))
-                    .text_color(tokens.muted)
+                    .text_color(if is_on { tokens.on_solid } else { tokens.muted })
                     .child(hint),
             )
             .on_click(context.listener(move |shell, _, window, shell_context| {

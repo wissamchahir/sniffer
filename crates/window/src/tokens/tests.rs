@@ -77,6 +77,20 @@ fn text_and_icons_stay_readable_in_every_theme_and_accent() {
 }
 
 #[test]
+fn text_on_the_solid_color_stays_readable_in_every_theme_and_accent() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for accent in Accent::VARIANTS {
+            let tokens = Tokens::of(appearance, *accent);
+            let ratio = contrast(tokens.on_solid, tokens.solid);
+            assert!(
+                ratio >= 4.5,
+                "text on {accent:?} in {appearance:?} is {ratio}:1"
+            );
+        }
+    }
+}
+
+#[test]
 fn each_list_color_draws_its_own_list_token() {
     for appearance in [Appearance::Light, Appearance::Dark] {
         let tokens = Tokens::of(appearance, Accent::default());
