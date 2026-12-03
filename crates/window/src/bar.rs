@@ -120,7 +120,13 @@ pub(crate) fn button(
                     shell.act(control, shell_context);
                 }))
         })
-        .focus_visible(move |style| style.bg(tokens.selected))
+        .focus_visible(move |style| {
+            if is_main {
+                style.border_color(tokens.text)
+            } else {
+                style.bg(tokens.selected)
+            }
+        })
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .children(play)
         .child(name)
