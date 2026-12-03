@@ -1,7 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
-    Addresses, Animation, Charts, Choices, Colorways, Details, Developer, OwnAddresses, Rows,
-    Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
+    Addresses, Animation, Charts, Choices, Colorways, Details, Developer, FontRole, OwnAddresses,
+    Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -103,6 +103,7 @@ pub(crate) enum Level {
 pub(crate) enum Key {
     Theme,
     Colorway(Appearance),
+    Font(FontRole),
     Animation,
     Rules,
     Scrollbars,
@@ -142,6 +143,7 @@ impl Key {
             Self::Mirroring => Level::Developer,
             Self::Theme
             | Self::Colorway(_)
+            | Self::Font(_)
             | Self::Animation
             | Self::Rules
             | Self::Scrollbars
@@ -177,7 +179,7 @@ impl Key {
             Self::Source | Self::Lookups | Self::Addresses | Self::OwnAddresses => {
                 Category::General
             }
-            Self::Theme | Self::Colorway(_) => Category::Appearance,
+            Self::Theme | Self::Colorway(_) | Self::Font(_) => Category::Appearance,
             Self::Animation | Self::Rules | Self::Scrollbars => Category::Interface,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
             Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
@@ -230,6 +232,8 @@ pub(crate) struct Next {
 pub(crate) enum Change {
     Theme(Theme),
     Colorway(Appearance, Accent),
+    Font(FontRole, Option<String>),
+    ChooseFont(FontRole),
     Animation(Animation),
     Rules(Rules),
     Scrollbars(Scrollbars),
@@ -266,6 +270,7 @@ pub(crate) enum Control {
     Swatches(Appearance, Vec<(Accent, bool)>),
     Switch(bool, Change),
     Button(&'static str, Change),
+    Choose(String, Change),
     LineTarget,
     Rule(Rule),
     Value(String),
@@ -285,6 +290,7 @@ pub(crate) struct Entry {
 pub(crate) struct Facts {
     pub(crate) choices: Choices,
     pub(crate) is_motion_reduced: bool,
+    pub(crate) missing_fonts: Vec<FontRole>,
     pub(crate) is_lookups_enabled: bool,
     pub(crate) places: PlaceColumns,
     pub(crate) alerts: AlertSettings,
@@ -422,6 +428,23 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                     .map(|&accent| (accent, accent == chosen))
                     .collect(),
             ),
+        )
+    }));
+    all.extend(FontRole::VARIANTS.iter().map(|&role| {
+        let shipped = tokens::shipped(role);
+        let chosen = choices.fonts.of(role);
+        let (family, text) = match chosen {
+            Some(family) if facts.missing_fonts.contains(&role) => {
+                (shipped, wording::font_missing(family, shipped))
+            }
+            Some(family) => (family, wording::font_does(role).to_owned()),
+            None => (shipped, wording::font_does(role).to_owned()),
+        };
+        entry(
+            Key::Font(role),
+            wording::font(role),
+            &text,
+            Control::Choose(family.to_owned(), Change::ChooseFont(role)),
         )
     }));
     let animation = if facts.is_motion_reduced {
@@ -681,6 +704,7 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                         Change::Colorway(mode, accent),
                     )
                 }
+                Control::Choose(_, change) => (wording::choose_setting(&entry.name), change),
                 Control::Button(_, Change::ResetLayout) => {
                     (entry.name.to_string(), Change::ResetLayout)
                 }
@@ -736,6 +760,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
+        Key::Font(role) => differs(choices.fonts.of(role).is_some(), Change::Font(role, None)),
         Key::Animation => differs(
             choices.animation != first.animation,
             Change::Animation(first.animation),
@@ -1249,6 +1274,19 @@ fn control(
             }))
             .into_any_element()
         }
+        Control::Choose(text, change) => {
+            let chosen = change.clone();
+            parts::named_button(
+                ElementId::NamedInteger("setting-choose".into(), order),
+                name,
+                text.clone().into(),
+                tokens,
+            )
+            .on_click(context.listener(move |shell, _, window, shell_context| {
+                shell.change_setting(chosen.clone(), window, shell_context);
+            }))
+            .into_any_element()
+        }
         Control::Button(text, change) => {
             let chosen = change.clone();
             parts::named_button(
@@ -1285,7 +1323,7 @@ fn control(
             .p(px(tokens::GAP))
             .border_1()
             .border_color(tokens.rule)
-            .font_family(tokens::MONO)
+            .font_family(tokens.mono)
             .text_size(px(tokens::COUNT_SIZE))
             .text_color(tokens.muted)
             .child(*text)

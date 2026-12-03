@@ -335,7 +335,7 @@ pub(crate) fn row(
                 .child(div().font_weight(FontWeight::MEDIUM).child(name))
                 .child(
                     div()
-                        .font_family(tokens::MONO)
+                        .font_family(tokens.mono)
                         .text_color(tokens.muted)
                         .child(count.to_string()),
                 )
@@ -378,7 +378,7 @@ pub(crate) fn row(
                         marked.gap(px(tokens::GAP)).child(drawn)
                     })
                     .when(column == Column::Address, |mono| {
-                        mono.font_family(tokens::MONO)
+                        mono.font_family(tokens.mono)
                             .text_size(px(saved.text.sized(tokens::FIGURES_SIZE)))
                     })
                     .when(column == Column::Label, |label| {

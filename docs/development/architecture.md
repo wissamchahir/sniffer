@@ -182,6 +182,9 @@ As in the prototype, an empty History or Devices page says so in a row of its ow
 Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Interface, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
+Appearance also chooses the Interface font and the Figures font in a palette list of the fonts GPUI's text system reports plus the two that ship, with the shipped font first and, for figures, monospaced fonts next, found by comparing the advance of i and M.
+Each `Tokens` carries the two family names, so every element that sets a font reads `tokens.sans` or `tokens.mono`.
+A chosen font that isn't installed draws the shipped font, raises a notice when the window opens and stays saved, and the window stores a name as its UTF-8 bytes in hexadecimal because a `WindowWord` holds only lowercase letters, digits and hyphens.
 Interface holds Animation, which slides the sidebar open over gpui-component's `duration_fast` and `easing_enter` for Snappy or `duration_slow` and `easing_move` for Natural.
 Off, or Windows asking for reduced motion through `effects::motion`, opens it at once and sets GPUI's `reduce_motion`, so notices stop sliding in too, while the saved choice stays.
 The window reads the system's choice when it opens and each time it becomes active.
@@ -206,7 +209,7 @@ A setting that differs from its default shows a reset button beside its control 
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the colorway for light and the one for dark, Animation, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the colorway for light and the one for dark, the two fonts, Animation, Stronger rules, Wider scrollbars, the row height, the layout, Show sources, Hide addresses, Hide my own addresses too, Developer mode, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 An older single `accent` word seeds both colorways until each is chosen.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.

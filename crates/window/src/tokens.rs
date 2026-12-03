@@ -1,8 +1,10 @@
+use crate::choices::FontRole;
 use gpui::{Anchor, App, FontFeatures, Hsla, Rgba, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::storage::ListColor;
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use strum::VariantArray;
 
 #[cfg(test)]
@@ -120,6 +122,8 @@ pub(crate) struct Tokens {
     pub(crate) solid: Hsla,
     pub(crate) on_solid: Hsla,
     pub(crate) unlinked: Hsla,
+    pub(crate) sans: &'static str,
+    pub(crate) mono: &'static str,
     appearance: Appearance,
 }
 
@@ -196,6 +200,8 @@ impl Tokens {
                 solid,
                 on_solid,
                 unlinked: oklch(0.74, 0.1, 240.0),
+                sans: SANS,
+                mono: MONO,
                 appearance,
             },
             Appearance::Light => Self {
@@ -212,12 +218,22 @@ impl Tokens {
                 solid,
                 on_solid,
                 unlinked: oklch(0.52, 0.12, 245.0),
+                sans: SANS,
+                mono: MONO,
                 appearance,
             },
         };
         Self {
             accent_text: readable(tokens.accent, tokens.background),
             ..tokens
+        }
+    }
+
+    pub(crate) fn with_fonts(self, sans: &str, mono: &str) -> Self {
+        Self {
+            sans: interned(sans),
+            mono: interned(mono),
+            ..self
         }
     }
 
@@ -258,8 +274,8 @@ impl Tokens {
         };
         Theme::change(mode, None, app);
         Theme::update(app, |theme| {
-            theme.font_family = SANS.into();
-            theme.mono_font_family = MONO.into();
+            theme.font_family = self.sans.into();
+            theme.mono_font_family = self.mono.into();
             theme.radius = px(0.0);
             theme.radius_lg = px(0.0);
             theme.shadow = false;
@@ -303,6 +319,27 @@ pub(crate) fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.otf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
     ]
+}
+
+pub(crate) fn shipped(role: FontRole) -> &'static str {
+    match role {
+        FontRole::Interface => SANS,
+        FontRole::Figures => MONO,
+    }
+}
+
+fn interned(family: &str) -> &'static str {
+    static FAMILIES: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let mut families = FAMILIES
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(&known) = families.get(family) {
+        return known;
+    }
+    let kept: &'static str = Box::leak(family.to_owned().into_boxed_str());
+    families.insert(kept);
+    kept
 }
 
 pub(crate) fn readable(color: Hsla, background: Hsla) -> Hsla {

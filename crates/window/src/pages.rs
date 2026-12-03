@@ -207,7 +207,7 @@ pub(crate) fn history(
                     .flex_none()
                     .w(px(ADDRESS_WIDTH))
                     .truncate()
-                    .font_family(tokens::MONO)
+                    .font_family(tokens.mono)
                     .text_size(px(tokens::HEADING_SIZE))
                     .text_color(tokens.muted)
                     .child(wording::address(address, remembered.addresses)),
@@ -217,7 +217,7 @@ pub(crate) fn history(
                     .flex_none()
                     .w(px(COUNT_WIDTH))
                     .text_right()
-                    .font_family(tokens::MONO)
+                    .font_family(tokens.mono)
                     .text_size(px(tokens::HEADING_SIZE))
                     .child(count),
             )

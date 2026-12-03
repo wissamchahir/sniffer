@@ -16,6 +16,7 @@ use sniffer_engine::hiding::Target;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
+use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture, outdated_npcap};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -59,7 +60,13 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
     };
     assert_eq!(
         names(found(all.clone(), Category::Appearance, "")),
-        ["Theme", "Light colorway", "Dark colorway"]
+        [
+            "Theme",
+            "Light colorway",
+            "Dark colorway",
+            "Interface font",
+            "Figures font"
+        ]
     );
     assert_eq!(
         names(found(all.clone(), Category::Interface, "")),
@@ -564,6 +571,87 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
             (word("sidebar"), word("shown"))
         ]),
         "the choice stays for when the system animates again"
+    );
+}
+
+#[gpui::test]
+fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_notice(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let families = |shown: &mut VisualTestContext| {
+        shown.update(|_, opened| {
+            let theme = Theme::global(opened);
+            (
+                theme.font_family.to_string(),
+                theme.mono_font_family.to_string(),
+            )
+        })
+    };
+    assert_eq!(
+        families(window),
+        ("Inter".to_owned(), "JetBrains Mono".to_owned())
+    );
+    click(window, "Settings");
+    click(window, "Appearance");
+    assert!(is_drawn(
+        window,
+        "Sets the font of the window\u{2019}s text. Inter ships with Sniffer."
+    ));
+    click(window, "Interface font");
+    assert!(is_drawn(window, "Row Inter"));
+    assert!(is_drawn(window, "Inter Ships with Sniffer"));
+    window.simulate_input("jetbrains");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Row JetBrains Mono"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert_eq!(
+        families(window),
+        ("JetBrains Mono".to_owned(), "JetBrains Mono".to_owned())
+    );
+    click(window, "Figures font");
+    assert!(
+        is_drawn(window, "JetBrains Mono Ships with Sniffer"),
+        "the shipped font comes first"
+    );
+    assert!(!is_drawn(window, "Row Inter Ships with Sniffer"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert_eq!(
+        window_words(&shell, window),
+        BTreeMap::from([(word("font-interface"), word("4a6574427261696e73204d6f6e6f"))])
+    );
+    let (reopened, again) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &reopened,
+        again,
+        vec![Edit::Set(vec![SettingValue::Window {
+            name: word("font-figures"),
+            value: word("4e6f205375636820466f6e74"),
+        }])],
+    );
+    reopened.update(again, |view, _| view.engine_mut().stop());
+    let (last_shell, last) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_drawn(
+        last,
+        "No Such Font isn\u{2019}t installed, so the window uses JetBrains Mono until it is."
+    ));
+    assert_eq!(
+        families(last),
+        ("JetBrains Mono".to_owned(), "JetBrains Mono".to_owned())
+    );
+    click(last, "Settings");
+    click(last, "Appearance");
+    assert!(is_drawn(last, "Setting Figures font"));
+    assert_eq!(
+        window_words(&last_shell, last),
+        BTreeMap::from([
+            (word("font-figures"), word("4e6f205375636820466f6e74")),
+            (word("font-interface"), word("4a6574427261696e73204d6f6e6f"))
+        ]),
+        "a missing font stays chosen for when it's installed again"
     );
 }
 

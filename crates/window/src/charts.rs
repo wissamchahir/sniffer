@@ -645,7 +645,7 @@ pub(crate) fn tip(
         .border_color(inks.strong)
         .child(
             div()
-                .font_family(tokens::MONO)
+                .font_family(tokens.mono)
                 .text_size(px(tokens::CHART_TIP_TIME_SIZE))
                 .text_color(tokens.muted)
                 .child(time),

@@ -231,7 +231,7 @@ pub(crate) fn layer(
                 .child(
                     div()
                         .truncate()
-                        .font_family(tokens::MONO)
+                        .font_family(tokens.mono)
                         .text_color(tokens.muted)
                         .child(preview.import.name.clone()),
                 ),
@@ -289,9 +289,7 @@ fn count_row(name: &'static str, cells: [(String, String); 3], tokens: Tokens) -
         .children(cells.map(|(text, selector)| {
             div()
                 .when(!selector.is_empty(), |counted| {
-                    counted
-                        .debug_selector(|| selector)
-                        .font_family(tokens::MONO)
+                    counted.debug_selector(|| selector).font_family(tokens.mono)
                 })
                 .w(px(COUNT_WIDTH))
                 .text_right()

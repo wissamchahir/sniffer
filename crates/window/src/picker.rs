@@ -386,7 +386,7 @@ fn choice(
                     div()
                         .debug_selector(|| detail_selector)
                         .truncate()
-                        .font_family(tokens::MONO)
+                        .font_family(tokens.mono)
                         .text_size(px(DETAIL_SIZE))
                         .text_color(tokens.faint)
                         .child(detail),

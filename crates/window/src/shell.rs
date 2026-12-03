@@ -2,8 +2,8 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Animation, Charts, Choice as _, Choices, Details, Resize, Rules, Sidebar, Toward,
-    WheelText, column_saved,
+    self, Animation, Charts, Choice as _, Choices, Details, FontRole, Resize, Rules, Sidebar,
+    Toward, WheelText, column_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
@@ -13,7 +13,7 @@ use crate::lists::{self, Arrange};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
-use crate::palette::{self, Command, Offered, Palette, Prompt, Step, System, Text};
+use crate::palette::{self, Command, Item, Offered, One, Palette, Prompt, Step, System, Text};
 use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
@@ -84,6 +84,7 @@ pub(crate) struct Shell {
     engine: Engine,
     system: Appearance,
     motion: Motion,
+    installed_fonts: BTreeSet<String>,
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
     place: Place,
@@ -256,6 +257,12 @@ impl Shell {
             engine,
             system: Appearance::of(window.appearance()),
             motion: effects::motion().unwrap_or(Motion::Animated),
+            installed_fonts: window
+                .text_system()
+                .all_font_names()
+                .into_iter()
+                .chain([tokens::SANS, tokens::MONO].map(str::to_owned))
+                .collect(),
             choices,
             sidebar_opened: None,
             place: Place::Everyone,
@@ -294,6 +301,7 @@ impl Shell {
             trail: Trail::default(),
         };
         shell.restyle(context);
+        shell.say_missing_fonts(window, context);
         window.focus(&shell.focus, context);
         shell
     }
@@ -947,6 +955,7 @@ impl Shell {
             return Facts {
                 choices: self.choices.clone(),
                 is_motion_reduced: self.motion == Motion::Reduced,
+                missing_fonts: self.missing_fonts(),
                 shortcuts: palette::shortcuts(),
                 ..Facts::default()
             };
@@ -954,6 +963,7 @@ impl Shell {
         Facts {
             choices: self.choices.clone(),
             is_motion_reduced: self.motion == Motion::Reduced,
+            missing_fonts: self.missing_fonts(),
             is_lookups_enabled: sniffer.is_lookups_enabled(),
             places: sniffer.columns(),
             alerts: sniffer.alert_settings(),
@@ -980,6 +990,14 @@ impl Shell {
             Change::Colorway(mode, accent) => {
                 self.choices.colorways.set(mode, accent);
                 self.choices.colorways.saved(mode)
+            }
+            Change::Font(role, family) => {
+                self.choices.fonts.set(role, family);
+                self.choices.fonts.saved(role)
+            }
+            Change::ChooseFont(role) => {
+                self.ask_font(role, window, context);
+                None
             }
             Change::Animation(animation) => {
                 self.choices.animation = animation;
@@ -1907,7 +1925,7 @@ impl Shell {
             .copied()
             .filter(|column| !column.fields().is_empty())
             .map(|column| palette::Choice {
-                item: palette::Item::new(wording::heading(column)),
+                item: Item::new(wording::heading(column)),
                 value: column,
                 is_ticked: column.is_shown(places, &self.choices.hidden),
             })
@@ -2457,6 +2475,91 @@ impl Shell {
         context.notify();
     }
 
+    fn family(&self, role: FontRole) -> &str {
+        self.choices
+            .fonts
+            .of(role)
+            .filter(|family| self.installed_fonts.contains(*family))
+            .unwrap_or_else(|| tokens::shipped(role))
+    }
+
+    fn missing_fonts(&self) -> Vec<FontRole> {
+        FontRole::VARIANTS
+            .iter()
+            .copied()
+            .filter(|&role| {
+                self.choices
+                    .fonts
+                    .of(role)
+                    .is_some_and(|family| !self.installed_fonts.contains(family))
+            })
+            .collect()
+    }
+
+    fn say_missing_fonts(&self, window: &Window, context: &mut Context<'_, Self>) {
+        let tokens = self.tokens();
+        let sentences: Vec<String> = self
+            .missing_fonts()
+            .into_iter()
+            .filter_map(|role| {
+                let family = self.choices.fonts.of(role)?;
+                Some(wording::font_missing(family, tokens::shipped(role)))
+            })
+            .collect();
+        if sentences.is_empty() {
+            return;
+        }
+        window.defer(context, move |deferred, app| {
+            for sentence in &sentences {
+                notices::say(sentence, tokens, deferred, app);
+            }
+        });
+    }
+
+    fn ask_font(&mut self, role: FontRole, window: &mut Window, context: &mut Context<'_, Self>) {
+        let shipped = tokens::shipped(role);
+        let text = window.text_system();
+        let size = px(tokens::TEXT_SIZE);
+        let is_monospaced = |family: &str| {
+            let id = text.resolve_font(&gpui::font(family.to_owned()));
+            match (text.advance(id, size, 'i'), text.advance(id, size, 'M')) {
+                (Ok(narrow), Ok(wide)) => narrow.width == wide.width,
+                _ => false,
+            }
+        };
+        let mut installed: Vec<(bool, &String)> = self
+            .installed_fonts
+            .iter()
+            .filter(|family| family.as_str() != shipped)
+            .map(|family| (role == FontRole::Figures && is_monospaced(family), family))
+            .collect();
+        installed.sort_by_key(|&(is_mono, family)| (!is_mono, family));
+        let choices = [(
+            Item::new(shipped).with_subtitle(wording::SHIPPED_FONT),
+            None,
+        )]
+        .into_iter()
+        .chain(installed.into_iter().map(|(is_mono, family)| {
+            let plain = Item::new(family.clone());
+            let item = if is_mono {
+                plain.with_subtitle(wording::MONOSPACED)
+            } else {
+                plain
+            };
+            (item, Some(family.clone()))
+        }))
+        .collect();
+        let question = One::new(
+            Prompt::new(wording::font(role), wording::FILTER_FONTS),
+            choices,
+            move |shell, family, chosen_window, shell_context| {
+                shell.change_setting(Change::Font(role, family), chosen_window, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::One(question), window, context);
+    }
+
     fn restyle(&self, context: &mut Context<'_, Self>) {
         self.tokens().apply(self.appearance(), context);
         context.set_reduce_motion(self.animation() == Animation::Off);
@@ -2496,7 +2599,10 @@ impl Shell {
 
     fn tokens(&self) -> Tokens {
         let appearance = self.appearance();
-        let tokens = Tokens::of(appearance, self.choices.colorways.of(appearance));
+        let tokens = Tokens::of(appearance, self.choices.colorways.of(appearance)).with_fonts(
+            self.family(FontRole::Interface),
+            self.family(FontRole::Figures),
+        );
         match self.choices.rules {
             Rules::Thin => tokens,
             Rules::Stronger => tokens.stronger(),
@@ -3057,7 +3163,7 @@ impl Render for Shell {
             .size_full()
             .bg(tokens.panel)
             .text_color(tokens.text)
-            .font_family(tokens::SANS)
+            .font_family(tokens.sans)
             .font_features(tokens::tabular())
             .text_size(px(tokens::TEXT_SIZE))
             .line_height(px(tokens::LINE_HEIGHT))

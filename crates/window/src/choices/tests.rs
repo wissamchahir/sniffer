@@ -1,7 +1,7 @@
 use super::{
-    Addresses, Animation, Charts, Choice as _, Choices, Colorways, Details, Developer, Order,
-    OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize, Theme, Toward,
-    WheelText, Widths, column_saved, hidden_at_first,
+    Addresses, Animation, Charts, Choice as _, Choices, Colorways, Details, Developer, FontRole,
+    Fonts, Order, OwnAddresses, Resize, Rows, Rules, Scrollbars, Sidebar, SourceLines, TextSize,
+    Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -32,6 +32,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             light: Accent::Ultramarine,
             dark: Accent::Ultramarine,
         },
+        fonts: Fonts::default(),
         rows: Rows::Compact,
         text: TextSize::default(),
         wheel: WheelText::On,
@@ -126,6 +127,37 @@ fn animation_is_off_whatever_the_choice_while_the_system_reduces_motion() {
         assert_eq!(chosen.under(Motion::Animated), chosen);
         assert_eq!(chosen.under(Motion::Reduced), Animation::Off);
     }
+}
+
+#[test]
+fn saves_any_font_name_as_a_word_and_reads_it_back() {
+    let mut fonts = Fonts::default();
+    fonts.set(FontRole::Interface, Some("Segoe UI Variable".to_owned()));
+    let Some(SettingValue::Window { name, value }) = fonts.saved(FontRole::Interface) else {
+        panic!("a window choice");
+    };
+    assert_eq!(
+        (name.text(), value.text()),
+        ("font-interface", "5365676f65205549205661726961626c65")
+    );
+    let read = Fonts::read(&BTreeMap::from([(name, value)]));
+    assert_eq!(read.of(FontRole::Interface), Some("Segoe UI Variable"));
+    assert_eq!(read.of(FontRole::Figures), None);
+    let Some(SettingValue::Window { value: shipped, .. }) =
+        Fonts::default().saved(FontRole::Figures)
+    else {
+        panic!("a window choice");
+    };
+    assert_eq!(shipped.text(), "shipped");
+    let odd = Fonts::read(&saved(&[
+        ("font-figures", "shipped"),
+        ("font-interface", "41f"),
+    ]));
+    assert_eq!(
+        odd,
+        Fonts::default(),
+        "a word that isn't a whole name reads as the shipped font"
+    );
 }
 
 #[test]

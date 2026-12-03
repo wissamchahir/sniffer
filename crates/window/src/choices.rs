@@ -5,6 +5,7 @@ use sniffer_engine::effects::Motion;
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use strum::VariantArray;
 
 #[cfg(test)]
@@ -16,6 +17,8 @@ const WIDEST: f32 = 600.0;
 const SHOWN: &str = "shown";
 const TEXT_SIZE: &str = "text-size";
 const THIN: &str = "thin";
+const SHIPPED: &str = "shipped";
+const HEX: u32 = 16;
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -194,6 +197,54 @@ impl TextSize {
         Some(SettingValue::Window {
             name: WindowWord::parse(TEXT_SIZE)?,
             value: WindowWord::parse(&self.0.to_string())?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
+pub(crate) enum FontRole {
+    Interface,
+    Figures,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Fonts {
+    interface: Option<String>,
+    figures: Option<String>,
+}
+
+impl Fonts {
+    fn read(saved: &BTreeMap<WindowWord, WindowWord>) -> Self {
+        let named = |role: FontRole| {
+            let wanted = font_name(role);
+            let (_, value) = saved.iter().find(|(name, _)| name.text() == wanted)?;
+            unhex(value.text())
+        };
+        Self {
+            interface: named(FontRole::Interface),
+            figures: named(FontRole::Figures),
+        }
+    }
+
+    pub(crate) fn of(&self, role: FontRole) -> Option<&str> {
+        match role {
+            FontRole::Interface => self.interface.as_deref(),
+            FontRole::Figures => self.figures.as_deref(),
+        }
+    }
+
+    pub(crate) fn set(&mut self, role: FontRole, family: Option<String>) {
+        match role {
+            FontRole::Interface => self.interface = family,
+            FontRole::Figures => self.figures = family,
+        }
+    }
+
+    pub(crate) fn saved(&self, role: FontRole) -> Option<SettingValue> {
+        let value = self.of(role).map_or_else(|| SHIPPED.to_owned(), hex);
+        Some(SettingValue::Window {
+            name: WindowWord::parse(&font_name(role))?,
+            value: WindowWord::parse(&value)?,
         })
     }
 }
@@ -515,6 +566,7 @@ impl Choice for Developer {
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
     pub(crate) colorways: Colorways,
+    pub(crate) fonts: Fonts,
     pub(crate) rows: Rows,
     pub(crate) text: TextSize,
     pub(crate) wheel: WheelText,
@@ -558,6 +610,7 @@ impl Choices {
         Self {
             theme: Theme::read(saved),
             colorways: Colorways::read(saved),
+            fonts: Fonts::read(saved),
             rows: Rows::read(saved),
             text: TextSize::read(saved),
             wheel: WheelText::read(saved),
@@ -716,6 +769,37 @@ fn colorway_name(appearance: Appearance) -> String {
         Appearance::Dark => "dark",
     };
     format!("colorway-{mode}")
+}
+
+fn font_name(role: FontRole) -> String {
+    let word = match role {
+        FontRole::Interface => "interface",
+        FontRole::Figures => "figures",
+    };
+    format!("font-{word}")
+}
+
+fn hex(family: &str) -> String {
+    family.bytes().fold(String::new(), |mut text, byte| {
+        let _written = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn unhex(text: &str) -> Option<String> {
+    let bytes = text
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let digits = str::from_utf8(pair)
+                .ok()
+                .filter(|digits| digits.len() == 2)?;
+            u8::from_str_radix(digits, HEX).ok()
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|family| !family.is_empty())
 }
 
 fn width_name(column: Column) -> String {

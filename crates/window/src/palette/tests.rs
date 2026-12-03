@@ -162,6 +162,13 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     );
     assert_eq!(named("city"), ["Turn on City"]);
     assert_eq!(
+        named("typeface"),
+        [
+            "Choose Interface font\u{2026}",
+            "Choose Figures font\u{2026}"
+        ]
+    );
+    assert_eq!(
         named("developer"),
         ["Turn on Developer mode", "Developer settings"]
     );

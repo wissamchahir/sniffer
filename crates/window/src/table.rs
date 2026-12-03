@@ -741,7 +741,7 @@ pub(crate) fn row(
                 cell(column, width)
                     .when(column.is_figures(), |figures| {
                         figures
-                            .font_family(tokens::MONO)
+                            .font_family(tokens.mono)
                             .text_size(px(layout.text.sized(tokens::FIGURES_SIZE)))
                     })
                     .debug_selector(|| selector)

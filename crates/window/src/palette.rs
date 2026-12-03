@@ -25,7 +25,7 @@ pub(crate) use action::{
     PauseCapture, Quit, ResetTextSize, ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture,
     ToggleCharts, ToggleSidebar, ZoomTable,
 };
-pub(crate) use question::{Choice, Item, Palette, Prompt, Row, Several, Shown, Text};
+pub(crate) use question::{Choice, Item, One, Palette, Prompt, Row, Several, Shown, Text};
 
 #[cfg(test)]
 mod tests;

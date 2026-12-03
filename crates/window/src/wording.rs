@@ -1,5 +1,7 @@
 use crate::charts::Metric;
-use crate::choices::{Addresses, Animation, Charts, Details, Resize, Rows, Sidebar, Theme, Toward};
+use crate::choices::{
+    Addresses, Animation, Charts, Details, FontRole, Resize, Rows, Sidebar, Theme, Toward,
+};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -107,6 +109,9 @@ pub(crate) const ADVANCED: &str = "Advanced";
 pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
+pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";
+pub(crate) const MONOSPACED: &str = "Monospaced";
+pub(crate) const FILTER_FONTS: &str = "Filter fonts";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
 pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
@@ -940,6 +945,8 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
+        Key::Font(FontRole::Interface) => &["typeface", "family", "text", "ui font", "inter"],
+        Key::Font(FontRole::Figures) => &["typeface", "monospace", "mono", "numbers", "jetbrains"],
         Key::Animation => &[
             "motion",
             "transitions",
@@ -1065,6 +1072,32 @@ pub(crate) fn animation(animation: Animation) -> &'static str {
         Animation::Natural => "Natural",
         Animation::Off => "Off",
     }
+}
+
+pub(crate) fn font(role: FontRole) -> &'static str {
+    match role {
+        FontRole::Interface => "Interface font",
+        FontRole::Figures => "Figures font",
+    }
+}
+
+pub(crate) fn font_does(role: FontRole) -> &'static str {
+    match role {
+        FontRole::Interface => {
+            "Sets the font of the window\u{2019}s text. Inter ships with Sniffer."
+        }
+        FontRole::Figures => {
+            "Sets the font of addresses, counts and other figures. JetBrains Mono ships with Sniffer, and monospaced fonts come first."
+        }
+    }
+}
+
+pub(crate) fn font_missing(family: &str, shipped: &str) -> String {
+    format!("{family} isn\u{2019}t installed, so the window uses {shipped} until it is.")
+}
+
+pub(crate) fn choose_setting(name: &str) -> String {
+    format!("Choose {name}\u{2026}")
 }
 
 pub(crate) fn appearance(appearance: Appearance) -> &'static str {

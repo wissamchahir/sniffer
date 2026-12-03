@@ -73,7 +73,7 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
                     div()
                         .debug_selector(|| selector)
                         .flex_none()
-                        .font_family(tokens::MONO)
+                        .font_family(tokens.mono)
                         .text_size(px(tokens::FIGURES_SIZE))
                         .text_color(tokens.faint)
                         .child(count)

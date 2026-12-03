@@ -168,7 +168,7 @@ fn row(id: ElementId, tokens: Tokens) -> Stateful<Div> {
 fn number(text: String, tokens: Tokens) -> Div {
     div()
         .flex_none()
-        .font_family(tokens::MONO)
+        .font_family(tokens.mono)
         .text_size(px(COUNT_SIZE))
         .text_color(tokens.faint)
         .child(text)

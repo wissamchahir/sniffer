@@ -53,6 +53,14 @@ pub(crate) fn raise(
     }
 }
 
+pub(crate) fn say(sentence: &str, tokens: Tokens, window: &mut Window, app: &mut App) {
+    let notice = Notice {
+        title: sentence.to_owned(),
+        body: String::new(),
+    };
+    window.push_notification(card(notice, tokens), app);
+}
+
 fn card(notice: Notice, tokens: Tokens) -> Notification {
     Notification::new()
         .bg(tokens.background)

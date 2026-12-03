@@ -71,13 +71,6 @@ impl Item {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first commands to choose in the palette come after it"
-        )
-    )]
     pub(crate) fn with_subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
         self
@@ -121,13 +114,6 @@ pub(crate) struct One {
     pub(crate) reply: Reply<usize>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first commands to choose in the palette come after it"
-    )
-)]
 impl One {
     pub(crate) fn new<T>(
         prompt: Prompt,
@@ -293,13 +279,6 @@ impl Several {
 pub(crate) enum Shown {
     Commands,
     Text(Text),
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the first commands to choose in the palette come after it"
-        )
-    )]
     One(One),
     Several(Several),
 }

@@ -294,7 +294,7 @@ fn item(
                 .debug_selector(|| count_selector)
                 .flex_none()
                 .text_color(tokens.faint)
-                .font_family(tokens::MONO)
+                .font_family(tokens.mono)
                 .text_size(px(tokens::COUNT_SIZE))
                 .child(text)
         }))

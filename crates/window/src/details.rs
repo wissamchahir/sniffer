@@ -316,7 +316,7 @@ pub(crate) fn details(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(tokens::MONO)
+                .font_family(tokens.mono)
                 .font_weight(FontWeight::MEDIUM)
                 .debug_selector(|| format!("Header {copied}"))
                 .child(address),
@@ -440,7 +440,7 @@ fn fact(
                                 .debug_selector(|| selector)
                                 .when(row.fact.is_figures(), |figures| {
                                     figures
-                                        .font_family(tokens::MONO)
+                                        .font_family(tokens.mono)
                                         .text_size(px(tokens::FIGURES_SIZE))
                                 })
                                 .child(value),
