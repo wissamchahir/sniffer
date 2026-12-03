@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::{
     Addresses, Charts, Choices, Details, Developer, Rows, Sidebar, SourceLines, TextSize, Theme,
+    WheelText,
 };
 use crate::parts;
 use crate::shell::Shell;
@@ -96,6 +97,7 @@ pub(crate) enum Key {
     Charts,
     ResetLayout,
     Rows,
+    WheelText,
     Columns,
     Sources,
     Addresses,
@@ -128,6 +130,7 @@ impl Key {
             | Self::Charts
             | Self::ResetLayout
             | Self::Rows
+            | Self::WheelText
             | Self::Columns
             | Self::Addresses
             | Self::Place(_)
@@ -151,7 +154,9 @@ impl Key {
             Self::Source | Self::Lookups | Self::Addresses => Category::General,
             Self::Theme | Self::Color => Category::Appearance,
             Self::Sidebar | Self::Details | Self::Charts | Self::ResetLayout => Category::Layout,
-            Self::Rows | Self::Columns | Self::Sources | Self::Place(_) => Category::Table,
+            Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
+                Category::Table
+            }
             Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
             Self::Alert(_) => Category::Alerts,
             Self::Rule(_) => Category::Rules,
@@ -183,6 +188,7 @@ pub(crate) enum Change {
     Accent(Accent),
     Rows(Rows),
     TextSize(TextSize),
+    Wheel(WheelText),
     Sidebar(Sidebar),
     Details(Details),
     Charts(Charts),
@@ -386,6 +392,15 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             segments(&rows),
         ),
         entry(
+            Key::WheelText,
+            wording::WHEEL_TEXT,
+            wording::WHEEL_TEXT_DOES,
+            Control::Switch(
+                choices.wheel == WheelText::On,
+                Change::Wheel(choices.wheel.other()),
+            ),
+        ),
+        entry(
             Key::Columns,
             wording::COLUMNS,
             wording::COLUMNS_DOES,
@@ -584,6 +599,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         ),
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
+        Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
         Key::Sources => differs(
             choices.sources != first.sources,
             Change::Sources(first.sources),

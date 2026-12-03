@@ -5,6 +5,7 @@ use crate::peers::Status;
 use crate::search::Query;
 use crate::selection::Click;
 use crate::shell::Shell;
+use crate::table;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
@@ -288,8 +289,10 @@ pub(crate) fn table(
             .flex_col()
             .flex_1()
             .min_h_0()
+            .relative()
             .text_size(px(saved.text.sized(tokens::TEXT_SIZE)))
             .line_height(px(saved.text.sized(tokens::LINE_HEIGHT)))
+            .child(table::wheel(context))
             .child(header)
             .child(list),
     )

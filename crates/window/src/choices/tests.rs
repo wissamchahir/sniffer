@@ -1,6 +1,6 @@
 use super::{
     Addresses, Charts, Choice as _, Choices, Details, Developer, Order, Resize, Rows, Sidebar,
-    SourceLines, TextSize, Theme, Widths, column_saved, hidden_at_first,
+    SourceLines, TextSize, Theme, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -29,6 +29,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         accent: Accent::Ultramarine,
         rows: Rows::Compact,
         text: TextSize::default(),
+        wheel: WheelText::On,
         sidebar: Sidebar::Shown,
         details: Details::Right,
         charts: Charts::Shown,
@@ -51,7 +52,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("charts", "hidden"),
             ("sources", "shown"),
             ("addresses", "hidden"),
-            ("developer", "on")
+            ("developer", "on"),
+            ("wheel-text-size", "off")
         ])),
         Choices {
             theme: Theme::Dark,
@@ -63,6 +65,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             sources: SourceLines::Shown,
             addresses: Addresses::Hidden,
             developer: Developer::On,
+            wheel: WheelText::Off,
             ..first.clone()
         }
     );

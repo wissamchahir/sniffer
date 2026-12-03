@@ -5,7 +5,9 @@ use crate::sidebar::Place;
 use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save};
 use crate::tokens::Appearance;
 use crate::wording;
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
 use gpui_component::{Root, Theme, ThemeMode};
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL, Statistics};
 use sniffer_engine::capturing::CaptureState;
@@ -458,4 +460,61 @@ fn the_text_size_keys_grow_shrink_and_reset_the_table_and_it_is_remembered(
     press(reopened, Keys::ResetText);
     assert!((row_height(reopened) - first).abs() < 0.5);
     assert_eq!(saved_text_size(&again, reopened).as_deref(), Some("13"));
+}
+
+fn turn_wheel(window: &mut VisualTestContext, modifiers: Modifiers, lines: f32) {
+    move_wheel(window, modifiers, ScrollDelta::Lines(point(0.0, lines)));
+}
+
+fn move_wheel(window: &mut VisualTestContext, modifiers: Modifiers, delta: ScrollDelta) {
+    let middle = window
+        .debug_bounds("Address of 8.8.8.8: 8.8.8.8")
+        .expect("the row is drawn")
+        .center();
+    window.simulate_event(ScrollEvent {
+        position: middle,
+        delta,
+        modifiers,
+        ..ScrollEvent::default()
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_wheel_with_the_shortcut_key_changes_the_text_size_until_settings_turn_it_off(
+    app: &mut TestAppContext,
+) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[peer])), 1);
+    let held = if cfg!(target_os = "macos") {
+        Modifiers::command()
+    } else {
+        Modifiers::control()
+    };
+    turn_wheel(window, Modifiers::none(), 1.0);
+    assert_eq!(saved_text_size(&shell, window), None);
+    turn_wheel(window, held, 1.0);
+    turn_wheel(window, held, 1.0);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("15"));
+    turn_wheel(window, held, -1.0);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
+    let line = window.update(|opened, _| f32::from(opened.line_height()));
+    let glide = ScrollDelta::Pixels(point(px(0.0), px(line * 0.6)));
+    move_wheel(window, held, glide);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
+    move_wheel(window, held, glide);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("15"));
+    let back = ScrollDelta::Pixels(point(px(0.0), px(line * -0.6)));
+    move_wheel(window, held, back);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("15"));
+    move_wheel(window, held, back);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
+    click(window, "Settings");
+    click(window, "Table");
+    click(window, "Text size by wheel On");
+    assert!(is_drawn(window, "Text size by wheel Off"));
+    click(window, "Back");
+    turn_wheel(window, held, 1.0);
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("14"));
 }

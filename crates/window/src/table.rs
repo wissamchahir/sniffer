@@ -12,9 +12,9 @@ use crate::sparkline::Sparkline;
 use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, UniformListScrollHandle, Window, canvas,
-    div, prelude::*, px, uniform_list,
+    AnyElement, ClickEvent, Context, DispatchPhase, Div, ElementId, FontWeight, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Role, ScrollEvent, Stateful, UniformListScrollHandle,
+    Window, canvas, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::{NotebookFile, SavedList};
@@ -400,6 +400,7 @@ pub(crate) fn table(
             .overflow_hidden()
             .text_size(px(layout.text.sized(tokens::TEXT_SIZE)))
             .line_height(px(layout.text.sized(tokens::LINE_HEIGHT)))
+            .child(wheel(context))
             .child(header)
             .child(list)
             .children(thumb(layout, across, pins, tokens, context))
@@ -421,6 +422,32 @@ pub(crate) fn table(
                 }),
             ),
     )
+}
+
+pub(crate) fn wheel(context: &Context<'_, Shell>) -> impl IntoElement {
+    let shell = context.weak_entity();
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, event_window, app| {
+                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                    return;
+                }
+                let is_resized = shell
+                    .update(app, |opened, shell_context| {
+                        opened.resize_by_wheel(event, event_window, shell_context)
+                    })
+                    .unwrap_or(false);
+                if is_resized {
+                    app.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 pub(crate) fn band(layout: &Layout, across: f32, [left, middle]: [Vec<AnyElement>; 2]) -> [Div; 3] {

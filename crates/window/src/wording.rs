@@ -134,6 +134,12 @@ const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u
 const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
+pub(crate) const WHEEL_TEXT: &str = "Text size by wheel";
+pub(crate) const WHEEL_TEXT_DOES: &str = if cfg!(target_os = "macos") {
+    "Changes the text size of the tables when you scroll with Command held."
+} else {
+    "Changes the text size of the tables when you scroll with Ctrl held."
+};
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
 pub(crate) const LOOK_UP_PEERS_DOES: &str = "Asks RDAP and reverse DNS about each public address. A change applies the next time Sniffer starts.";
 pub(crate) const MIRRORING: &str = "Port mirroring";
@@ -925,6 +931,7 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::Charts => &["graphs", "packets", "players", "ping", "plots"],
         Key::ResetLayout => &["restore", "defaults", "default layout"],
         Key::Rows => &["density", "compact", "comfortable", "row height", "spacing"],
+        Key::WheelText => &["zoom", "scroll", "font size", "magnify", "pinch"],
         Key::Columns => &["fields", "reorder", "width", "show columns", "hide columns"],
         Key::Sources => &["provenance", "origin", "attribution", "where from"],
         Key::Addresses => &["ip", "mask", "blur", "privacy", "streaming", "screen share"],

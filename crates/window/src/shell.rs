@@ -1,7 +1,9 @@
 use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
-use crate::choices::{self, Charts, Choice as _, Choices, Details, Resize, Sidebar, column_saved};
+use crate::choices::{
+    self, Charts, Choice as _, Choices, Details, Resize, Sidebar, WheelText, column_saved,
+};
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
@@ -28,7 +30,7 @@ use crate::wording;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    Render, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString, Stateful,
+    Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollStrategy, SharedString, Stateful,
     UniformListScrollHandle, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::WindowExt as _;
@@ -110,6 +112,7 @@ pub(crate) struct Shell {
     peer_chart_area: Area,
     peer_chart_hover: Option<f32>,
     is_zoomed: bool,
+    wheel_pixels: f32,
 }
 
 impl Shell {
@@ -275,6 +278,7 @@ impl Shell {
             peer_chart_area: Area::default(),
             peer_chart_hover: None,
             is_zoomed: false,
+            wheel_pixels: 0.0,
         };
         shell.tokens().apply(shell.appearance(), context);
         window.focus(&shell.focus, context);
@@ -931,6 +935,10 @@ impl Shell {
             Change::TextSize(text) => {
                 self.choices.text = text;
                 text.saved()
+            }
+            Change::Wheel(wheel) => {
+                self.choices.wheel = wheel;
+                wheel.saved()
             }
             Change::Sidebar(sidebar) => {
                 self.choices.sidebar = sidebar;
@@ -1959,6 +1967,49 @@ impl Shell {
         {
             self.submit(Edit::from(value), context);
         }
+    }
+
+    pub(crate) fn resize_by_wheel(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> bool {
+        let is_secondary = match System::CURRENT {
+            System::Mac => event.modifiers.platform,
+            System::Windows => event.modifiers.control,
+        };
+        if !is_secondary
+            || event.modifiers.number_of_modifiers() != 1
+            || self.choices.wheel == WheelText::Off
+        {
+            return false;
+        }
+        let line = f32::from(window.line_height());
+        self.wheel_pixels = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y.signum() * line,
+            ScrollDelta::Pixels(pixels) => {
+                let turned = f32::from(pixels.y);
+                if turned * self.wheel_pixels < 0.0 {
+                    turned
+                } else {
+                    self.wheel_pixels + turned
+                }
+            }
+        };
+        let mut text = self.choices.text;
+        while self.wheel_pixels >= line {
+            self.wheel_pixels -= line;
+            text = text.after(Resize::Increase);
+        }
+        while self.wheel_pixels <= -line {
+            self.wheel_pixels += line;
+            text = text.after(Resize::Decrease);
+        }
+        if text != self.choices.text {
+            self.change_setting(Change::TextSize(text), window, context);
+        }
+        true
     }
 
     pub(crate) fn scroll_across(

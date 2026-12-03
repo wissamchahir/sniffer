@@ -161,6 +161,33 @@ impl TextSize {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum WheelText {
+    #[default]
+    On,
+    Off,
+}
+
+impl WheelText {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::On => Self::Off,
+            Self::Off => Self::On,
+        }
+    }
+}
+
+impl Choice for WheelText {
+    const NAME: &'static str = "wheel-text-size";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub(crate) enum Sidebar {
     #[default]
     Shown,
@@ -328,6 +355,7 @@ pub(crate) struct Choices {
     pub(crate) accent: Accent,
     pub(crate) rows: Rows,
     pub(crate) text: TextSize,
+    pub(crate) wheel: WheelText,
     pub(crate) sidebar: Sidebar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
@@ -359,6 +387,7 @@ impl Choices {
             accent: Accent::read(saved),
             rows: Rows::read(saved),
             text: TextSize::read(saved),
+            wheel: WheelText::read(saved),
             sidebar: Sidebar::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),
