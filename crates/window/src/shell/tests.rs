@@ -360,6 +360,40 @@ fn a_title_bar_button_names_its_shortcut_in_its_tooltip(app: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_palette_button_names_its_shortcut_and_opens_the_palette(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    let tooltip = if cfg!(target_os = "macos") {
+        "Tooltip Command palette \u{21E7}\u{2318}P"
+    } else {
+        "Tooltip Command palette Ctrl+Shift+P"
+    };
+    let palette = window
+        .debug_bounds("Command palette")
+        .expect("the palette button is drawn");
+    let start = window.debug_bounds("Start").expect("Start is drawn");
+    assert!(
+        start.origin.x < palette.origin.x,
+        "the palette button comes last"
+    );
+    assert_eq!(palette.size.width, palette.size.height, "it holds no words");
+    window.simulate_mouse_move(palette.center(), None, Modifiers::none());
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(is_drawn(window, tooltip), "{tooltip}");
+    assert!(!is_drawn(window, "Command Find a peer"));
+    click(window, "Command palette");
+    assert!(is_drawn(window, "Command Find a peer"));
+}
+
+#[gpui::test]
+fn a_window_without_an_engine_still_offers_the_palette(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
+    click(window, "Command palette");
+    assert!(is_drawn(window, "Command Find a peer"));
+}
+
+#[gpui::test]
 fn the_table_offers_filter_and_columns_as_icons_named_in_their_tooltips(app: &mut TestAppContext) {
     let (shell, window) = open(app);
     settle(&shell, window);

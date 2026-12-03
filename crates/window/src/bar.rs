@@ -116,43 +116,53 @@ pub(crate) fn bar(
                 shell.change_setting(Change::Sidebar(shown.other()), window, shell_context);
             }))
     });
-    let title_bar = TitleBar::new()
+    let capture = engine.view().map(|view| &view.capture);
+    let status = capture.and_then(|shown| wording::capture(shown, engine.left_behind()));
+    let source = capture.map(|shown| picker::button(shown, area, tokens, icon_side, context));
+    let controls = capture.into_iter().flat_map(|shown| {
+        Control::VARIANTS
+            .iter()
+            .copied()
+            .filter(move |control| control.is_offered(shown))
+            .map(move |control| button(control, shown, (tokens, icon_side), context))
+    });
+    let palette = parts::icon_button(wording::PALETTE, Icon::Command, icon_side, tokens)
+        .tooltip(parts::tooltip(
+            wording::PALETTE,
+            Some(Keys::Palette),
+            tokens,
+        ))
+        .on_click(context.listener(|shell, _, window, shell_context| {
+            shell.run(Command::Palette, window, shell_context);
+        }));
+    TitleBar::new()
         .h(px(tokens::BAR_HEIGHT))
         .bg(tokens.panel)
         .border_color(tokens.panel)
-        .children(toggle);
-    let Some(view) = engine.view() else {
-        return title_bar;
-    };
-    let capture = &view.capture;
-    let status = wording::capture(capture, engine.left_behind());
-    let controls = Control::VARIANTS
-        .iter()
-        .copied()
-        .filter(|control| control.is_offered(capture))
-        .map(|control| button(control, capture, (tokens, icon_side), context));
-    title_bar.child(
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(tokens::GAP))
-            .pr(px(tokens::GAP))
-            .child(picker::button(capture, area, tokens, icon_side, context))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(tokens.muted)
-                    .when_some(status, |shown, text| {
-                        let selector = text.clone();
-                        shown.debug_selector(|| selector).child(text)
-                    }),
-            )
-            .children(controls),
-    )
+        .children(toggle)
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(tokens::GAP))
+                .pr(px(tokens::GAP))
+                .children(source)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(tokens.muted)
+                        .when_some(status, |shown, text| {
+                            let selector = text.clone();
+                            shown.debug_selector(|| selector).child(text)
+                        }),
+                )
+                .children(controls)
+                .child(palette),
+        )
 }
 
 pub(crate) fn button(
