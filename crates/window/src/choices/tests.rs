@@ -1,6 +1,6 @@
 use super::{
     Addresses, Charts, Choice as _, Choices, Details, Developer, Order, Resize, Rows, Sidebar,
-    SourceLines, TextSize, Theme, WheelText, Widths, column_saved, hidden_at_first,
+    SourceLines, TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -226,4 +226,20 @@ fn the_text_size_reads_back_within_10_to_29_and_steps_by_one() {
             value: WindowWord::parse("14").expect("a word"),
         })
     );
+}
+
+#[test]
+fn nudging_swaps_a_column_with_its_neighbour_and_stops_at_either_end() {
+    let mut order = Order::default();
+    let first = order.columns().to_vec();
+    let (Some(&start), Some(&end)) = (first.first(), first.last()) else {
+        panic!("the table has columns");
+    };
+    order.nudge(start, Toward::Start);
+    order.nudge(end, Toward::End);
+    assert_eq!(order.columns(), first.as_slice());
+    order.nudge(start, Toward::End);
+    assert_eq!(order.columns().get(1), Some(&start));
+    order.nudge(start, Toward::Start);
+    assert_eq!(order.columns(), first.as_slice());
 }

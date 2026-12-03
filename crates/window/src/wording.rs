@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Addresses, Charts, Details, Resize, Rows, Sidebar, Theme};
+use crate::choices::{Addresses, Charts, Details, Resize, Rows, Sidebar, Theme, Toward};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -1474,6 +1474,13 @@ pub(crate) fn remove_filter(name: &str) -> String {
 
 pub(crate) fn always_shown(name: &str) -> String {
     format!("{name}, always shown")
+}
+
+pub(crate) fn move_column(name: &str, toward: Toward) -> String {
+    match toward {
+        Toward::Start => format!("Move {name} left"),
+        Toward::End => format!("Move {name} right"),
+    }
 }
 
 pub(crate) fn pin_up_to(name: &str) -> String {

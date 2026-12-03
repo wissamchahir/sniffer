@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::choices::Toward;
 use crate::menu;
 use crate::parts;
 use crate::peers::Column;
@@ -9,7 +10,6 @@ use crate::wording;
 use gpui::{Context, Div, ElementId, Role, Toggled, div, prelude::*, px};
 use sniffer_engine::setting::PlaceColumns;
 use std::collections::BTreeSet;
-use strum::VariantArray as _;
 
 #[cfg(test)]
 mod tests;
@@ -25,16 +25,17 @@ pub(crate) enum Pin {
 }
 
 pub(crate) fn chooser(
-    places: PlaceColumns,
-    hidden: &BTreeSet<Column>,
+    (places, hidden, columns): (PlaceColumns, &BTreeSet<Column>, &[Column]),
     tokens: Tokens,
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> Div {
-    let rows = Column::VARIANTS
+    let last = columns.len().saturating_sub(1);
+    let rows = columns
         .iter()
+        .enumerate()
         .zip(0_u64..)
-        .map(|(&column, order)| {
+        .map(|((place, &column), order)| {
             let name = wording::heading(column);
             let is_shown = column.is_shown(places, hidden);
             let is_locked = column == Column::Address;
@@ -44,7 +45,38 @@ pub(crate) fn chooser(
                 name.to_owned()
             };
             let selector = format!("Column {name} {}", wording::switch(is_shown));
-            div()
+            let mover = |toward: Toward, icon: Icon, is_ready: bool| {
+                let label = wording::move_column(name, toward);
+                let named = label.clone();
+                div()
+                    .id(ElementId::NamedInteger(
+                        match toward {
+                            Toward::Start => "column-start".into(),
+                            Toward::End => "column-end".into(),
+                        },
+                        order,
+                    ))
+                    .debug_selector(|| named)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(tokens::ITEM_HEIGHT))
+                    .when(is_ready, |ready| {
+                        ready
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(tokens.selected))
+                            .focus_visible(move |style| style.bg(tokens.selected))
+                            .child(icon.draw(tokens.muted, icon_side))
+                            .on_click(context.listener(move |shell, _, _, shell_context| {
+                                shell.nudge_column(column, toward, shell_context);
+                            }))
+                    })
+            };
+            let switch = div()
                 .id(ElementId::NamedInteger("column".into(), order))
                 .debug_selector(|| selector)
                 .role(Role::CheckBox)
@@ -85,7 +117,13 @@ pub(crate) fn chooser(
                         icon_side,
                     ),
                 )
-                .child(text)
+                .child(text);
+            div()
+                .flex()
+                .items_center()
+                .child(switch.flex_1())
+                .child(mover(Toward::Start, Icon::ArrowUp, place > 0))
+                .child(mover(Toward::End, Icon::ArrowDown, place < last))
         });
     div()
         .w(px(CHOOSER_WIDTH))

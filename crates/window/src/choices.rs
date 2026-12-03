@@ -410,6 +410,12 @@ impl Default for Choices {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Order(Vec<Column>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Toward {
+    Start,
+    End,
+}
+
 impl Default for Order {
     fn default() -> Self {
         Self(Column::VARIANTS.to_vec())
@@ -435,6 +441,19 @@ impl Order {
 
     pub(crate) fn columns(&self) -> &[Column] {
         &self.0
+    }
+
+    pub(crate) fn nudge(&mut self, column: Column, toward: Toward) {
+        let Some(from) = self.0.iter().position(|found| *found == column) else {
+            return;
+        };
+        let to = match toward {
+            Toward::Start => from.checked_sub(1),
+            Toward::End => from.checked_add(1).filter(|&next| next < self.0.len()),
+        };
+        if let Some(neighbour) = to {
+            self.0.swap(from, neighbour);
+        }
     }
 
     pub(crate) fn put(&mut self, column: Column, onto: Column) {

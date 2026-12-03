@@ -2,7 +2,7 @@ use crate::assets::Icon;
 use crate::bar;
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
-    self, Charts, Choice as _, Choices, Details, Resize, Sidebar, WheelText, column_saved,
+    self, Charts, Choice as _, Choices, Details, Resize, Sidebar, Toward, WheelText, column_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Field, Fields};
@@ -1953,6 +1953,17 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn nudge_column(
+        &mut self,
+        column: Column,
+        toward: Toward,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.choices.order.nudge(column, toward);
+        self.submit(Edit::Set(self.choices.order.saved()), context);
+        context.notify();
+    }
+
     pub(crate) fn put_column(
         &mut self,
         column: Column,
@@ -2674,8 +2685,11 @@ impl Render for Shell {
                     .get()
                     .map_or_else(Point::default, |area| area.bottom_left()),
                 columns::chooser(
-                    self.engine.places(),
-                    &self.choices.hidden,
+                    (
+                        self.engine.places(),
+                        &self.choices.hidden,
+                        self.choices.order.columns(),
+                    ),
                     tokens,
                     icon_side,
                     context,

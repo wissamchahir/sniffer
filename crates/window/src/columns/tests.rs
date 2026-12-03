@@ -90,3 +90,41 @@ fn a_heading_menu_pins_up_to_its_column_unpins_all_and_opens_the_chooser(app: &m
     click(window, "Menu Choose columns");
     assert!(is_drawn(window, "Column Label On"));
 }
+
+#[gpui::test]
+fn the_chooser_arrows_move_a_column_left_or_right_and_it_is_remembered(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    let left = |opened: &mut VisualTestContext, text: &'static str| {
+        opened
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .left()
+    };
+    let top = |opened: &mut VisualTestContext, text: &'static str| {
+        opened
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .top()
+    };
+    assert!(left(window, "heading Traffic") < left(window, "heading Label"));
+    click(window, "Columns");
+    assert!(is_drawn(window, "Move Address left"));
+    click(window, "Move Address left");
+    assert!(top(window, "Column Address On") < top(window, "Column Traffic On"));
+    click(window, "Move Label left");
+    assert!(top(window, "Column Label On") < top(window, "Column Traffic On"));
+    assert!(left(window, "heading Label") < left(window, "heading Traffic"));
+    let saved = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices()
+    });
+    let word = |text| WindowWord::parse(text).expect("a word");
+    assert_eq!(saved.get(&word("column-place-label")), Some(&word("1")));
+    assert_eq!(saved.get(&word("column-place-traffic")), Some(&word("2")));
+    click(window, "Move Label right");
+    click(window, "Move Label right");
+    assert!(left(window, "heading Country") < left(window, "heading Label"));
+}
