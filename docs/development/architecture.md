@@ -41,7 +41,11 @@ While a capture runs or pauses, the title bar shows its time in minutes and seco
 The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
 The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
 Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.
-An adapter with no address can't be chosen, and while a capture runs on another adapter, the picker names the one the next capture opens.
+An adapter with no address stays listed with No IPv4 address as its second line and can't be chosen.
+While a capture runs on another adapter, the picker names the one the next capture opens.
+The picker opens with a field on top and its first row that can be chosen highlighted.
+Typing filters the rows by their title and second line, Tab and the arrow keys move the highlight, Return chooses, and Escape closes without a change.
+Each row starts with a mark: Ethernet or Wi-Fi from the adapter's `adapter::Medium`, a computer for any other adapter, and one devices mark for every device, because Windows reports no kind for a device.
 A replay lists its one adapter.
 Quitting the window stops the engine.
 On Windows without `--replay`, the window runs the engine on `Parts::windows()`.
@@ -175,7 +179,7 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - Find a peer, Filter peers, and Clear filters while a filter is in use
 - Choose columns, and Copy address while a peer is selected
 - Dismiss notice
-- the picker, import, export and the two table exports
+- Change adapter…, which opens the picker, and import, export and the two table exports
 - New list, every view and page, and each Settings category
 - Switch appearance, and Change colorway…, which lists the colorways for the theme on screen with the current one marked
 - Open first run… and Check capture setup…, which open first run on Welcome or on Capture
