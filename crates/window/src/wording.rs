@@ -71,7 +71,7 @@ pub(crate) const NO_ONE_SAVED: &str = "No one is saved";
 pub(crate) const HOW_TO_SAVE: &str =
     "To save someone, give them a label or a note, or add them to a list.";
 pub(crate) const HOW_TO_ADD_TO_A_LIST: &str =
-    "To add someone, right-click them in another view and select this list.";
+    "To add someone, drag them onto this list, or right-click them and select Add to list.";
 pub(crate) const NEVER: &str = "Never";
 pub(crate) const NOT_IN_THE_CAPTURE: &str = "This address isn't in the current capture.";
 pub(crate) const LABEL: &str = "Label";
@@ -82,6 +82,9 @@ pub(crate) const CREATE_LIST: &str = "Create list";
 pub(crate) const ADD_TO_LIST: &str = "Add to list";
 pub(crate) const FILTER_LISTS: &str = "Filter lists";
 pub(crate) const SAVE_LISTS: &str = "Save lists";
+pub(crate) const ADD_FROM_SESSION: &str = "Add from session";
+pub(crate) const FILTER_PEOPLE: &str = "Filter people";
+pub(crate) const ADD_PEOPLE: &str = "Add people";
 pub(crate) const RENAME_LIST: &str = "Rename list";
 pub(crate) const DELETE_LIST: &str = "Delete list";
 pub(crate) const COPY: &str = "Copy";
@@ -1545,6 +1548,10 @@ pub(crate) fn chosen(is_on: bool) -> &'static str {
 
 pub(crate) fn next_adapter(name: &str) -> String {
     format!("Sniffer opens {name} when the next capture starts.")
+}
+
+pub(crate) fn add_to_named(list: &str) -> String {
+    format!("Add to {}", text::shown(list))
 }
 
 pub(crate) fn carried(people: usize) -> String {

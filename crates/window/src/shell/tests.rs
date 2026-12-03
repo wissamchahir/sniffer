@@ -187,7 +187,7 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
     assert!(is_drawn(window, "Friends is empty"));
     assert!(is_drawn(
         window,
-        "To add someone, right-click them in another view and select this list."
+        "To add someone, drag them onto this list, or right-click them and select Add to list."
     ));
     choose(window, "Left");
     assert!(is_drawn(window, "Ready to capture"));

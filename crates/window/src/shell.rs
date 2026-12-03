@@ -613,6 +613,65 @@ impl Shell {
         Ok(())
     }
 
+    fn session_people(&self) -> Vec<palette::Choice<IpAddr>> {
+        let Some(view) = self.engine.view() else {
+            return Vec::new();
+        };
+        let notebook = self.engine.notebook().ok();
+        let addresses = self.choices.addresses;
+        view.sightings
+            .rows
+            .iter()
+            .filter(|sighting| {
+                Place::Everyone.holds(sighting, Status::of(sighting, &view.sightings))
+            })
+            .map(|sighting| {
+                let address = sighting.address;
+                let shown = wording::address(address, addresses);
+                let label = notebook.and_then(|known| known.labels.get(&address));
+                let item = match label {
+                    Some(text) => Item::new(text.clone()).with_subtitle(shown),
+                    None => Item::new(shown),
+                };
+                palette::Choice {
+                    item,
+                    value: address,
+                    is_ticked: false,
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn ask_add_from_session(
+        &mut self,
+        list: ListName,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let question = palette::Several::new(
+            (
+                Prompt::new(wording::add_to_named(list.text()), wording::FILTER_PEOPLE),
+                wording::ADD_PEOPLE,
+            ),
+            self.session_people(),
+            None,
+            move |shell, picked, _, shell_context| {
+                let peers: BTreeSet<IpAddr> = picked.ticked.into_iter().collect();
+                if !peers.is_empty() {
+                    shell.submit(
+                        Edit::AddToList {
+                            list: list.clone(),
+                            peers,
+                        },
+                        shell_context,
+                    );
+                }
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::Several(question), window, context);
+    }
+
     fn ask_rename(&mut self, list: ListName, window: &mut Window, context: &mut Context<'_, Self>) {
         let start = list.text().to_owned();
         let question = Text::new(
@@ -2828,6 +2887,22 @@ impl Shell {
         self.shown().filter(|_| !self.is_zoomed)
     }
 
+    fn add_from_session(&self, tokens: Tokens, context: &Context<'_, Self>) -> Option<AnyElement> {
+        let Place::List(name) = &self.place else {
+            return None;
+        };
+        let list = ListName::parse(name).ok()?;
+        let has_people = !self.session_people().is_empty();
+        has_people.then(|| {
+            parts::button(wording::ADD_FROM_SESSION, tokens)
+                .px(px(tokens::GAP))
+                .on_click(context.listener(move |shell, _, window, shell_context| {
+                    shell.ask_add_from_session(list.clone(), window, shell_context);
+                }))
+                .into_any_element()
+        })
+    }
+
     fn carried(&self, address: IpAddr) -> BTreeSet<IpAddr> {
         self.selected
             .as_ref()
@@ -3055,6 +3130,7 @@ impl Render for Shell {
                                         )
                                         .into_any_element()
                                     }),
+                                add_from_session: self.add_from_session(tokens, context),
                             },
                             self.table(window, tokens, context),
                             tokens,

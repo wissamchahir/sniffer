@@ -6,7 +6,7 @@ use crate::tests::{
 };
 use crate::wording;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use sniffer_engine::storage::{EditError, Problem};
+use sniffer_engine::storage::{Edit, EditError, ListName, Problem};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -79,7 +79,7 @@ fn the_plus_beside_saved_makes_an_empty_list_that_stays_after_a_restart(app: &mu
     assert!(is_drawn(window, "Crew is empty"));
     assert!(is_drawn(
         window,
-        "To add someone, right-click them in another view and select this list."
+        "To add someone, drag them onto this list, or right-click them and select Add to list."
     ));
     stop(&shell, window);
     let (again, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
@@ -491,4 +491,55 @@ fn dragging_a_saved_person_onto_another_list_adds_them(app: &mut TestAppContext)
         on_list(&shell, window, "Avoid"),
         BTreeSet::from([FRIEND.into(), CREW])
     );
+}
+
+#[gpui::test]
+fn an_empty_list_says_how_to_add_people_and_adds_them_from_the_session(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER, QUAD])), 2);
+    save(
+        &shell,
+        window,
+        vec![
+            Edit::MakeList(ListName::parse("Crew").expect("a list name")),
+            label(QUAD, "Quad"),
+        ],
+    );
+    click(window, "Crew");
+    assert!(is_drawn(window, "Crew is empty"));
+    assert!(is_drawn(
+        window,
+        "To add someone, drag them onto this list, or right-click them and select Add to list."
+    ));
+    click(window, "Add from session");
+    assert!(is_drawn(window, "Title Add to Crew"));
+    assert!(is_drawn(window, "Unticked 8.8.8.8"));
+    assert!(is_drawn(window, "Unticked Quad"));
+    assert!(is_drawn(window, "Add people 0 ticked"));
+    window.simulate_input("Quad");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Ticked Quad"));
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::from([QUAD]));
+    assert!(!is_drawn(window, "Crew is empty"));
+    assert!(!is_drawn(window, "Add from session"));
+}
+
+#[gpui::test]
+fn an_empty_list_offers_no_add_from_session_without_a_session(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(
+        &shell,
+        window,
+        vec![Edit::MakeList(
+            ListName::parse("Crew").expect("a list name"),
+        )],
+    );
+    click(window, "Crew");
+    assert!(is_drawn(window, "Crew is empty"));
+    assert!(!is_drawn(window, "Add from session"));
 }
