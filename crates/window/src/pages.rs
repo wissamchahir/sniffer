@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::flags::{self, Flag};
+use crate::panel;
 use crate::picker::{self, Pick};
 use crate::search::Query;
 use crate::selection::{Click, Selection};
@@ -136,7 +137,7 @@ pub(crate) fn history(
                 wording::SEARCH_COVERS.into(),
             )
         };
-        return page("history", [line(tokens).child(words(title, steps, tokens))]);
+        return page("history", [panel::empty_note(title, steps, tokens)]);
     }
     let rows = matching.into_iter().zip(0_u64..).map(|(summary, order)| {
         let address = summary.address;

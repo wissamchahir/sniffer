@@ -98,32 +98,38 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
         )
         .children(shown.chips)
         .children(table)
-        .children(empty.filter(|_| !has_table).map(|(title, steps)| {
-            let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+        .children(
+            empty
+                .filter(|_| !has_table)
+                .map(|(title, steps)| empty_note(title, steps, tokens)),
+        )
+}
+
+pub(crate) fn empty_note(title: SharedString, steps: SharedString, tokens: Tokens) -> Div {
+    let (title_selector, steps_selector) = (title.to_string(), steps.to_string());
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(tokens::GAP))
+        .p(px(tokens::EMPTY_INSET))
+        .text_center()
+        .child(
             div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap(px(tokens::GAP))
-                .p(px(tokens::EMPTY_INSET))
-                .text_center()
-                .child(
-                    div()
-                        .debug_selector(|| title_selector)
-                        .text_size(px(tokens::EMPTY_TITLE_SIZE))
-                        .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| steps_selector)
-                        .text_color(tokens.muted)
-                        .child(steps),
-                )
-        }))
+                .debug_selector(|| title_selector)
+                .text_size(px(tokens::EMPTY_TITLE_SIZE))
+                .line_height(px(tokens::EMPTY_TITLE_LINE_HEIGHT))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(|| steps_selector)
+                .text_color(tokens.muted)
+                .child(steps),
+        )
 }
 
 fn empty_state(

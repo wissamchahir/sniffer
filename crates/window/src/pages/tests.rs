@@ -194,3 +194,17 @@ fn devices_keeps_all_devices_and_says_when_it_finds_none(app: &mut TestAppContex
         "Sniffer lists the devices that Windows knows on the capture adapter\u{2019}s network and the devices that the capture heard."
     ));
 }
+
+#[gpui::test]
+fn history_with_no_one_met_twice_says_so_where_every_empty_view_does(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let ready = window
+        .debug_bounds("Ready to capture")
+        .expect("Everyone is ready to capture");
+    click(window, "History");
+    let none = window
+        .debug_bounds("No one met twice")
+        .expect("History says no one is met twice");
+    assert_eq!(none.center().y, ready.center().y);
+}
