@@ -2365,3 +2365,38 @@ fn stop_says_when_the_capture_had_panicked() {
     assert!(until(&broken, || broken.died().is_some()));
     assert!(matches!(broken.stop(), Err(StopError::Service(_))));
 }
+
+#[test]
+fn undoes_one_step_at_a_time_and_does_nothing_once_none_are_left() {
+    let scratch = Scratch::new();
+    let running = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let crew = ListName::parse("Crew").expect("a list name");
+    let label_of = |sniffer: &Sniffer| sniffer.notes(FRIEND.into()).expect("the notes read").label;
+    assert_eq!(running.edit(label("Friend")).wait(), Ok(()));
+    assert_eq!(
+        running
+            .edit_together(vec![
+                label("Old friend"),
+                Edit::AddToList {
+                    list: crew,
+                    peers: BTreeSet::from([FRIEND.into()]),
+                },
+            ])
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(
+        running
+            .edit(Edit::from(SettingValue::Lookups(false)))
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running).as_deref(), Some("Friend"));
+    assert_eq!(list_names(&running), Vec::<String>::new());
+    assert!(!running.storage_handle().read(Stored::is_lookups_enabled));
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running), None);
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running), None);
+}

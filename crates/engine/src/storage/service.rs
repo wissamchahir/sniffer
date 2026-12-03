@@ -1,6 +1,7 @@
 use std::mem;
 use std::net::IpAddr;
 use std::path::Path;
+use std::slice;
 use std::time::Instant;
 
 use crate::capturing::Feed;
@@ -12,7 +13,7 @@ use crate::session::Stay;
 use crate::storage::address_list::AddressList;
 use crate::storage::database::Database;
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory, PeerSummary};
-use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
+use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded, Undo};
 use crate::storage::notebook_file::{Counts, ImportMode, ImportReport, NotebookFile};
 
 use super::{history, notebook};
@@ -24,6 +25,8 @@ use super::reply::{Problem, StorageReply};
 #[derive(Debug)]
 pub enum Command {
     Edit(Edit, StorageReply<()>),
+    EditTogether(Vec<Edit>, StorageReply<()>),
+    Undo(StorageReply<()>),
     Import {
         file: NotebookFile,
         mode: ImportMode,
@@ -142,6 +145,7 @@ impl Storage {
 pub struct StorageService {
     stored: Publisher<Stored>,
     storage: Storage,
+    undoable: Vec<Undo>,
 }
 
 impl StorageService {
@@ -171,7 +175,11 @@ impl StorageService {
                 Err(problem) => current_stored.notebook_problem = Some(problem),
             }
         });
-        Self { stored, storage }
+        Self {
+            stored,
+            storage,
+            undoable: Vec::new(),
+        }
     }
 
     fn write<T>(
@@ -185,6 +193,21 @@ impl StorageService {
             }
         });
         Ok(changed.value)
+    }
+
+    fn edit(&mut self, edits: &[Edit]) -> Result<(), Problem> {
+        let undo = self.write(|database| notebook::edit(database, edits))?;
+        if !undo.is_empty() {
+            self.undoable.push(undo);
+        }
+        Ok(())
+    }
+
+    fn undo(&mut self) -> Result<(), Problem> {
+        match self.undoable.pop() {
+            Some(undo) => self.write(|database| notebook::undo(database, &undo)),
+            None => Ok(()),
+        }
     }
 
     fn hide(&mut self, approved: Vec<Approved>) -> Result<Vec<Outcome>, Problem> {
@@ -254,8 +277,9 @@ impl Service for StorageService {
 
     fn command(&mut self, command: Command, now: Moment) {
         match command {
-            Command::Edit(edit, reply) => reply
-                .send(self.write(|database| notebook::apply(database, &edit).map(Changed::one))),
+            Command::Edit(edit, reply) => reply.send(self.edit(slice::from_ref(&edit))),
+            Command::EditTogether(edits, reply) => reply.send(self.edit(&edits)),
+            Command::Undo(reply) => reply.send(self.undo()),
             Command::Import { file, mode, reply } => {
                 reply.send(self.write(|database| notebook::import(database, &file, mode)));
             }

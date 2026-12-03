@@ -367,6 +367,16 @@ impl Sniffer {
         send(&self.storage, |reply| StorageCommand::Edit(edit, reply))
     }
 
+    pub fn edit_together(&self, edits: Vec<Edit>) -> Pending<()> {
+        send(&self.storage, |reply| {
+            StorageCommand::EditTogether(edits, reply)
+        })
+    }
+
+    pub fn undo(&self) -> Pending<()> {
+        send(&self.storage, StorageCommand::Undo)
+    }
+
     pub fn check_import(
         &self,
         file: &NotebookFile,

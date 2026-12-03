@@ -218,6 +218,11 @@ The engine stores each pair under its name and never reads its meaning, and `sni
 - `Edit::RenameList` renames a list and keeps its people, place and color.
 - `Edit::AddToList` and `Edit::RemoveFromList` change several peers in one transaction, and a removal refuses them all when one isn't on the list.
 - `Edit::DeleteList` deletes a list and takes everyone off it, and their labels, notes and other lists stay.
+- `Sniffer::edit_together` saves several edits in one transaction or none, as one step to undo.
+- `Sniffer::undo` reverses the last step that changed a label, a note or a list, one step at a time, and does nothing when no step is left.
+  Storage reads each edit's inverse from the notebook in the edit's own transaction, so a front end never builds one.
+  A deleted list comes back with its people, its color and its place, and the steps last until the engine stops.
+- An edit that changes nothing and `Edit::Set` leave no step to undo.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.

@@ -3,6 +3,7 @@ mod notes;
 mod peer_lists;
 mod rules;
 mod settings;
+mod undo;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ pub use peer_lists::{ListColor, SavedList};
 pub(crate) use rules::{change as change_rule, remove as remove_rule};
 pub use settings::SettingValue;
 pub(crate) use settings::Settings;
+pub(crate) use undo::{Undo, edit, undo};
 
 const LAYOUT_1: &str = "
     CREATE TABLE peers(
@@ -326,8 +328,13 @@ pub(crate) fn write_noted(
     .map(Change::Note)
 }
 
+#[cfg(test)]
 pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
-    database.transaction(|transaction_database| match edit {
+    database.transaction(|transaction_database| change(transaction_database, edit))
+}
+
+fn change(transaction_database: &Database, edit: &Edit) -> Result<Change, EditError> {
+    match edit {
         Edit::Label { peer, text } => write_noted(
             transaction_database,
             Noted::Label,
@@ -358,7 +365,7 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         }
         Edit::DeleteList(list) => peer_lists::delete(transaction_database, list).map(Change::List),
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
-    })
+    }
 }
 
 pub(crate) fn import(
