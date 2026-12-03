@@ -7,6 +7,7 @@ use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext, point, px,
 };
+use sniffer_engine::storage::{Edit, ListName, Mark};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::time::Duration;
 
@@ -396,4 +397,40 @@ fn the_sidebar_text_size_runs_from_13_to_15_and_scales_the_rows(app: &mut TestAp
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     assert_eq!(height_of(window, "Joined"), 28.0);
+}
+
+#[gpui::test]
+fn an_icon_only_list_keeps_its_unseen_mark_at_its_corner_without_the_bell(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let crew = ListName::parse("Crew").expect("a list name");
+    save(
+        &shell,
+        window,
+        vec![
+            Edit::MakeList(crew.clone()),
+            Edit::MuteList {
+                list: crew.clone(),
+                is_muted: true,
+            },
+            Edit::MarkList {
+                list: crew,
+                mark: Mark::Unseen,
+            },
+        ],
+    );
+    assert!(is_drawn(window, "Muted Crew"));
+    assert!(is_drawn(window, "Unseen Crew"));
+    drag_edge(window, -150.0);
+    assert!(!is_drawn(window, "Session"));
+    assert!(!is_drawn(window, "Muted Crew"));
+    let row = window
+        .debug_bounds("Crew")
+        .expect("the list's row is drawn");
+    let mark = window
+        .debug_bounds("Unseen Crew")
+        .expect("the unseen mark is drawn");
+    assert_eq!(mark.top_right(), row.top_right());
 }

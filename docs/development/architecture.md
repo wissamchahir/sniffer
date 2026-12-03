@@ -158,7 +158,7 @@ A person arrives when the session holds them first or after a rejoin, at the tim
 Opening the list, or Mark as seen, marks it seen through its latest arrival with `Edit::MarkList`, and an arrival at or before that time never marks it again.
 Mark as unseen sets the mark by hand, and it stays until the list is opened again or someone arrives in it while it is open.
 A muted list shows a crossed bell after its name, keeps its unseen mark and raises no alert for its people.
-In an icon-only sidebar a list shows its unseen mark at the icon's corner and no bell.
+In an icon-only sidebar, a list shows its unseen mark at the top right corner of its row and no bell.
 The palette offers the open list's Mark as seen or Mark as unseen and its Mute list or Unmute list.
 The mute and the marks stay after a restart, and Undo leaves them alone.
 Rename asks for the new name in the palette, and the field starts with the present name.

@@ -610,12 +610,7 @@ fn item(
                 div()
                     .debug_selector(|| unseen_selector)
                     .flex_none()
-                    .when(is_icons, |corner| {
-                        corner
-                            .absolute()
-                            .top(px(tokens::GAP))
-                            .right(px(tokens::GAP))
-                    })
+                    .when(is_icons, |corner| corner.absolute().top_0().right_0())
                     .size(px(tokens::UNSEEN_MARK))
                     .bg(tokens.accent),
             )
