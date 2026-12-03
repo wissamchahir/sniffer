@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::choices::Addresses;
 use crate::flags::{self, Flag};
 use crate::peers::Status;
 use crate::search::Query;
@@ -84,6 +85,7 @@ pub(crate) struct Saved<'shell> {
     pub(crate) query: &'shell Query,
     pub(crate) row_height: f32,
     pub(crate) room: f32,
+    pub(crate) addresses: Addresses,
 }
 
 impl Saved<'_> {
@@ -177,7 +179,7 @@ impl Saved<'_> {
         };
         match column {
             Column::Label => text_of(&self.notebook.labels),
-            Column::Address => address.to_string(),
+            Column::Address => wording::address(address, self.addresses),
             Column::Country => sighting
                 .and_then(|found| found.country.as_ref())
                 .map_or_else(String::new, |country| {
@@ -384,7 +386,7 @@ pub(crate) fn row(
             frame
                 .id(("person", place))
                 .role(Role::Row)
-                .aria_label(address.to_string())
+                .aria_label(wording::address(address, saved.addresses))
                 .aria_selected(is_selected)
                 .relative()
                 .when(is_selected, |selected| {

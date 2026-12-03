@@ -1,5 +1,5 @@
 use crate::charts::Metric;
-use crate::choices::{Charts, Details, Rows, Sidebar, Theme};
+use crate::choices::{Addresses, Charts, Details, Rows, Sidebar, Theme};
 use crate::details::{Fact, Section};
 use crate::engine::{Control, Unstarted};
 use crate::filters::Field;
@@ -114,6 +114,11 @@ pub(crate) const RESET_LAYOUT_DOES: &str =
     "Returns the sidebar, details and charts to their defaults.";
 pub(crate) const SHOW_SOURCES: &str = "Show sources";
 pub(crate) const SHOW_SOURCES_DOES: &str = "Shows where each value in the details came from.";
+pub(crate) const HIDE_ADDRESSES: &str = "Hide addresses";
+pub(crate) const HIDE_ADDRESSES_DOES: &str =
+    "Covers every peer address and hostname, such as while you share your screen.";
+const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
@@ -600,10 +605,10 @@ pub(crate) fn sort_by(column: Column) -> String {
     format!("Sort by {}", heading(column))
 }
 
-pub(crate) fn cell(value: &Value) -> String {
+pub(crate) fn cell(value: &Value, addresses: Addresses) -> String {
     match value {
         Value::Blank => String::new(),
-        Value::Address(address) => address.to_string(),
+        Value::Address(shown) => address(*shown, addresses),
         Value::Text(text) => text.clone().unwrap_or_default(),
         Value::Type(ip_type) => self::ip_type(*ip_type).to_owned(),
         Value::Rate(packets) => packets.map_or_else(String::new, text::grouped),
@@ -714,6 +719,21 @@ pub(crate) fn details(details: Details) -> &'static str {
     }
 }
 
+pub(crate) fn address(address: IpAddr, addresses: Addresses) -> String {
+    match (addresses, address) {
+        (Addresses::Shown, _) => address.to_string(),
+        (Addresses::Hidden, IpAddr::V4(_)) => COVERED_IPV4.to_owned(),
+        (Addresses::Hidden, IpAddr::V6(_)) => COVERED_IPV6.to_owned(),
+    }
+}
+
+pub(crate) fn hostname(name: &str, addresses: Addresses) -> String {
+    match addresses {
+        Addresses::Shown => text::shown(name),
+        Addresses::Hidden => HIDDEN.to_owned(),
+    }
+}
+
 pub(crate) fn switch(is_on: bool) -> &'static str {
     if is_on { "On" } else { "Off" }
 }
@@ -763,10 +783,17 @@ pub(crate) fn alert_does(kind: AlertKind) -> String {
     )
 }
 
-pub(crate) fn rule_target(target: &Target) -> String {
+pub(crate) fn rule_target(target: &Target, addresses: Addresses) -> String {
     match target {
-        Target::Address(address) => format!("Address {address}"),
-        Target::Block(block) => format!("Block {block}"),
+        Target::Address(shown) => format!("Address {}", address(*shown, addresses)),
+        Target::Block(block) => match addresses {
+            Addresses::Shown => format!("Block {block}"),
+            Addresses::Hidden => format!(
+                "Block {}/{}",
+                address(block.first_address(), addresses),
+                block.prefix_length()
+            ),
+        },
         Target::Network(network) => format!("Network AS{}", network.number()),
         Target::Organization(organization) => format!("Organization {}", text::shown(organization)),
         Target::Type(named) => format!("IP type {}", ip_type(*named)),
@@ -852,6 +879,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Details(Details::Below) => "Move details below".to_owned(),
         Command::Charts(Charts::Shown) => "Show charts".to_owned(),
         Command::Charts(Charts::Hidden) => "Hide charts".to_owned(),
+        Command::Addresses(Addresses::Shown) => "Show addresses".to_owned(),
+        Command::Addresses(Addresses::Hidden) => HIDE_ADDRESSES.to_owned(),
     }
 }
 
@@ -873,7 +902,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Show(_)
         | Command::Category(_)
         | Command::Details(_)
-        | Command::Charts(_) => self::command(command),
+        | Command::Charts(_)
+        | Command::Addresses(_) => self::command(command),
     }
 }
 

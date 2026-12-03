@@ -284,6 +284,7 @@ impl Shell {
             sidebar: self.choices.sidebar,
             details: self.choices.details,
             charts: self.choices.charts,
+            addresses: self.choices.addresses,
             lists,
         };
         palette::commands(&offered, &self.command_search.read(context).value())
@@ -334,7 +335,8 @@ impl Shell {
             }
             Command::Copy => {
                 if let Some(address) = self.selected() {
-                    context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+                    let shown = wording::address(address, self.choices.addresses);
+                    context.write_to_clipboard(ClipboardItem::new_string(shown));
                 }
             }
             Command::Source => self.open_picker(window, context),
@@ -360,6 +362,9 @@ impl Shell {
             }
             Command::Charts(charts) => {
                 self.change_setting(Change::Charts(charts), window, context);
+            }
+            Command::Addresses(addresses) => {
+                self.change_setting(Change::Addresses(addresses), window, context);
             }
         }
         context.notify();
@@ -563,6 +568,10 @@ impl Shell {
                 self.choices.charts = charts;
                 charts.saved()
             }
+            Change::Addresses(addresses) => {
+                self.choices.addresses = addresses;
+                addresses.saved()
+            }
             Change::Sources(sources) => {
                 self.choices.sources = sources;
                 sources.saved()
@@ -637,7 +646,7 @@ impl Shell {
     }
 
     fn hide(&mut self, target: Target) {
-        let shown = wording::rule_target(&target);
+        let shown = wording::rule_target(&target, self.choices.addresses);
         if let Err(error) = self.engine.hide(target) {
             self.message = Some(wording::unhidden(&shown, &error).into());
         }
@@ -1201,7 +1210,8 @@ impl Shell {
         self.overlay = None;
         match choice {
             Choice::Copy => {
-                context.write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+                let shown = wording::address(address, self.choices.addresses);
+                context.write_to_clipboard(ClipboardItem::new_string(shown));
             }
             Choice::Label => self.fields.label.update(context, |input, input_context| {
                 input.focus(window, input_context);
@@ -1215,7 +1225,8 @@ impl Shell {
                 }),
             Choice::Hide => {
                 if let Err(error) = self.engine.hide(Target::Address(address)) {
-                    self.message = Some(wording::unhidden(&address.to_string(), &error).into());
+                    let shown = wording::address(address, self.choices.addresses);
+                    self.message = Some(wording::unhidden(&shown, &error).into());
                 }
             }
         }
@@ -1468,6 +1479,7 @@ impl Shell {
             query,
             row_height: self.choices.rows.height(),
             room: self.table_room(self.width),
+            addresses: self.choices.addresses,
         })
     }
 
@@ -1537,7 +1549,7 @@ impl Shell {
             Place::History => {
                 return pages::history(
                     self.history.as_ref()?,
-                    self.engine.notebook().ok(),
+                    (self.engine.notebook().ok(), self.choices.addresses),
                     window.scale_factor(),
                     tokens,
                 );
@@ -1627,6 +1639,7 @@ impl Shell {
                     index,
                     place: &self.place,
                     is_selected,
+                    addresses: self.choices.addresses,
                 };
                 table::row(&peer, &layout, (across, scale), tokens, context)
             })
@@ -1719,6 +1732,7 @@ impl Render for Shell {
                     scale: window.scale_factor(),
                     placement: self.choices.details,
                     sources: self.choices.sources,
+                    addresses: self.choices.addresses,
                 },
                 tokens,
                 context,

@@ -1,4 +1,5 @@
 use crate::assets::Icon;
+use crate::choices::Addresses;
 use crate::flags::{self, Flag};
 use crate::picker::{self, Pick};
 use crate::shell::Shell;
@@ -58,7 +59,7 @@ fn line(tokens: Tokens) -> Div {
 
 pub(crate) fn history(
     history: &History,
-    notebook: Option<&NotebookFile>,
+    (notebook, addresses): (Option<&NotebookFile>, Addresses),
     scale: f32,
     tokens: Tokens,
 ) -> Option<Stateful<Div>> {
@@ -118,7 +119,7 @@ pub(crate) fn history(
                     .font_family(tokens::MONO)
                     .text_size(px(tokens::HEADING_SIZE))
                     .text_color(tokens.muted)
-                    .child(address.to_string()),
+                    .child(wording::address(address, addresses)),
             )
             .child(
                 div()

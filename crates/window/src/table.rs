@@ -1,3 +1,4 @@
+use crate::choices::Addresses;
 use crate::filters::Filters;
 use crate::flags::{self, Flag};
 use crate::peers::{self, Column, Sort, Status};
@@ -201,6 +202,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) index: usize,
     pub(crate) place: &'view Place,
     pub(crate) is_selected: bool,
+    pub(crate) addresses: Addresses,
 }
 
 pub(crate) struct Shown<'shell> {
@@ -517,7 +519,10 @@ pub(crate) fn row(
         columns
             .iter()
             .map(|&(column, width)| {
-                let text = wording::cell(&column.value(sighting, status, peer.view.now));
+                let text = wording::cell(
+                    &column.value(sighting, status, peer.view.now),
+                    peer.addresses,
+                );
                 let selector = format!("{} of {address}: {text}", wording::heading(column));
                 let color = ink(peer.place, status, column, tokens);
                 let flag = sighting
@@ -540,7 +545,7 @@ pub(crate) fn row(
         div()
             .id(("peer", peer.index))
             .role(Role::Row)
-            .aria_label(address.to_string())
+            .aria_label(wording::address(address, peer.addresses))
             .aria_selected(peer.is_selected)
             .relative()
             .flex()

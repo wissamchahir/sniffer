@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Charts, Choices, Details, Rows, Sidebar, SourceLines, Theme};
+use crate::choices::{Addresses, Charts, Choices, Details, Rows, Sidebar, SourceLines, Theme};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
@@ -68,6 +68,7 @@ pub(crate) enum Change {
     Charts(Charts),
     ResetLayout,
     Sources(SourceLines),
+    Addresses(Addresses),
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -247,6 +248,15 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
                 Change::Sources(choices.sources.other()),
             ),
         ),
+        entry(
+            Category::Table,
+            wording::HIDE_ADDRESSES,
+            wording::HIDE_ADDRESSES_DOES,
+            Control::Switch(
+                choices.addresses == Addresses::Hidden,
+                Change::Addresses(choices.addresses.other()),
+            ),
+        ),
     ];
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {
         let is_shown = facts.places.is_shown(column);
@@ -304,7 +314,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
     all.extend(facts.rules.iter().map(|rule| {
         entry(
             Category::Rules,
-            &wording::rule_target(&rule.target),
+            &wording::rule_target(&rule.target, choices.addresses),
             &wording::rule_number(rule.id),
             Control::Rule(rule.clone()),
         )

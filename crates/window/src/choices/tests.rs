@@ -1,6 +1,6 @@
 use super::{
-    Charts, Choice as _, Choices, Details, Rows, Sidebar, SourceLines, Theme, column_saved,
-    hidden_at_first,
+    Addresses, Charts, Choice as _, Choices, Details, Rows, Sidebar, SourceLines, Theme,
+    column_saved, hidden_at_first,
 };
 use crate::peers::Column;
 use crate::tokens::{Accent, Appearance};
@@ -30,6 +30,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         details: Details::Right,
         charts: Charts::Shown,
         sources: SourceLines::Hidden,
+        addresses: Addresses::Shown,
         hidden: hidden_at_first(),
     };
     assert_eq!(Choices::read(&BTreeMap::new()), first);
@@ -42,7 +43,8 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("sidebar", "hidden"),
             ("details", "below"),
             ("charts", "hidden"),
-            ("sources", "shown")
+            ("sources", "shown"),
+            ("addresses", "hidden")
         ])),
         Choices {
             theme: Theme::Dark,
@@ -52,6 +54,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             details: Details::Below,
             charts: Charts::Hidden,
             sources: SourceLines::Shown,
+            addresses: Addresses::Hidden,
             ..first.clone()
         }
     );

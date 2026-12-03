@@ -2,7 +2,9 @@ use super::{Category, Facts, entries, found};
 use crate::choices::Choices;
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
-use crate::tests::{capturing, click, engine_keeping, hearing, is_drawn, open_on, refresh};
+use crate::tests::{
+    capturing, click, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
+};
 use crate::tokens::{Accent, Appearance};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
@@ -240,6 +242,38 @@ fn reset_layout_returns_the_sidebar_details_and_charts_to_their_defaults(app: &m
     ] {
         assert_eq!(saved.get(&word(name)), Some(&word(value)), "{name}");
     }
+}
+
+#[gpui::test]
+fn hide_addresses_covers_the_table_the_details_saved_people_and_copies(app: &mut TestAppContext) {
+    const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    save(&shell, window, vec![listed(GOOGLE, "Friends")]);
+    click(window, ROW);
+    assert!(is_drawn(window, "Header 8.8.8.8"));
+    click(window, "Settings");
+    click(window, "Table");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    let covered_row: &'static str = format!("Address of 8.8.8.8: {COVERED}").leak();
+    let covered_details: &'static str = format!("Header {COVERED}").leak();
+    assert!(is_drawn(window, covered_row));
+    assert!(!is_drawn(window, ROW));
+    assert!(is_drawn(window, covered_details));
+    click(window, "Copy address");
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some(COVERED.to_owned())
+    );
+    click(window, "All saved");
+    assert!(is_drawn(window, covered_row));
+    assert_eq!(
+        window_words(&shell, window).get(&word("addresses")),
+        Some(&word("hidden"))
+    );
+    let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    assert!(is_drawn(again, covered_row));
 }
 
 #[gpui::test]

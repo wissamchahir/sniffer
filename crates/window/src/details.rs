@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Details, SourceLines};
+use crate::choices::{Addresses, Details, SourceLines};
 use crate::flags::{self, Flag};
 use crate::parts;
 use crate::shell::Shell;
@@ -124,9 +124,14 @@ pub(crate) struct Shown<'shell> {
     pub(crate) scale: f32,
     pub(crate) placement: Details,
     pub(crate) sources: SourceLines,
+    pub(crate) addresses: Addresses,
 }
 
-pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec<FactRow> {
+pub(crate) fn facts(
+    sighting: &Sighting,
+    now: SystemTime,
+    (has_city, addresses): (bool, Addresses),
+) -> Vec<FactRow> {
     let row = |fact: Fact, value: Option<String>, source: Option<Source>| {
         value.map(|known| FactRow {
             fact,
@@ -171,7 +176,7 @@ pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec
             sighting
                 .hostname
                 .as_ref()
-                .map(|hostname| text::shown(hostname.name())),
+                .map(|hostname| wording::hostname(hostname.name(), addresses)),
             sighting.hostname_source,
         ),
         row(
@@ -213,9 +218,11 @@ pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec
 }
 
 pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
-    let address = shown.address;
+    let address = wording::address(shown.address, shown.addresses);
+    let copied = address.clone();
+    let copy_text = address.clone();
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
-        facts(sighting, shown.now, shown.has_city)
+        facts(sighting, shown.now, (shown.has_city, shown.addresses))
     });
     let sections = [Section::Location, Section::Network, Section::Traffic]
         .into_iter()
@@ -251,13 +258,13 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
                 .truncate()
                 .font_family(tokens::MONO)
                 .font_weight(FontWeight::MEDIUM)
-                .child(address.to_string()),
+                .debug_selector(|| format!("Header {copied}"))
+                .child(address),
         )
         .child(
             parts::button(wording::COPY_ADDRESS, tokens).on_click(context.listener(
                 move |_, _, _, shell_context| {
-                    shell_context
-                        .write_to_clipboard(ClipboardItem::new_string(address.to_string()));
+                    shell_context.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
                 },
             )),
         )

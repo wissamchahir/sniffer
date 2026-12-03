@@ -1,7 +1,7 @@
 mod action;
 
 use crate::assets::Icon;
-use crate::choices::{Charts, Details, Sidebar};
+use crate::choices::{Addresses, Charts, Details, Sidebar};
 use crate::engine::Control;
 use crate::settings::Category;
 use crate::shell::Shell;
@@ -60,6 +60,7 @@ pub(crate) enum Command {
     Sidebar(Sidebar),
     Details(Details),
     Charts(Charts),
+    Addresses(Addresses),
 }
 
 pub(crate) struct Offered<'shell> {
@@ -69,6 +70,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) sidebar: Sidebar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
+    pub(crate) addresses: Addresses,
     pub(crate) lists: Vec<Place>,
 }
 
@@ -104,7 +106,8 @@ impl Command {
             | Self::Show(_)
             | Self::Category(_)
             | Self::Details(_)
-            | Self::Charts(_) => None,
+            | Self::Charts(_)
+            | Self::Addresses(_) => None,
         }
     }
 }
@@ -238,6 +241,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::Sidebar(offered.sidebar.other()),
             Command::Details(offered.details.other()),
             Command::Charts(offered.charts.other()),
+            Command::Addresses(offered.addresses.other()),
         ])
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([

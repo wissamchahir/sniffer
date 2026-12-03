@@ -216,7 +216,7 @@ impl Value {
                 .as_ref()
                 .filter(|known| !known.is_empty())
                 .map_or(Key::Missing, |known| Key::Text(known.to_lowercase())),
-            Self::Type(_) => Key::Text(wording::cell(self).to_lowercase()),
+            Self::Type(ip_type) => Key::Text(wording::ip_type(*ip_type).to_lowercase()),
             Self::Rate(amount) | Self::Bytes(amount) | Self::SeenBefore(amount) => number(*amount),
             Self::Stayed(span) | Self::Since(span) => duration(*span),
         }
