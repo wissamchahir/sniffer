@@ -7,8 +7,8 @@ use crate::sparkline::{self, Chart};
 use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, Role, SharedString, Stateful,
-    Toggled, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::sightings::Sighting;
@@ -347,7 +347,7 @@ pub(crate) fn details(
                                 .map(|country| {
                                     flags::mark(Flag::of(&country.code), shown.scale, tokens)
                                 });
-                            fact(row, (flag, shown.sources), tokens)
+                            fact(row, (flag, shown.sources), tokens, context)
                         }),
                 )
                 .collect();
@@ -431,7 +431,7 @@ pub(crate) fn details(
                 .children(shown.history.map(|history| {
                     let facts = remembered(history)
                         .iter()
-                        .map(|row| fact(row, (None, shown.sources), tokens))
+                        .map(|row| fact(row, (None, shown.sources), tokens, context))
                         .collect();
                     block(Section::History, facts, (shown, tokens), context)
                 })),
@@ -489,8 +489,10 @@ fn fact(
     row: &FactRow,
     (flag, sources): (Option<AnyElement>, SourceLines),
     tokens: Tokens,
+    context: &Context<'_, Shell>,
 ) -> AnyElement {
     let name = wording::fact(row.fact);
+    let shown_fact = row.fact;
     let value = row.value.clone();
     let selector = format!("Details {name}: {value}");
     let source = row
@@ -502,6 +504,12 @@ fn fact(
         .gap(px(tokens::HEADER_INSET))
         .px(px(tokens::HEADER_INSET))
         .py(px(tokens::FACT_INSET))
+        .on_mouse_down(
+            MouseButton::Right,
+            context.listener(move |shell, event: &MouseDownEvent, _, shell_context| {
+                shell.open_fact_menu(shown_fact, event.position, shell_context);
+            }),
+        )
         .child(
             div()
                 .flex_none()

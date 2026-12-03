@@ -6,7 +6,7 @@ use crate::choices::{
     Sidebar, Toward, WheelText, column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
-use crate::details::{self, Field, Fields, Section};
+use crate::details::{self, Fact, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, Filters};
 use crate::first_run;
@@ -79,6 +79,7 @@ pub(crate) enum Overlay {
     Arrange(ListName, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
     Hide(Target, Vec<CompanyNetwork>, Point<Pixels>),
+    Fact(Fact, Point<Pixels>),
 }
 
 pub(crate) struct Shell {
@@ -2696,6 +2697,62 @@ impl Shell {
             .filter(|selection| selection.pane() == Pane::Open)
     }
 
+    fn sighting_of(&self, address: IpAddr) -> Option<&Sighting> {
+        self.engine
+            .view()
+            .and_then(|view| known_in(&view.sightings, address))
+            .or_else(|| known_in(self.engine.saved()?, address))
+            .or_else(|| self.history.as_ref()?.sighting(address))
+    }
+
+    fn fact_text(&self, fact: Fact) -> Option<String> {
+        let address = self.shown()?.focus();
+        let now = self
+            .engine
+            .view()
+            .map_or_else(SystemTime::now, |known| known.now);
+        let history = self
+            .remembered
+            .as_ref()
+            .filter(|history| history.summary.address == address);
+        self.sighting_of(address)
+            .map_or_default(|sighting| {
+                details::facts(
+                    sighting,
+                    now,
+                    (is_city_shown(&self.engine), choices::Addresses::Shown),
+                )
+            })
+            .into_iter()
+            .chain(history.map_or_default(details::remembered))
+            .find(|row| row.fact == fact)
+            .map(|row| row.value)
+    }
+
+    pub(crate) fn open_fact_menu(
+        &mut self,
+        fact: Fact,
+        position: Point<Pixels>,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Fact(fact, position));
+        context.notify();
+    }
+
+    pub(crate) fn copy_fact(
+        &mut self,
+        fact: Fact,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = None;
+        window.focus(&self.focus, context);
+        if let Some(text) = self.fact_text(fact) {
+            context.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        context.notify();
+    }
+
     fn details_shown(&self) -> Option<&Selection> {
         self.shown().filter(|_| !self.is_zoomed)
     }
@@ -2746,10 +2803,6 @@ impl Render for Shell {
                     .iter()
                     .find(|row| row.address == address)
             });
-            let saved = self
-                .engine
-                .saved()
-                .and_then(|known| known.rows.iter().find(|row| row.address == address));
             let chart = current.zip(in_capture).and_then(|(known, sighting)| {
                 let (now, _) = self.engine.scale()?;
                 let timeline = self.engine.sniffer()?.peer_seconds(address)?;
@@ -2770,9 +2823,7 @@ impl Render for Shell {
             details::details(
                 &details::Shown {
                     address,
-                    sighting: in_capture
-                        .or(saved)
-                        .or_else(|| self.history.as_ref()?.sighting(address)),
+                    sighting: self.sighting_of(address),
                     history: self
                         .remembered
                         .as_ref()
@@ -2998,6 +3049,7 @@ impl Render for Shell {
                 (tokens, icon_side),
                 context,
             ),
+            Overlay::Fact(fact, position) => menu::fact_layer(*fact, *position, tokens, context),
             Overlay::Hide(target, networks, position) => menu::hide_layer(
                 (target, networks, *position),
                 (tokens, self.choices.addresses),
@@ -3312,6 +3364,10 @@ impl Render for Shell {
                     .child(main_panel),
             )
     }
+}
+
+fn known_in(sightings: &Sightings, address: IpAddr) -> Option<&Sighting> {
+    sightings.rows.iter().find(|row| row.address == address)
 }
 
 fn is_city_shown(engine: &Engine) -> bool {

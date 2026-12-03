@@ -1,5 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
+use crate::details::Fact;
 use crate::filters::Field;
 use crate::palette::{Keys, System};
 use crate::parts;
@@ -81,6 +82,28 @@ pub(crate) fn layer(
             .w(px(MENU_WIDTH))
             .py(px(tokens::FACT_INSET))
             .children(entries),
+        tokens,
+        context,
+    )
+}
+
+pub(crate) fn fact_layer(
+    fact: Fact,
+    position: Point<Pixels>,
+    tokens: Tokens,
+    context: &Context<'_, Shell>,
+) -> AnyElement {
+    let copy = entry(wording::COPY.to_owned(), 0, tokens).on_click(context.listener(
+        move |shell, _, window, shell_context| {
+            shell.copy_fact(fact, window, shell_context);
+        },
+    ));
+    popover(
+        position,
+        div()
+            .w(px(MENU_WIDTH))
+            .py(px(tokens::FACT_INSET))
+            .child(copy),
         tokens,
         context,
     )

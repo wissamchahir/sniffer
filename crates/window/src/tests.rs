@@ -1,6 +1,8 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+};
 use gpui_component::Root;
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction};
@@ -142,6 +144,16 @@ pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {
         .unwrap_or_else(|| panic!("{text} is drawn"))
         .center();
     window.simulate_click(middle, Modifiers::none());
+    window.run_until_parked();
+}
+
+pub(crate) fn right_click(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_mouse_down(middle, MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(middle, MouseButton::Right, Modifiers::none());
     window.run_until_parked();
 }
 

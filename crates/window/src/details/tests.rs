@@ -1,4 +1,6 @@
-use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, refresh};
+use crate::tests::{
+    capturing, click, engine, engine_keeping, hearing, is_drawn, refresh, right_click,
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction, Header};
@@ -172,6 +174,24 @@ fn a_closed_group_hides_its_facts_and_stays_closed_after_a_restart(app: &mut Tes
     assert!(is_drawn(again, "Field Label"));
     click(again, "Section Network");
     assert!(is_drawn(again, "Details IP version: IPv4"));
+}
+
+fn copied(window: &VisualTestContext) -> Option<String> {
+    let item = window.read_from_clipboard()?;
+    item.text()
+}
+
+#[gpui::test]
+fn copy_in_a_values_menu_copies_that_value(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    right_click(window, "Details Network: Google LLC (AS15169)");
+    click(window, "Menu Copy");
+    assert_eq!(copied(window).as_deref(), Some("Google LLC (AS15169)"));
+    assert!(!is_drawn(window, "Menu Copy"));
+    right_click(window, "Details Port: UDP 3074");
+    click(window, "Menu Copy");
+    assert_eq!(copied(window).as_deref(), Some("UDP 3074"));
 }
 
 #[gpui::test]

@@ -94,6 +94,7 @@ Each sparkline paints in its own GPUI layer, so the scene orders the whole chart
 Clicking a row selects its peer, and the details to the right of the table or below it show the engine's facts about it, each with its source where the engine gives one.
 The Network section also shows the IP version from the address, the newest UDP port and the hops, which `HopTrail` counts from the hop limit of received packets, as the CLI does.
 Each section's heading opens or closes it, and the window keeps each closed section as a window setting, so it stays closed after a restart.
+Right-clicking a fact's value opens a menu whose Copy copies that value, with a hidden hostname copied as it is, as Copy address does.
 A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
 A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.
 The anchor is the row of the last plain or Command or Ctrl click, and it stays while further Shift clicks change the range.
