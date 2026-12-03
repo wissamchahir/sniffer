@@ -1,6 +1,6 @@
-use super::refused;
-use crate::engine::{Engine, Unstarted};
-use crate::palette::System;
+use super::{Next, paused, refused};
+use crate::engine::{Control, Engine, Unstarted};
+use crate::palette::{Command, System};
 use crate::shell::Shell;
 use crate::tests::{
     SESSION_NUMBERS, capturing, click, engine, engine_keeping, hearing, is_drawn, open_first,
@@ -8,9 +8,9 @@ use crate::tests::{
 };
 use crate::wording;
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use sniffer_engine::adapter::AdapterId;
+use sniffer_engine::adapter::{AdapterId, ListFailure, NetmaskProblem};
 use sniffer_engine::capture::Fault;
-use sniffer_engine::capturing::{CaptureState, StartRefusal};
+use sniffer_engine::capturing::{CaptureState, PauseReason, StartRefusal};
 use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::devices::{NeighbourProblem, NeighbourRow, NeighbourState};
 use sniffer_engine::hiding::Target;
@@ -221,6 +221,31 @@ fn a_pc_without_an_adapter_offers_another_adapter(app: &mut TestAppContext) {
     ));
     click(window, "Action Change adapter\u{2026}");
     assert!(is_drawn(window, "Field Search devices and adapters"));
+}
+
+#[test]
+fn a_capture_waiting_for_its_program_says_so_and_offers_resume() {
+    let empty = paused(PauseReason::Process);
+    assert_eq!(
+        empty.why.as_ref(),
+        "The capture is paused until the program starts."
+    );
+    assert_eq!(empty.next, Next::Run(Command::Capture(Control::Resume)));
+}
+
+#[test]
+fn a_failed_adapter_list_says_why_and_offers_the_setup_check() {
+    let unlisted = ListFailure::ConsoleNetmask {
+        adapter: "Ethernet".to_owned(),
+        host: Ipv4Addr::new(192, 168, 137, 1),
+        problem: NetmaskProblem::Missing,
+    };
+    let empty = refused(&StartRefusal::Unlisted(unlisted));
+    assert_eq!(
+        empty.why.as_ref(),
+        "No capture can start because Sniffer can't list the adapters."
+    );
+    assert_eq!(empty.next, Next::Run(Command::CheckCaptureSetup));
 }
 
 #[test]
