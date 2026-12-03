@@ -7,7 +7,7 @@ use crate::tests::{
     save,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use sniffer_engine::storage::{Edit, ListName};
+use sniffer_engine::storage::{Edit, ListName, Mark};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 
 fn tick(shell: &Entity<Shell>, window: &mut VisualTestContext) {
@@ -138,4 +138,32 @@ fn the_palette_mutes_the_open_list_and_marks_it_unseen_without_an_undo_step(
     assert!(!is_drawn(window, "Muted Crew"));
     run(&shell, window, "mark as seen");
     assert!(!is_drawn(window, "Unseen Crew"));
+}
+
+#[gpui::test]
+fn a_hidden_sidebar_marks_its_toggle_while_a_list_is_unseen(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let unseen = Edit::MarkList {
+        list: ListName::parse("Crew").expect("a list name"),
+        mark: Mark::Unseen,
+    };
+    save(&shell, window, vec![crew(), unseen]);
+    assert!(!is_drawn(window, "Unseen lists"));
+    click(window, "Hide sidebar");
+    refresh(&shell, window);
+    let toggle = window
+        .debug_bounds("Show sidebar")
+        .expect("the toggle is drawn");
+    let mark = window
+        .debug_bounds("Unseen lists")
+        .expect("the toggle's mark is drawn");
+    assert_eq!(mark.top_right(), toggle.top_right());
+    let seen = Edit::MarkList {
+        list: ListName::parse("Crew").expect("a list name"),
+        mark: Mark::Seen { through: None },
+    };
+    save(&shell, window, vec![seen]);
+    assert!(is_drawn(window, "Show sidebar"));
+    assert!(!is_drawn(window, "Unseen lists"));
 }

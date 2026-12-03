@@ -110,6 +110,7 @@ pub(crate) fn bar(
     icon_side: f32,
     context: &Context<'_, Shell>,
 ) -> TitleBar {
+    let is_unseen = engine.attention().values().any(|held| held.is_unseen);
     let toggle = sidebar.map(|shown| {
         let name = wording::sidebar(shown);
         parts::icon_button(name, Icon::Sidebar, icon_side, tokens)
@@ -117,6 +118,17 @@ pub(crate) fn bar(
             .on_click(context.listener(move |shell, _, window, shell_context| {
                 shell.change_setting(Change::Sidebar(shown.other()), window, shell_context);
             }))
+            .when(shown == Sidebar::Hidden && is_unseen, |marked| {
+                marked.relative().child(
+                    div()
+                        .debug_selector(|| wording::UNSEEN_LISTS.to_owned())
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .size(px(tokens::UNSEEN_MARK))
+                        .bg(tokens.accent),
+                )
+            })
     });
     let capture = engine.view().map(|view| &view.capture);
     let status = capture.and_then(|shown| wording::capture(shown, engine.left_behind()));

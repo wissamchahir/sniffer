@@ -157,6 +157,7 @@ pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
 pub(crate) const RESIZE_SIDEBAR: &str = "Resize sidebar";
 pub(crate) const SHOW_SIDEBAR: &str = "Show sidebar";
+pub(crate) const UNSEEN_LISTS: &str = "Unseen lists";
 pub(crate) const MENU_SIDEBAR: &str = "Show or Hide Sidebar";
 pub(crate) const DETAILS: &str = "Details";
 pub(crate) const DETAILS_DOES: &str =

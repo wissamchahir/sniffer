@@ -159,6 +159,7 @@ Opening the list, or Mark as seen, marks it seen through its latest arrival with
 Mark as unseen sets the mark by hand, and it stays until the list is opened again or someone arrives in it while it is open.
 A muted list shows a crossed bell after its name, keeps its unseen mark and raises no alert for its people.
 In an icon-only sidebar, a list shows its unseen mark at the top right corner of its row and no bell.
+While the sidebar is hidden and a list has its unseen mark, the title bar's Show sidebar button shows the same mark at its top right corner.
 The palette offers the open list's Mark as seen or Mark as unseen and its Mute list or Unmute list.
 The mute and the marks stay after a restart, and Undo leaves them alone.
 Rename asks for the new name in the palette, and the field starts with the present name.
