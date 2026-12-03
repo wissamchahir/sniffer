@@ -4,7 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Charts, Details, Sidebar};
 use crate::engine::Control;
-use crate::settings::Category;
+use crate::settings::{self, Category};
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
@@ -143,6 +143,7 @@ pub(crate) enum Command {
     Details(Details),
     Charts(Charts),
     Addresses(Addresses),
+    Setting(settings::Next),
 }
 
 pub(crate) struct Offered<'shell> {
@@ -154,6 +155,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) charts: Charts,
     pub(crate) addresses: Addresses,
     pub(crate) lists: Vec<Place>,
+    pub(crate) settings: Vec<settings::Next>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +198,8 @@ impl Command {
             | Self::Category(_)
             | Self::Details(_)
             | Self::Charts(_)
-            | Self::Addresses(_) => None,
+            | Self::Addresses(_)
+            | Self::Setting(_) => None,
         }
     }
 }
@@ -384,6 +387,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
             Command::Charts(offered.charts.other()),
             Command::Addresses(offered.addresses.other()),
         ])
+        .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.has_selection.then_some(Command::Copy))
         .chain([
             Command::DismissNotice,
@@ -396,7 +400,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         ])
         .chain(places.map(Command::Show))
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
-        .filter(|command| question::matches(&wording::command(command), query))
+        .filter(|command| question::matches(&wording::searched(command), query))
         .collect()
 }
 

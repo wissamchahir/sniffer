@@ -171,6 +171,13 @@ pub(crate) enum Lookup {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Next {
+    pub(crate) key: Key,
+    pub(crate) name: String,
+    pub(crate) change: Change,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Theme(Theme),
     Accent(Accent),
@@ -504,6 +511,59 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         ));
     }
     all
+}
+
+pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
+    entries(facts)
+        .into_iter()
+        .filter(|entry| {
+            !matches!(
+                entry.key,
+                Key::Sidebar | Key::Details | Key::Charts | Key::Addresses
+            )
+        })
+        .filter_map(|entry| {
+            let (name, change) = match entry.control {
+                Control::Switch(is_on, change) => (wording::turn(&entry.name, !is_on), change),
+                Control::Segments(choices) => {
+                    let (text, _, change) = following(&choices, |(_, is_on, _)| *is_on)?;
+                    (wording::set_to(&entry.name, &text), change)
+                }
+                Control::Swatches(accents) => {
+                    let (accent, _) = following(&accents, |(_, is_on)| *is_on)?;
+                    (
+                        wording::set_to(&entry.name, wording::accent(accent)),
+                        Change::Accent(accent),
+                    )
+                }
+                Control::Button(_, Change::ResetLayout) => {
+                    (entry.name.to_string(), Change::ResetLayout)
+                }
+                Control::Button(..)
+                | Control::LineTarget
+                | Control::Rule(_)
+                | Control::Value(_) => return None,
+            };
+            Some(Next {
+                key: entry.key,
+                name,
+                change,
+            })
+        })
+        .collect()
+}
+
+fn following<Item, Chosen>(choices: &[Item], is_chosen: Chosen) -> Option<Item>
+where
+    Item: Clone,
+    Chosen: Fn(&Item) -> bool,
+{
+    let chosen = choices.iter().position(is_chosen)?;
+    choices
+        .iter()
+        .cycle()
+        .nth(chosen.saturating_add(1))
+        .cloned()
 }
 
 fn reset(key: Key, facts: &Facts) -> Option<Change> {

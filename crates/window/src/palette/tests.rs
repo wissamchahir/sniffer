@@ -1,10 +1,12 @@
 use super::{Command, Keys, Offered, Step, System, commands, rows_height};
 use crate::choices::{Addresses, Charts, Details, Sidebar};
 use crate::engine::Control;
-use crate::settings::Category;
+use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, open_on};
+use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
+use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::testing::{Scratch, TestCapture};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -82,6 +84,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         charts: Charts::Shown,
         addresses: Addresses::Shown,
         lists: vec![Place::List("Friends".into())],
+        settings: settings::commands(&Facts::default()),
     };
     assert_eq!(
         commands(&offered(false), "capture"),
@@ -113,7 +116,55 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         commands(&offered(false), "addresses"),
         [Command::Addresses(Addresses::Hidden)]
     );
+    let named = |query: &str| -> Vec<String> {
+        commands(&offered(false), query)
+            .iter()
+            .map(wording::command)
+            .collect()
+    };
+    assert_eq!(named("night"), ["Set Theme to Light"]);
+    assert_eq!(named("ember"), ["Set Color to Ember"]);
+    assert_eq!(named("city"), ["Turn on City"]);
+    assert_eq!(
+        named("developer"),
+        ["Turn on Developer mode", "Developer settings"]
+    );
+    assert_eq!(named("reset layout"), ["Reset layout"]);
     assert_eq!(commands(&offered(false), "zzz"), []);
+}
+
+#[gpui::test]
+fn every_setting_is_a_command_where_a_switch_flips_and_a_choice_steps(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    press(window, Keys::Palette);
+    window.simulate_input("set rows");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Set Rows to Comfortable"));
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("set rows");
+    window.run_until_parked();
+    assert!(
+        is_drawn(window, "Command Set Rows to Compact"),
+        "the last choice steps back to the first"
+    );
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("line loss");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Turn on Line loss"));
+    key(window, "enter");
+    press(window, Keys::Palette);
+    window.simulate_input("whois");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Turn off Look up peers"));
+    key(window, "enter");
+    shell.read_with(window, |view, _| {
+        let sniffer = view.engine().sniffer().expect("the engine runs");
+        assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
+        assert!(!sniffer.is_lookups_enabled());
+    });
 }
 
 #[gpui::test]

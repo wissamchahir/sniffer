@@ -324,6 +324,7 @@ impl Shell {
             charts: self.choices.charts,
             addresses: self.choices.addresses,
             lists,
+            settings: settings::commands(&self.facts()),
         };
         palette::commands(&offered, &self.command_search.read(context).value())
     }
@@ -568,6 +569,7 @@ impl Shell {
             Command::Addresses(addresses) => {
                 self.change_setting(Change::Addresses(addresses), window, context);
             }
+            Command::Setting(next) => self.change_setting(next.change, window, context),
         }
         context.notify();
     }

@@ -821,6 +821,26 @@ pub(crate) fn category(category: Category) -> &'static str {
     }
 }
 
+pub(crate) fn turn(name: &str, is_on: bool) -> String {
+    if is_on {
+        format!("Turn on {name}")
+    } else {
+        format!("Turn off {name}")
+    }
+}
+
+pub(crate) fn set_to(name: &str, value: &str) -> String {
+    format!("Set {name} to {value}")
+}
+
+pub(crate) fn searched(command: &Command) -> String {
+    if let Command::Setting(next) = command {
+        format!("{} {}", next.name, synonyms(next.key).join(" ")).to_lowercase()
+    } else {
+        self::command(command).to_lowercase()
+    }
+}
+
 pub(crate) fn reset_setting(name: &str) -> String {
     format!("Reset {name}")
 }
@@ -1342,6 +1362,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Charts(Charts::Hidden) => "Hide charts".to_owned(),
         Command::Addresses(Addresses::Shown) => "Show addresses".to_owned(),
         Command::Addresses(Addresses::Hidden) => HIDE_ADDRESSES.to_owned(),
+        Command::Setting(next) => next.name.clone(),
     }
 }
 
@@ -1366,7 +1387,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Category(_)
         | Command::Details(_)
         | Command::Charts(_)
-        | Command::Addresses(_) => self::command(command),
+        | Command::Addresses(_)
+        | Command::Setting(_) => self::command(command),
     }
 }
 

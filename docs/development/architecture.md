@@ -145,7 +145,8 @@ The command palette in `crates/window/src/palette.rs` lists these commands:
 - New list, every view and page, and each Settings category
 
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
-Every word typed must be in a command's name, and Enter runs the chosen command.
+Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.
+Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
