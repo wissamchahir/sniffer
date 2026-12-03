@@ -3,8 +3,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Cell, Rendered, column_names, csv, json as json_text, kind_key, matched_kind, matched_name,
-    matched_network, row, shown, state_key, write_csv_field,
+    Cell, Rendered, column_names, csv, csv_with_addresses, json as json_text, json_with_addresses,
+    kind_key, matched_kind, matched_name, matched_network, real, row, shown, state_key,
+    write_csv_field,
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
@@ -183,6 +184,20 @@ fn writes_the_header_of_the_one_column_list() {
             .map(|record| record.iter().map(String::as_str).collect::<Vec<_>>()),
         Some(header)
     );
+}
+
+#[test]
+fn writes_each_address_as_the_given_writer_writes_it_in_both_formats() {
+    let sightings = with(vec![sighting(address(7))]);
+    let now = at(1_762_527_386);
+    let covered = |_: IpAddr| "covered".to_owned();
+    let saved = csv_with_addresses(&sightings, now, &covered);
+    assert_eq!(cell(&saved, 1, "address"), "covered");
+    assert!(!saved.contains("203.0.113.7"));
+    let written = json_with_addresses(&sightings, now, &covered);
+    assert!(written.starts_with("[{\"address\":\"covered\","));
+    assert!(!written.contains("203.0.113.7"));
+    assert_eq!(cell(&csv(&sightings, now), 1, "address"), "203.0.113.7");
 }
 
 #[test]
@@ -401,7 +416,7 @@ fn reference_text(content: &str) -> String {
 fn reference_json(sightings: &Sightings, now: SystemTime) -> String {
     let rows: Vec<String> = shown(sightings)
         .map(|sighting| {
-            let members: Vec<String> = row(sighting, now)
+            let members: Vec<String> = row(sighting, now, &real)
                 .map(|(name, cell)| {
                     let value = match cell.rendered() {
                         Rendered::Null => "null".to_owned(),

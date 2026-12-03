@@ -1868,7 +1868,7 @@ impl Shell {
                 rows,
                 ..Sightings::default()
             },
-            view.now,
+            (view.now, self.choices.addresses),
         );
         let chosen =
             context.prompt_for_new_path(&transfer::folder(), Some(format.suggested_name()));

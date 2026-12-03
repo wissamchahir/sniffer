@@ -371,6 +371,27 @@ fn export_table_as_json_keeps_only_the_filtered_rows(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn export_table_covers_the_addresses_while_hide_addresses_is_on(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, "Settings");
+    click(window, "Hide addresses Off");
+    click(window, "Back");
+    run_command(window, "table as csv");
+    let csv = scratch.path().join("table.csv");
+    export_to(window, &csv);
+    let saved_csv = fs::read_to_string(&csv).expect("the export exists");
+    assert!(saved_csv.contains("\r\n\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022},"));
+    assert!(!saved_csv.contains("8.8.8.8"));
+    run_command(window, "table as json");
+    let json = scratch.path().join("table.json");
+    export_to(window, &json);
+    let saved_json = fs::read_to_string(&json).expect("the export exists");
+    assert!(saved_json.starts_with("[{\"address\":\"\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}\","));
+    assert!(!saved_json.contains("8.8.8.8"));
+}
+
+#[gpui::test]
 fn export_table_in_settings_saves_the_table_even_when_it_is_empty(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));

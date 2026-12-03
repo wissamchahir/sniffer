@@ -1,3 +1,4 @@
+use crate::choices::Addresses;
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
@@ -11,6 +12,7 @@ use sniffer_engine::storage::{Counts, ImportFailure, ImportMode, ImportReport, N
 use std::env;
 use std::fs::File;
 use std::io;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -36,10 +38,15 @@ impl Format {
         }
     }
 
-    pub(crate) fn text(self, sightings: &Sightings, now: SystemTime) -> String {
+    pub(crate) fn text(
+        self,
+        sightings: &Sightings,
+        (now, addresses): (SystemTime, Addresses),
+    ) -> String {
+        let address = |shown: IpAddr| wording::address(shown, addresses);
         match self {
-            Self::Csv => export::csv(sightings, now),
-            Self::Json => export::json(sightings, now),
+            Self::Csv => export::csv_with_addresses(sightings, now, &address),
+            Self::Json => export::json_with_addresses(sightings, now, &address),
         }
     }
 }

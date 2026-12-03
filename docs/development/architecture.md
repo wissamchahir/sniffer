@@ -138,7 +138,7 @@ Import reads the file with `NotebookFile::read_limited` off the window's thread,
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label, a note or a list's color in the file differs from yours.
 The preview counts lists apart from list entries, so a file of empty lists still has something to import.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
-Export table as CSV and Export table as JSON, in the palette, Settings > Data and a Mac's File menu, save the rows the peer table shows through `export::csv` and `export::json`, the same files `sniffer export` writes.
+Export table as CSV and Export table as JSON, in the palette, Settings > Data and a Mac's File menu, save the rows the peer table shows through `export::csv_with_addresses` and `export::json_with_addresses`, the same files `sniffer export` writes, with each address covered while Hide addresses is on.
 They keep the Session view's search and filters, use Everyone from any other page, and leave out hidden peers, as `export` does.
 The command palette in `crates/window/src/palette.rs` lists these commands:
 
@@ -183,7 +183,7 @@ Developer holds the Developer mode switch, and Port mirroring, the setting that 
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
-Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy row copies, through `wording::address`.
+Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages, what Copy row copies and the exported tables, through `wording::address`.
 Copy address still copies the real address, because its text goes only to the clipboard.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
