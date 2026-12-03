@@ -680,7 +680,7 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
 }
 
 fn is_bar_drawn(window: &mut VisualTestContext) -> bool {
-    is_drawn(window, "Start")
+    is_drawn(window, "Command palette")
 }
 
 fn leave_top(window: &mut VisualTestContext) {
@@ -732,6 +732,19 @@ fn the_title_bar_shows_always_on_hover_or_only_when_revealed_and_stays(app: &mut
             (word("title-bar"), word("hidden"))
         ])
     );
+}
+
+#[gpui::test]
+fn a_floating_title_bar_stays_while_its_adapter_picker_is_open(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Settings);
+    click(window, "Interface");
+    click(window, "Title bar Show on hover");
+    press(window, Keys::Settings);
+    hover(window, "Title bar strip");
+    click(window, "Source All devices, Intel(R) Wi-Fi 6 AX201 160MHz");
+    leave_top(window);
+    assert!(is_bar_drawn(window), "the picker keeps its button");
 }
 
 #[gpui::test]
