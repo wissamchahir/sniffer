@@ -131,6 +131,7 @@ pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {
 
 pub(crate) fn search(window: &mut VisualTestContext, text: &str) {
     click(window, "Field Search");
+    window.simulate_keystrokes("end");
     window.simulate_keystrokes(&["backspace"; 16].join(" "));
     window.simulate_input(text);
     window.run_until_parked();

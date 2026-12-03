@@ -1,3 +1,4 @@
+use crate::assets::Icon;
 use crate::engine::Unstarted;
 use crate::search::Query;
 use crate::sidebar::Place;
@@ -17,6 +18,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) chips: Option<Div>,
     pub(crate) has_filters: bool,
     pub(crate) count: Option<String>,
+    pub(crate) icon_side: f32,
 }
 
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
@@ -84,7 +86,12 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
                             .child(
                                 Input::new(shown.search)
                                     .aria_label(wording::SEARCH)
-                                    .appearance(false),
+                                    .appearance(false)
+                                    .prefix(
+                                        Icon::Search
+                                            .draw(tokens.faint, shown.icon_side)
+                                            .debug_selector(|| format!("Mark {}", wording::SEARCH)),
+                                    ),
                             ),
                     )
                 }),

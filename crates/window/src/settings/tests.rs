@@ -293,6 +293,10 @@ fn searching_settings_shows_matches_from_every_category_or_says_none_match(
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
+    assert!(
+        is_drawn(window, "Mark Search settings"),
+        "the field shows a magnifier"
+    );
     type_into(window, "Field Search settings", "city");
     assert!(is_drawn(window, "Title Search results"));
     assert!(is_drawn(window, "Setting City"));

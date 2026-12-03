@@ -589,6 +589,10 @@ fn addresses_and_numbers_read_in_figures_and_side_facts_read_muted() {
 fn the_table_heading_counts_its_rows_and_the_rows_a_search_keeps(app: &mut TestAppContext) {
     let (_, window) = open(app);
     assert!(is_drawn(window, "Count 4"), "Everyone counts 4");
+    assert!(
+        is_drawn(window, "Mark Search"),
+        "the search shows a magnifier"
+    );
     search(window, "203.0.113.10");
     assert!(is_drawn(window, "Count 1 of 4"), "the search keeps 1 of 4");
 }

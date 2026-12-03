@@ -2217,6 +2217,7 @@ impl Render for Shell {
                                     .filter(|_| self.place.is_session()),
                                 has_filters: !self.filters.is_empty() && self.place.is_session(),
                                 count: self.count(context),
+                                icon_side,
                             },
                             self.table(window, tokens, context),
                             tokens,

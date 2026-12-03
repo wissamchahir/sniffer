@@ -443,7 +443,12 @@ pub(crate) fn sidebar(
                 .child(
                     Input::new(search)
                         .aria_label(wording::SEARCH_SETTINGS)
-                        .appearance(false),
+                        .appearance(false)
+                        .prefix(
+                            Icon::Search
+                                .draw(tokens.faint, icon_side)
+                                .debug_selector(|| format!("Mark {}", wording::SEARCH_SETTINGS)),
+                        ),
                 ),
         )
         .children(categories)
