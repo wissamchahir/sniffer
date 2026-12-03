@@ -8,7 +8,7 @@ use crate::choices::{
     section_saved,
 };
 use crate::columns::{self, Pin};
-use crate::details::{self, Fact, Field, Fields, Section};
+use crate::details::{self, Fact, FactRow, Field, Fields, Section};
 use crate::engine::{Control, Engine, LOOK_INTERVAL};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
@@ -522,6 +522,7 @@ impl Shell {
         };
         let offered = Offered {
             pins,
+            facts: self.fact_rows().into_iter().map(|row| row.fact).collect(),
             controls: &controls,
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
@@ -1099,6 +1100,7 @@ impl Shell {
             }
             Command::Arrange(list, arrange) => self.arrange(&list, arrange, window, context),
             Command::Pin(pin) => self.pin(pin, context),
+            Command::CopyFact(fact) => self.copy_fact(fact, window, context),
             Command::ChangeShortcut => self.ask_which_shortcut(window, context),
             Command::CopyVersion => {
                 context.write_to_clipboard(ClipboardItem::new_string(wording::version_info()));
@@ -3885,7 +3887,16 @@ impl Shell {
     }
 
     fn fact_text(&self, fact: Fact) -> Option<String> {
-        let address = self.shown()?.focus();
+        self.fact_rows()
+            .into_iter()
+            .find(|row| row.fact == fact)
+            .map(|row| row.value)
+    }
+
+    fn fact_rows(&self) -> Vec<FactRow> {
+        let Some(address) = self.shown().map(Selection::focus) else {
+            return Vec::new();
+        };
         let now = self
             .engine
             .view()
@@ -3904,8 +3915,7 @@ impl Shell {
             })
             .into_iter()
             .chain(history.map_or_default(details::remembered))
-            .find(|row| row.fact == fact)
-            .map(|row| row.value)
+            .collect()
     }
 
     pub(crate) fn open_fact_menu(

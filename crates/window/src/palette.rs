@@ -4,6 +4,7 @@ mod question;
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::columns::Pin;
+use crate::details::Fact;
 use crate::engine::Control;
 use crate::keymap::{self, Keys};
 use crate::lists::Arrange;
@@ -186,6 +187,7 @@ pub(crate) enum Command {
     Row(menu::Choice),
     Arrange(ListName, Arrange),
     Pin(Pin),
+    CopyFact(Fact),
     Undo,
 }
 
@@ -347,6 +349,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) row: Vec<menu::Choice>,
     pub(crate) arranging: Vec<(ListName, Arrange)>,
     pub(crate) pins: Vec<Pin>,
+    pub(crate) facts: Vec<Fact>,
 }
 
 impl Command {
@@ -390,6 +393,7 @@ impl Command {
             | Self::Row(_)
             | Self::Arrange(..)
             | Self::Pin(_)
+            | Self::CopyFact(_)
             | Self::Undo => Group::Commands,
         }
     }
@@ -460,7 +464,8 @@ impl Command {
             | Self::Peer(_)
             | Self::Row(menu::Choice::ShowOnly(..) | menu::Choice::HideNetwork(_))
             | Self::Arrange(..)
-            | Self::Pin(_) => None,
+            | Self::Pin(_)
+            | Self::CopyFact(_) => None,
         }
     }
 }
@@ -562,6 +567,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
                 .cloned()
                 .map(Command::Row),
         )
+        .chain(offered.facts.iter().copied().map(Command::CopyFact))
         .chain([
             Command::DismissNotice,
             Command::Source,

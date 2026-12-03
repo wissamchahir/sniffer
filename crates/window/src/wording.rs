@@ -94,7 +94,6 @@ pub(crate) const FILTER_PEOPLE: &str = "Filter people";
 pub(crate) const ADD_PEOPLE: &str = "Add people";
 pub(crate) const RENAME_LIST: &str = "Rename list";
 pub(crate) const DELETE_LIST: &str = "Delete list";
-pub(crate) const COPY: &str = "Copy";
 pub(crate) const COPY_ADDRESS: &str = "Copy address";
 pub(crate) const MORE_ACTIONS: &str = "More actions";
 pub(crate) const CLOSE_DETAILS: &str = "Close details";
@@ -528,6 +527,15 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
         Fact::PastYear => "Past year",
         Fact::FirstSeen => "First seen",
         Fact::LastSeen => "Last seen",
+    }
+}
+
+fn copy_fact(chosen: Fact) -> String {
+    let name = fact(chosen);
+    if name.starts_with("IP ") {
+        format!("Copy {name}")
+    } else {
+        format!("Copy {}", name.to_lowercase())
     }
 }
 
@@ -1793,6 +1801,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::CopyDebug => "Copy debug info".to_owned(),
         Command::ChangeShortcut => CHANGE_SHORTCUT.to_owned(),
         Command::Row(chosen) => choice(chosen),
+        Command::CopyFact(chosen) => copy_fact(*chosen),
         Command::Pin(Pin::UpTo(_, column)) => pin_up_to(heading(*column)),
         Command::Pin(Pin::None) => UNPIN_ALL.to_owned(),
         Command::Arrange(_, Arrange::Color(color)) => {

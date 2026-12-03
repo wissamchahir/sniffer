@@ -145,6 +145,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         row: Vec::new(),
         arranging: Vec::new(),
         pins: Vec::new(),
+        facts: Vec::new(),
     };
     assert_eq!(
         commands(&offered(false), Scope::Everything, "capture"),
@@ -261,6 +262,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         row: Vec::new(),
         arranging: Vec::new(),
         pins: Vec::new(),
+        facts: Vec::new(),
     };
     let named = |query: &str| -> Vec<String> {
         commands(&offered, Scope::Everything, query)

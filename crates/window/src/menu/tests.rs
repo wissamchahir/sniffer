@@ -44,9 +44,9 @@ const SIDEBAR_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Hide sidebar Ctrl+/"
 };
 const VALUE_KEYS: &str = if cfg!(target_os = "macos") {
-    "Keys Copy \u{2318}C"
+    "Keys Copy port \u{2318}C"
 } else {
-    "Keys Copy Ctrl+C"
+    "Keys Copy port Ctrl+C"
 };
 const DOCUMENTATION: &str = "Address of 203.0.113.9: 203.0.113.9";
 
@@ -528,7 +528,7 @@ fn a_values_menu_shows_the_copy_key_and_the_key_copies_the_value(app: &mut TestA
     assert!(is_drawn(window, VALUE_KEYS));
     window.simulate_keystrokes(Keys::Copy.binding(System::CURRENT));
     window.run_until_parked();
-    assert!(!is_drawn(window, "Menu Copy"));
+    assert!(!is_drawn(window, "Menu Copy port"));
     assert_eq!(
         window.read_from_clipboard().and_then(|item| item.text()),
         Some("UDP 3074".to_owned())

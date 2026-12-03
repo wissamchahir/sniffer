@@ -194,12 +194,27 @@ fn copy_in_a_values_menu_copies_that_value(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     click(window, ROW);
     right_click(window, "Details Network: Google LLC (AS15169)");
-    click(window, "Menu Copy");
+    click(window, "Menu Copy network");
     assert_eq!(copied(window).as_deref(), Some("Google LLC (AS15169)"));
-    assert!(!is_drawn(window, "Menu Copy"));
+    assert!(!is_drawn(window, "Menu Copy network"));
     right_click(window, "Details Port: UDP 3074");
-    click(window, "Menu Copy");
+    click(window, "Menu Copy port");
     assert_eq!(copied(window).as_deref(), Some("UDP 3074"));
+}
+
+#[gpui::test]
+fn the_palette_copies_each_value_of_the_shown_peer(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    for (typed, value) in [("Copy port", "UDP 3074"), ("Copy IP version", "IPv4")] {
+        window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+        window.run_until_parked();
+        window.simulate_input(typed);
+        window.run_until_parked();
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
+        assert_eq!(copied(window).as_deref(), Some(value));
+    }
 }
 
 #[gpui::test]

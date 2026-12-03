@@ -120,7 +120,8 @@ Each sparkline paints in its own GPUI layer, so the scene orders the whole chart
 Clicking a row selects its peer, and the details to the right of the table or below it show the engine's facts about it, each with its source where the engine gives one.
 The Network section also shows the IP version from the address, the newest UDP port and the hops, which `HopTrail` counts from the hop limit of received packets, as the CLI does.
 Each section's heading opens or closes it, and the window keeps each closed section as a window setting, so it stays closed after a restart.
-Right-clicking a fact's value opens a menu whose Copy copies that value, with a hidden hostname copied as it is, as Copy address does.
+Right-clicking a fact's value opens a menu with one entry, such as Copy port, that copies that value, with a hidden hostname copied as it is, as Copy address does.
+While the details pane shows a peer, the palette offers the same entry for each of its values.
 The note is a `Textarea` that grows with its text, and Return saves it while Shift+Return starts a new line.
 The details' More actions button opens the row menu for the peer they show, as the prototype's does.
 Command+C or Ctrl+C copies the selected row's address through a binding in the window's own key context, so a text field with selected text copies that text first, because GPUI ranks a binding without a context as the deepest.

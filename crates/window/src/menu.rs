@@ -239,7 +239,7 @@ pub(crate) fn fact(fact: Fact, position: Point<Pixels>) -> Listing {
         position,
         width: MENU_WIDTH,
         parts: vec![Part::Entry(Entry {
-            text: wording::COPY.to_owned(),
+            text: wording::command(&Command::CopyFact(fact)),
             keys: Some(Keys::Copy),
             effect: Effect::Fact(fact),
         })],
