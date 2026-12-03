@@ -1,14 +1,21 @@
 use crate::palette::{Keys, System};
 use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tests::{click, engine_keeping, is_drawn, label, listed, open_on, refresh, save};
+use crate::tests::{
+    capturing, click, engine_keeping, hearing, is_drawn, label, listed, open_on, refresh, save,
+};
 use crate::wording;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::storage::{EditError, Problem};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 const CREW: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 8));
+const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+const QUAD: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+const RESOLVER_ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
+const QUAD_ROW: &str = "Address of 9.9.9.9: 9.9.9.9";
 
 fn right_click(window: &mut VisualTestContext, text: &'static str) {
     let middle = window
@@ -294,4 +301,101 @@ fn new_list_shows_only_while_the_pointer_is_on_the_saved_heading(app: &mut TestA
     window.simulate_mouse_move(away, None, Modifiers::none());
     window.run_until_parked();
     assert!(!is_drawn(window, "New list"));
+}
+
+fn on_list(shell: &Entity<Shell>, window: &VisualTestContext, name: &str) -> BTreeSet<IpAddr> {
+    shell.read_with(window, |view, _| {
+        view.engine()
+            .notebook()
+            .expect("the notebook reads")
+            .lists
+            .iter()
+            .filter(|(_, names)| names.contains(name))
+            .map(|(peer, _)| *peer)
+            .collect()
+    })
+}
+
+fn add_to_list_from_the_palette(window: &mut VisualTestContext) {
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("add to list");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn add_to_list_in_the_palette_leaves_a_list_only_some_chosen_peers_are_on(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER, QUAD])), 2);
+    save(&shell, window, vec![listed(RESOLVER, "Friends")]);
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.simulate_input("add to list");
+    window.run_until_parked();
+    assert!(
+        !is_drawn(window, "Command Add to list\u{2026}"),
+        "Add to list needs a chosen peer"
+    );
+    window.simulate_keystrokes("escape");
+    click(window, RESOLVER_ROW);
+    let secondary = window.update(|_, application| Modifiers::secondary_key(application));
+    let middle = window
+        .debug_bounds(QUAD_ROW)
+        .expect("the second row is drawn")
+        .center();
+    window.simulate_click(middle, secondary);
+    window.run_until_parked();
+    add_to_list_from_the_palette(window);
+    assert!(is_drawn(window, "Unticked Friends"));
+    assert!(is_drawn(window, "Save lists 0 ticked"));
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([RESOLVER])
+    );
+    add_to_list_from_the_palette(window);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Save lists 1 ticked"));
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(
+        on_list(&shell, window, "Friends"),
+        BTreeSet::from([RESOLVER, QUAD])
+    );
+}
+
+#[gpui::test]
+fn add_to_list_makes_a_typed_list_and_refuses_a_name_too_long(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, RESOLVER_ROW);
+    add_to_list_from_the_palette(window);
+    window.simulate_input(&"x".repeat(257));
+    window.simulate_keystrokes("enter secondary-enter");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Refused The list name is longer than 256 bytes."
+    ));
+    assert!(list_names(&shell, window).is_empty());
+    window.simulate_keystrokes("escape escape");
+    window.run_until_parked();
+    add_to_list_from_the_palette(window);
+    window.simulate_input("Crew");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Row New list \u{201C}Crew\u{201D}"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Ticked Crew"));
+    assert!(is_drawn(window, "Save lists 1 ticked"));
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert_eq!(list_names(&shell, window), ["Crew"]);
+    assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::from([RESOLVER]));
 }

@@ -151,11 +151,15 @@ fn a_secondary_click_selects_two_rows_that_one_menu_choice_adds_and_removes(
     click_with(window, ROWS[0], Modifiers::none());
     click_with(window, ROWS[1], secondary);
     right_click(window, ROWS[1]);
-    click(window, "Menu Add to Friends");
+    click(window, "Menu Add to list\u{2026}");
+    assert!(is_drawn(window, "Unticked Friends"));
+    window.simulate_keystrokes("enter secondary-enter");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::from([RESOLVER, QUAD]));
     right_click(window, ROWS[0]);
-    click(window, "Menu Remove from Friends");
+    click(window, "Menu Add to list\u{2026}");
+    assert!(is_drawn(window, "Ticked Friends"));
+    window.simulate_keystrokes("enter secondary-enter");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::new());
     click_with(window, ROWS[0], Modifiers::none());
@@ -229,7 +233,8 @@ fn a_shift_click_moves_the_details_to_the_clicked_row_and_keeps_the_anchor(
     click_with(window, middle.0, Modifiers::shift());
     assert!(is_drawn(window, header(middle.1)));
     right_click(window, middle.0);
-    click(window, "Menu Add to Friends");
+    click(window, "Menu Add to list\u{2026}");
+    window.simulate_keystrokes("enter secondary-enter");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::from([top.1, middle.1]));
 }
@@ -314,7 +319,8 @@ fn the_row_menu_acts_on_every_selected_row_with_the_details_hidden(app: &mut Tes
     press(window, "escape");
     assert!(!is_drawn(window, "Close details"));
     right_click(window, ROWS[0]);
-    click(window, "Menu Add to Friends");
+    click(window, "Menu Add to list\u{2026}");
+    window.simulate_keystrokes("enter secondary-enter");
     refresh(&shell, window);
     assert_eq!(friends(&shell, window), BTreeSet::from([RESOLVER, QUAD]));
     assert!(!is_drawn(window, "Close details"));

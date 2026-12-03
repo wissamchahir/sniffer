@@ -25,7 +25,7 @@ pub(crate) use action::{
     PauseCapture, Quit, ResetTextSize, ShowPalette, ShowSettings, ToggleAddresses, ToggleCapture,
     ToggleCharts, ToggleSidebar, ZoomTable,
 };
-pub(crate) use question::{Choice, Item, One, Palette, Prompt, Row, Several, Shown, Text};
+pub(crate) use question::{Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shown, Text};
 
 #[cfg(test)]
 mod tests;
@@ -150,6 +150,7 @@ pub(crate) enum Command {
     Export,
     ExportTable(Format),
     NewList,
+    AddToList,
     Show(Place),
     Category(Category),
     Sidebar(Sidebar),
@@ -203,6 +204,7 @@ impl Command {
         matches!(
             self,
             Self::NewList
+                | Self::AddToList
                 | Self::ExportTable(_)
                 | Self::ChangeColorway
                 | Self::Setting(settings::Next {
@@ -236,6 +238,7 @@ impl Command {
             | Self::Export
             | Self::ExportTable(_)
             | Self::NewList
+            | Self::AddToList
             | Self::Show(_)
             | Self::Category(_)
             | Self::Details(_)
@@ -488,7 +491,13 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain([Command::SwitchAppearance, Command::ChangeColorway])
         .chain(offered.settings.iter().cloned().map(Command::Setting))
         .chain(offered.ways.iter().copied().map(Command::Navigate))
-        .chain(offered.has_selection.then_some(Command::Copy))
+        .chain(
+            offered
+                .has_selection
+                .then_some([Command::Copy, Command::AddToList])
+                .into_iter()
+                .flatten(),
+        )
         .chain([
             Command::DismissNotice,
             Command::Source,

@@ -548,6 +548,71 @@ impl Shell {
         self.ask(palette::Shown::Text(question), window, context);
     }
 
+    fn ask_lists(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(peers) = self.selected.as_ref().map(Selection::peers) else {
+            return;
+        };
+        let choices: Vec<palette::Choice<ListName>> = self
+            .engine
+            .lists()
+            .iter()
+            .map(|list| palette::Choice {
+                item: Item::new(list.name.text().to_owned()),
+                value: list.name.clone(),
+                is_ticked: self.are_all_on(&peers, list.name.text()),
+            })
+            .collect();
+        let held: Vec<ListName> = choices
+            .iter()
+            .filter(|choice| choice.is_ticked)
+            .map(|choice| choice.value.clone())
+            .collect();
+        let question = palette::Several::new(
+            (
+                Prompt::new(wording::ADD_TO_LIST, wording::FILTER_LISTS),
+                wording::SAVE_LISTS,
+            ),
+            choices,
+            Some(wording::new_list_named),
+            move |shell, picked, _, shell_context| {
+                shell.put_on_lists(&peers, &held, picked, shell_context)
+            },
+        );
+        self.ask(palette::Shown::Several(question), window, context);
+    }
+
+    fn put_on_lists(
+        &self,
+        peers: &BTreeSet<IpAddr>,
+        held: &[ListName],
+        picked: palette::Picked<ListName>,
+        context: &Context<'_, Self>,
+    ) -> Result<(), SharedString> {
+        let mut ticked = picked.ticked;
+        for typed in &picked.typed {
+            ticked.push(ListName::parse(typed).map_err(|error| wording::edit_error(&error))?);
+        }
+        for list in held.iter().filter(|list| !ticked.contains(list)) {
+            self.submit(
+                Edit::RemoveFromList {
+                    list: list.clone(),
+                    peers: peers.clone(),
+                },
+                context,
+            );
+        }
+        for list in ticked.into_iter().filter(|list| !held.contains(list)) {
+            self.submit(
+                Edit::AddToList {
+                    list,
+                    peers: peers.clone(),
+                },
+                context,
+            );
+        }
+        Ok(())
+    }
+
     fn ask_rename(&mut self, list: ListName, window: &mut Window, context: &mut Context<'_, Self>) {
         let start = list.text().to_owned();
         let question = Text::new(
@@ -644,6 +709,7 @@ impl Shell {
             Command::Export => self.export(context),
             Command::ExportTable(format) => self.export_table(format, window, context),
             Command::NewList => self.ask_list_name(window, context),
+            Command::AddToList => self.ask_lists(window, context),
             Command::Show(place) => self.choose(place, context),
             Command::Category(category) => {
                 self.choose(Place::Settings, context);
@@ -1756,18 +1822,6 @@ impl Shell {
     }
 
     fn choices(&self, address: IpAddr) -> Vec<Choice> {
-        let peers = self
-            .selected
-            .as_ref()
-            .map_or_else(|| BTreeSet::from([address]), Selection::peers);
-        let lists = self.engine.lists().iter().map(|list| {
-            let name = list.name.text().to_owned();
-            Choice::List {
-                is_on: self.are_all_on(&peers, &name),
-                name,
-                color: list.color,
-            }
-        });
         let notebook = self.engine.notebook().ok();
         let sighting = self.engine.view().and_then(|view| {
             view.sightings
@@ -1792,9 +1846,7 @@ impl Shell {
         [Choice::Copy]
             .into_iter()
             .chain(copy_row)
-            .chain([Choice::Label])
-            .chain(lists)
-            .chain([Choice::NewList])
+            .chain([Choice::Label, Choice::AddToList])
             .chain(only)
             .chain((!is_hidden).then_some(Choice::Hide))
             .chain(network)
@@ -1817,13 +1869,7 @@ impl Shell {
             Choice::Label => self.fields.label.update(context, |input, input_context| {
                 input.focus(window, input_context);
             }),
-            Choice::List { name, .. } => self.toggle_list(name, context),
-            Choice::NewList => self
-                .fields
-                .new_list
-                .update(context, |input, input_context| {
-                    input.focus(window, input_context);
-                }),
+            Choice::AddToList => self.ask_lists(window, context),
             Choice::CopyRow => {
                 let text = self.selected_text(address, window, context);
                 context.write_to_clipboard(ClipboardItem::new_string(text));
@@ -3046,12 +3092,9 @@ impl Render for Shell {
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
         let menu_layer = self.overlay.as_ref().map(|overlay| match overlay {
-            Overlay::Row(shown) => menu::layer(
-                *shown,
-                self.choices(shown.address),
-                (tokens, icon_side),
-                context,
-            ),
+            Overlay::Row(shown) => {
+                menu::layer(*shown, self.choices(shown.address), tokens, context)
+            }
             Overlay::Arrange(list, position) => lists::arrange_layer(
                 (list, *position),
                 self.engine.lists(),

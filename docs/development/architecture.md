@@ -101,7 +101,7 @@ Command+C or Ctrl+C copies the selected row's address through a binding in the w
 A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
 A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.
 The anchor is the row of the last plain or Command or Ctrl click, and it stays while further Shift clicks change the range.
-The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.
+The details show the focused row, and their list toggles change every selected peer in one edit.
 The details' Traffic section starts with the peer's latest 2 minutes, received above and sent below, on a scale of its own.
 Hovering it names one second's capture time and its packets in and out, and a left peer's chart stays as it was when it left.
 While the details sit to the right and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
@@ -115,6 +115,10 @@ A name typed in New list adds the selected peers to that list when you press Ent
 Saved lists All saved and each list from `Sniffer::saved_lists` in the user's order, each with its mark in the list's color and the number of people in it.
 The plus that shows while the pointer is over Saved, and the palette's New list, ask for the name in the palette.
 Enter on its Create list row makes an empty list.
+Add to list, in the row menu and in the palette while a peer is selected, asks in the palette with a tick beside each list that holds every selected peer.
+Return ticks or unticks a list, and typing a name no list has offers a new list with that name.
+Command Return or Ctrl Enter adds the selected peers to each ticked list and removes them from each list that started ticked and is now unticked.
+A list that holds only some of the selected peers starts unticked and stays as it is unless you tick it.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
 Rename asks for the new name in the palette, and the field starts with the present name.

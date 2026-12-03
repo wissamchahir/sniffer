@@ -4,7 +4,6 @@ use crate::tests::{
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::location::AsNumber;
-use sniffer_engine::storage::{Edit, ListColor, ListName};
 use sniffer_engine::testing::Scratch;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -49,8 +48,7 @@ fn a_session_row_menu_offers_each_action(app: &mut TestAppContext) {
         "Menu Copy address",
         "Menu Copy row",
         "Menu Label",
-        "Menu Add to Friends",
-        "Menu Add to a new list",
+        "Menu Add to list\u{2026}",
         "Menu Show only this country",
         "Menu Show only this network",
         "Menu Hide this address",
@@ -80,40 +78,40 @@ fn copy_address_in_the_menu_copies_it(app: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_list_in_the_menu_adds_the_peer_then_removes_it(app: &mut TestAppContext) {
-    let scratch = Scratch::new();
-    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
-    save(&shell, window, vec![listed(AWAY, "Friends")]);
-    right_click(window, ROW);
-    click(window, "Menu Add to Friends");
-    refresh(&shell, window);
-    assert_eq!(
-        lists_of(&shell, window, RESOLVER),
-        BTreeSet::from(["Friends".to_owned()])
-    );
-    right_click(window, ROW);
-    click(window, "Menu Remove from Friends");
-    refresh(&shell, window);
-    assert_eq!(lists_of(&shell, window, RESOLVER), BTreeSet::new());
-}
-
-#[gpui::test]
-fn a_list_in_the_menu_shows_the_color_of_the_list(app: &mut TestAppContext) {
+fn add_to_list_in_the_menu_ticks_the_peers_lists_and_saves_the_ticks(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
     save(
         &shell,
         window,
-        vec![
-            listed(AWAY, "Friends"),
-            Edit::ColorList {
-                list: ListName::parse("Friends").expect("a list name"),
-                color: ListColor::Pink,
-            },
-        ],
+        vec![listed(RESOLVER, "Friends"), listed(AWAY, "Avoid")],
     );
     right_click(window, ROW);
-    assert!(is_drawn(window, "Mark Friends pink"));
+    click(window, "Menu Add to list\u{2026}");
+    assert!(is_drawn(window, "Title Add to list"));
+    assert!(is_drawn(window, "Field Filter lists"));
+    assert!(is_drawn(window, "Ticked Friends"));
+    assert!(is_drawn(window, "Unticked Avoid"));
+    assert!(is_drawn(window, "Confirm Save lists"));
+    assert!(is_drawn(window, "Save lists 1 ticked"));
+    window.simulate_keystrokes("enter down enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Unticked Friends"));
+    assert!(is_drawn(window, "Ticked Avoid"));
+    assert!(is_drawn(window, "Save lists 1 ticked"));
+    assert_eq!(
+        lists_of(&shell, window, RESOLVER),
+        BTreeSet::from(["Friends".to_owned()]),
+        "nothing changes before the confirm"
+    );
+    window.simulate_keystrokes("secondary-enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Title Add to list"));
+    assert_eq!(
+        lists_of(&shell, window, RESOLVER),
+        BTreeSet::from(["Avoid".to_owned()])
+    );
 }
 
 #[gpui::test]
@@ -165,9 +163,14 @@ fn a_saved_person_has_the_same_menu(app: &mut TestAppContext) {
     save(&shell, window, vec![label(AWAY, "Quad")]);
     click(window, "All saved");
     right_click(window, "Label of 9.9.9.9: Quad");
-    click(window, "Menu Add to a new list");
+    click(window, "Menu Add to list\u{2026}");
     window.simulate_input("Crew");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Row New list \u{201C}Crew\u{201D}"));
     window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Ticked Crew"));
+    window.simulate_keystrokes("secondary-enter");
     window.run_until_parked();
     refresh(&shell, window);
     assert_eq!(

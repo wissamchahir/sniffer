@@ -1,4 +1,3 @@
-use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::details::Fact;
 use crate::filters::Field;
@@ -8,13 +7,12 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful, Svg,
+    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
     anchored, deferred, div, prelude::*, px,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::location::AsNumber;
-use sniffer_engine::storage::ListColor;
 use std::net::IpAddr;
 
 #[cfg(test)]
@@ -28,12 +26,7 @@ pub(crate) enum Choice {
     Copy,
     CopyRow,
     Label,
-    List {
-        name: String,
-        color: ListColor,
-        is_on: bool,
-    },
-    NewList,
+    AddToList,
     ShowOnly(Field, String),
     Hide,
     HideNetwork(AsNumber),
@@ -48,29 +41,12 @@ pub(crate) struct Menu {
 pub(crate) fn layer(
     menu: Menu,
     choices: Vec<Choice>,
-    (tokens, icon_side): (Tokens, f32),
+    tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> AnyElement {
     let entries = choices.into_iter().zip(0_u64..).map(|(choice, order)| {
         let text = wording::choice(&choice);
-        let mark = match &choice {
-            Choice::List { name, color, .. } => {
-                let selector = format!("Mark {name} {}", color.word());
-                Some(
-                    Icon::List
-                        .draw(tokens.list(*color), icon_side)
-                        .debug_selector(|| selector),
-                )
-            }
-            Choice::Copy
-            | Choice::CopyRow
-            | Choice::Label
-            | Choice::NewList
-            | Choice::ShowOnly(..)
-            | Choice::Hide
-            | Choice::HideNetwork(_) => None,
-        };
-        marked_entry(text, mark, order, tokens).on_click(context.listener(
+        entry(text, order, tokens).on_click(context.listener(
             move |shell, _, window, shell_context| {
                 shell.choose_from_menu(menu, &choice, window, shell_context);
             },
@@ -194,14 +170,10 @@ pub(crate) fn popover(
         .into_any_element()
 }
 
-pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
-    marked_entry(text, None, order, tokens)
-}
-
 pub(crate) fn keyed_entry(text: String, keys: Keys, order: u64, tokens: Tokens) -> Stateful<Div> {
     let hint = keys.shown(System::CURRENT);
     let selector = format!("Keys {text} {hint}");
-    marked_entry(text, None, order, tokens).child(
+    entry(text, order, tokens).child(
         div()
             .debug_selector(|| selector)
             .ml_auto()
@@ -212,7 +184,7 @@ pub(crate) fn keyed_entry(text: String, keys: Keys, order: u64, tokens: Tokens) 
     )
 }
 
-fn marked_entry(text: String, mark: Option<Svg>, order: u64, tokens: Tokens) -> Stateful<Div> {
+pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
     let selector = format!("Menu {text}");
     div()
         .id(ElementId::NamedInteger("menu-entry".into(), order))
@@ -228,6 +200,5 @@ fn marked_entry(text: String, mark: Option<Svg>, order: u64, tokens: Tokens) -> 
         .cursor_pointer()
         .hover(move |style| style.bg(tokens.hover))
         .focus_visible(move |style| style.bg(tokens.selected))
-        .children(mark)
         .child(div().min_w_0().truncate().child(text))
 }

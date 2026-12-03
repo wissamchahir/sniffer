@@ -79,6 +79,9 @@ pub(crate) const NOTE: &str = "Note";
 pub(crate) const NEW_LIST: &str = "New list";
 pub(crate) const LIST_NAME: &str = "List name";
 pub(crate) const CREATE_LIST: &str = "Create list";
+pub(crate) const ADD_TO_LIST: &str = "Add to list";
+pub(crate) const FILTER_LISTS: &str = "Filter lists";
+pub(crate) const SAVE_LISTS: &str = "Save lists";
 pub(crate) const RENAME_LIST: &str = "Rename list";
 pub(crate) const DELETE_LIST: &str = "Delete list";
 pub(crate) const COPY: &str = "Copy";
@@ -587,13 +590,7 @@ pub(crate) fn choice(choice: &Choice) -> String {
         Choice::Copy => COPY_ADDRESS.to_owned(),
         Choice::CopyRow => "Copy row".to_owned(),
         Choice::Label => "Label".to_owned(),
-        Choice::List {
-            name, is_on: false, ..
-        } => format!("Add to {}", text::shown(name)),
-        Choice::List {
-            name, is_on: true, ..
-        } => format!("Remove from {}", text::shown(name)),
-        Choice::NewList => "Add to a new list".to_owned(),
+        Choice::AddToList => asking(ADD_TO_LIST),
         Choice::ShowOnly(shown, _) => {
             format!("Show only this {}", field(*shown).to_lowercase())
         }
@@ -1550,6 +1547,10 @@ pub(crate) fn next_adapter(name: &str) -> String {
     format!("Sniffer opens {name} when the next capture starts.")
 }
 
+pub(crate) fn new_list_named(typed: &str) -> String {
+    format!("New list \u{201C}{}\u{201D}", text::shown(typed))
+}
+
 pub(crate) fn asking(name: &str) -> String {
     format!("{name}\u{2026}")
 }
@@ -1573,6 +1574,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Export => EXPORT_TITLE.to_owned(),
         Command::ExportTable(format) => export_table(*format).to_owned(),
         Command::NewList => NEW_LIST.to_owned(),
+        Command::AddToList => ADD_TO_LIST.to_owned(),
         Command::Show(place @ (Place::History | Place::Devices | Place::Settings)) => {
             format!("Open {}", place.name())
         }
@@ -1617,6 +1619,7 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::Export
         | Command::ExportTable(_)
         | Command::NewList
+        | Command::AddToList
         | Command::Show(_)
         | Command::Category(_)
         | Command::Details(_)
