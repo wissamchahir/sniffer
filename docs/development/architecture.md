@@ -21,20 +21,24 @@ Windows-only code sits in thin `windows.rs` files behind a trait that the tests 
 `sniffer-window` draws every control itself with GPUI and gpui-component.
 `crates/window/src/tokens.rs` holds every color, font and text size the window uses, for the light and dark themes and for each accent, and hands them to gpui-component's theme.
 The window follows the system's light or dark appearance unless Settings chooses Light or Dark.
-Its sidebar lists Session, Saved and Browse, with Settings at the bottom, and counts the peers in each Session view.
+Its sidebar groups the Session views, the Saved views, and History and Devices under Browse, with Settings at the bottom.
+The Session views are Everyone, Joined, Left, No direct link, Services and relays, and Hidden.
+The sidebar counts the peers in each Session view and the people in each Saved view.
 The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
 
 The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from its own thread, because a `Sniffer`'s wake channel can't be shared between threads.
 Every `watch::NEW_PEER_WAIT`, 100 milliseconds, its timer asks the engine whether anything changed.
-It reads a new `View` when something changed and at least once a second, and draws again when the view's revision or its second moves.
-The title bar shows the capture's state, and its Start, Pause, Resume and Stop buttons call the engine's intents.
+It reads a new `View` when something changed and at least once a second.
+It draws again when the view's revision or its second moves, or when the notebook, the saved people or the saved lists change.
+The title bar holds the sidebar button, the source button and the capture's state, and its Start, Pause, Resume and Stop buttons call the engine's intents.
 The title bar's source button names the counted device and the adapter, and opens the picker in `crates/window/src/picker.rs`.
 The picker lists All devices and each device from `Sniffer::neighbours`, read once when it opens, then Automatic and each adapter from `Sniffer::adapters`, then Port mirroring.
 Choosing calls `Sniffer::choose` or `choose_device` and saves the choice through `Sniffer::edit`, as `sniffer choose` does.
 An adapter with no address can't be chosen, and while a capture runs on another adapter, the picker names the one the next capture opens.
 A replay lists its one adapter.
 Quitting the window stops the engine.
-On Windows the window runs the engine on `Parts::windows()`, and `--numbers REPORT` starts the session model as `sniffer watch --numbers` does.
+On Windows without `--replay`, the window runs the engine on `Parts::windows()`.
+On any system, `--numbers REPORT` starts the session model as `sniffer watch --numbers` does.
 On any system, `--replay FILE` runs it on `Parts::offline` with the recording's `Replay::as_recorded`, so the replay's adapter is the one the title bar names.
 A replay starts at launch, as `sniffer watch` starts its capture, and a capture on Windows waits for Start.
 
@@ -42,26 +46,31 @@ Three charts sit above the table of every Session and Saved view once the captur
 Packets/s mirrors the packets received above the packets sent each second, from `Sniffer::charts`.
 Players draws the joined players each second from `Sniffer::charts`, and a fading trail keeps the earlier count after a drop.
 Ping draws the line's latest 600 echoes from `Sniffer::line`, with each lost echo as a line to the top, and its value names the jitter and the lost echoes.
-Each chart groups its seconds into columns of 2 pixels and shades them with an 8×8 Bayer pattern, as the prototype does.
+Each chart groups its seconds into columns of 2 pixels.
+Packets/s and Players shade them with an 8×8 Bayer pattern, as the prototype does, and Ping fades each dot instead.
 Hovering a chart shows the value under the pointer, with its capture time or how long ago the echo was.
 `tokens::Inks` holds the charts' colors for the light and dark appearances.
 
 The peer table lists the chosen Session view's rows from `View.sightings`, in `crates/window/src/peers.rs`.
-Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays, and each Session view holds only its own state.
+Its rows go Joined, then Left with the latest first, then No direct link, then Services and relays.
+Everyone holds every shown peer but the services and relays, Hidden holds the hidden peers of every state, and each other Session view holds only its own state.
 A click on a heading sorts the rows by that column, numbers from the largest and text from A, a second click reverses the order, and a third returns to the status order.
 An empty cell stays last in either order.
 Address is pinned when the window opens, and the other columns scroll sideways with a trackpad or the bar under the table.
 Dragging the divider pins the columns to its left, up to 3, and it snaps to the nearest column edge.
-Right-clicking a heading opens Pin up to that column, Unpin all and Choose columns, and a column past the third says that 3 is the limit.
+Right-clicking one of the first 3 headings opens Pin up to that column, Unpin all while columns are pinned, and Choose columns.
+A column past the third says that 3 is the limit instead.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
-IP type, Received, Sent and Note start hidden, as in the prototype, and Reset returns every column to that start, unpins them and clears the sort.
+Type, Received, Sent and Note start hidden, as in the prototype.
+Reset returns every column to that start, unpins them and clears the sort, and keeps the order and the widths.
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 Dragging a heading onto another moves its column to that place, and the order is a window choice that stays after a restart.
 Dragging the right edge of a heading resizes its column between 48 and 600 pixels, the prototype's bounds, and the width is a window choice that stays after a restart.
 The limit of 3, the 240 pixels and the column widths are the maintainer's choices from the prototype's Panels design, not measurements.
 A row's status shows only by its text color in Everyone and Hidden, where a left peer, a service and a relay are faint and an address with no direct link is blue.
-Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
+The Label cell draws a mark in the list's color for each list the peer is on.
+Its columns but Traffic, Seen before and Note are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
 The window embeds one flag for each of the 250 codes DB-IP Country Lite answers, from the Sniffer Pixel set made from flag-icons, and its MIT License sits beside them in `crates/window/assets/flags`.
@@ -73,33 +82,40 @@ Each point averages up to 3 seconds, and a 4×4 Bayer pattern of 2-pixel dots sh
 Every row shares one scale, the busiest second of any joined or left row, which `Sniffer::busiest_received` gives once a look.
 A joined row runs to the capture's current second, and a row with no direct link shows blue ticks for the packets sent.
 A left row stops at its last packet and turns gray, with an end line that fades from red over 15 minutes.
-The column is 148 pixels wide, 100 pixels when the table has less than 1,000 pixels, and a 3-pixel strip under the address when it has less than 700.
+The sparkline is 148 pixels wide, 100 pixels when the table has less than 1,000 pixels, and a 3-pixel strip under the address when it has less than 700.
+The column adds 8 pixels on each side, unless you resized it.
 Its heading doesn't sort, and it hides and pins like the other columns.
 Each sparkline paints in its own GPUI layer, so the scene orders the whole chart once instead of each dot.
-Clicking a row selects its peer, and the details beside the table show the engine's facts about it, each with its source where the engine gives one.
+Clicking a row selects its peer, and the details to the right of the table or below it show the engine's facts about it, each with its source where the engine gives one.
 A Command or Ctrl click adds a row to the selection or takes it off, and a Shift click selects every row between the focused row and the clicked one, in `crates/window/src/selection.rs`.
 The details show the focused row, and their list toggles and the row menu's list choices change every selected peer in one edit.
 The details' Traffic section starts with the peer's latest 2 minutes, received above and sent below, on a scale of its own.
 Hovering it names one second's capture time and its packets in and out, and a left peer's chart stays as it was when it left.
-While the details are open and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
+While the details sit to the right and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape or the details' close button closes them.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 Under Your notes, the details' History section shows the peer's sniffs in all, in the past day, week, month and year, and the dates it was first and last seen, from `Sniffer::history` read when the details open.
 The periods are the engine's `SeenCounts` windows of 1, 7, 30 and 365 days, and the dates are in UTC.
-A label or a note saves when you press Enter or leave its field, and a name typed in New list adds the peer to that list.
+A label or a note saves when you press Enter or leave its field.
+A name typed in New list adds the selected peers to that list when you press Enter.
 Saved lists All saved and each list from `Sniffer::saved_lists` in the user's order, each with its mark in the list's color and the number of people in it.
-The plus beside Saved and the palette's New list open a name field in `crates/window/src/lists.rs`, and Enter or Add list makes an empty list.
-Right-clicking a list in the sidebar opens Rename, Move up, Move down, the six list colors and Delete.
-Delete asks first, says how many people the list holds and says that they keep their labels, notes and other lists.
+The plus that shows while the pointer is over Saved, and the palette's New list, open a name field in `crates/window/src/lists.rs`.
+Enter or Create list makes an empty list.
+Right-clicking a list in the sidebar opens Rename, Move up unless it is first, Move down unless it is last, the six list colors and Delete.
+Delete on a list that holds people asks first, says how many it holds and says that they keep their labels, notes and other lists.
+Delete on an empty list deletes it at once.
 A Saved view lists its people under Here now, for an address the open capture holds as joined, and Not here for the rest, with labelled people first.
 Without session numbers, every address in the open capture counts as here now.
 Its table shows each person's label, address, country, network, lists and note, and City only while the city or region column is on and the city file is loaded.
 A list's table shows Also in instead of Lists, and only while someone in the list is in another list too.
 A Saved table leaves out Note below 1,100 pixels of room, City below 900 and Network below 700, the prototype's widths.
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
-Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the peer to a list or takes it off, and hides it.
-For a peer in the open capture, the menu also shows only its country or only its network, which sets that filter to that one value, and hides its network through `Sniffer::hide` with `Target::Network`.
-In a Session view, Copy row copies the shown cells of each selected row in the table's order, one row a line with a tab between cells.
+Right-clicking a row outside the selection selects only that row.
+Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the selected peers to a list or a new list or takes them off, and hides the address unless it is hidden.
+For a peer in the open capture, the menu also shows only its country or only its network, which sets that filter to that one value and opens Everyone from any other page.
+For a shown peer with a network, it also hides that network through `Sniffer::hide` with `Target::Network`.
+In a Session view, Copy row copies the cells of each selected row in the table's order, one row a line with a tab between cells.
+It leaves out Traffic and the columns the table has no room for.
 Hide this address adds a hide rule for the address through `Sniffer::hide`.
 When `Sniffer::hide` refuses a rule because it covers a Game server network, the window names the networks and asks first, as `sniffer types --confirm` does, and Hide anyway sends the same rule again as its own confirmation.
 A Session view's header holds Filter, which filters the rows by country, network, IP type, IP version, port, list and seen before, in `crates/window/src/filters.rs`.
@@ -111,15 +127,28 @@ A Saved view's header holds Import and Export, which use the system's Open and S
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
 Keep mine and Use the file's choose the `ImportMode`, and show only when a label or a note in the file differs from yours.
 Export saves `Sniffer::export`'s text through `SavedFile` with `Policy::Replace` off the window's thread, because the Save window already asked before it replaces a file.
-Export table as CSV and Export table as JSON, in the palette, the File menu and Settings > Data, save the rows the peer table shows through `export::csv` and `export::json`, the same files `sniffer export` writes.
+Export table as CSV and Export table as JSON, in the palette, Settings > Data and a Mac's File menu, save the rows the peer table shows through `export::csv` and `export::json`, the same files `sniffer export` writes.
 They keep the Session view's search and filters, use Everyone from any other page, and leave out hidden peers, as `export` does.
-The command palette in `crates/window/src/palette.rs` lists the capture controls that apply, Find a peer, Copy address while a peer is selected, the picker, import, export, the two table exports, New list, every view and page, and each Settings category.
+The command palette in `crates/window/src/palette.rs` lists these commands:
+
+- the capture controls that apply
+- Find a peer, Filter peers, and Clear filters while a filter is in use
+- Choose columns, and Copy address while a peer is selected
+- Dismiss notice
+- the picker, import, export and the two table exports
+- New list, every view and page, and each Settings category
+
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
-Every word typed must be in a command's name, the arrows move the choice, Enter runs it and Escape closes the palette.
-The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, and with C to copy the address, and with a slash to show or hide the sidebar, as in Rex.
-The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows, and on a Mac the menu bar holds the same commands.
-Outside a text field, the up and down arrows move the selection through the chosen view's rows.
-Escape closes the palette, an import, a menu, a text field's focus, Settings and then the details, in that order.
+Every word typed must be in a command's name, and Enter runs the chosen command.
+The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
+Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
+The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
+The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows.
+On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, import and export commands.
+Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
+Page Up and Page Down move it a page, and Home and End move it to the first and last row.
+Escape closes the palette, an import, a menu or other open layer, a text field's focus, Settings and then the details, in that order.
+An open layer is the row menu, the picker, Filter, Columns, a heading's menu, the list name field, a list's menu, the Delete question or the Hide anyway question.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
 The search field narrows History as it narrows the peer table, with the history's own sightings.
@@ -130,13 +159,14 @@ Settings replaces the sidebar with Back, a search field and the categories Appea
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
 Show sources in Table adds each fact's source under it in the details, and it starts off.
-Hide addresses in Table covers every peer address and hostname in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address` and `wording::hostname`.
+Hide addresses in Table covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address`.
+It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.
-A search looks through every category's names and descriptions, and every word must match.
+A search looks through each category's name and each setting's name and description, and every word must match.
 Each switch saves its `SettingValue` through `Sniffer::edit`, and Port mirroring also calls `Sniffer::choose_mirroring`.
 The line target saves when you press Enter or leave its field, and Sniffer says so when the text isn't an address.
 A hide rule turns off through `Sniffer::turn_rule_off`, turns on again through `Sniffer::hide` and goes through `Sniffer::remove_rule`.
-The theme, the color, the row height, the layout, Show sources and Hide addresses are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
+The theme, the color, the row height, the layout, Show sources, Hide addresses, and the hidden columns, their order and their widths are the window's own choices, saved as `SettingValue::Window` in `crates/window/src/choices.rs`, so they stay after a restart.
 A replay has no notebook, so its choices last until the window closes, and the window says that it didn't save them.
 Each alert from `View.alerts` rises as a notice in the window's bottom-right corner, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
