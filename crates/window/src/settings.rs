@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::{Charts, Choices, Details, Rows, Sidebar, Theme};
+use crate::choices::{Charts, Choices, Details, Rows, Sidebar, SourceLines, Theme};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Accent, Appearance, Tokens};
@@ -67,6 +67,7 @@ pub(crate) enum Change {
     Details(Details),
     Charts(Charts),
     ResetLayout,
+    Sources(SourceLines),
     Lookups(bool),
     Place(PlaceColumn, bool),
     Alert(AlertKind, bool),
@@ -236,6 +237,15 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             wording::COLUMNS,
             wording::COLUMNS_DOES,
             Control::Button(wording::CHOOSE, Change::ChooseColumns),
+        ),
+        entry(
+            Category::Table,
+            wording::SHOW_SOURCES,
+            wording::SHOW_SOURCES_DOES,
+            Control::Switch(
+                choices.sources == SourceLines::Shown,
+                Change::Sources(choices.sources.other()),
+            ),
         ),
     ];
     all.extend(PlaceColumn::VARIANTS.iter().map(|&column| {

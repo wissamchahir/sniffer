@@ -1,5 +1,5 @@
 use crate::assets::Icon;
-use crate::choices::Details;
+use crate::choices::{Details, SourceLines};
 use crate::flags::{self, Flag};
 use crate::parts;
 use crate::shell::Shell;
@@ -123,6 +123,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) fields: &'shell Fields,
     pub(crate) scale: f32,
     pub(crate) placement: Details,
+    pub(crate) sources: SourceLines,
 }
 
 pub(crate) fn facts(sighting: &Sighting, now: SystemTime, has_city: bool) -> Vec<FactRow> {
@@ -228,7 +229,7 @@ pub(crate) fn details(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, S
                         .and_then(|sighting| sighting.country.as_ref())
                         .filter(|_| row.fact == Fact::Country)
                         .map(|country| flags::mark(Flag::of(&country.code), shown.scale, tokens));
-                    fact(row, flag, tokens)
+                    fact(row, (flag, shown.sources), tokens)
                 })
                 .collect();
             (!members.is_empty()).then(|| block(section, members, tokens))
@@ -326,11 +327,18 @@ fn block(section: Section, rows: Vec<AnyElement>, tokens: Tokens) -> Div {
         .children(rows)
 }
 
-fn fact(row: &FactRow, flag: Option<AnyElement>, tokens: Tokens) -> AnyElement {
+fn fact(
+    row: &FactRow,
+    (flag, sources): (Option<AnyElement>, SourceLines),
+    tokens: Tokens,
+) -> AnyElement {
     let name = wording::fact(row.fact);
     let value = row.value.clone();
     let selector = format!("Details {name}: {value}");
-    let source = row.source.map(wording::source);
+    let source = row
+        .source
+        .filter(|_| sources == SourceLines::Shown)
+        .map(wording::source);
     div()
         .flex()
         .gap(px(tokens::HEADER_INSET))

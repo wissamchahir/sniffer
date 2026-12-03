@@ -112,6 +112,8 @@ pub(crate) const CHARTS_DOES: &str = "Shows the packets, players and ping charts
 pub(crate) const RESET_LAYOUT: &str = "Reset layout";
 pub(crate) const RESET_LAYOUT_DOES: &str =
     "Returns the sidebar, details and charts to their defaults.";
+pub(crate) const SHOW_SOURCES: &str = "Show sources";
+pub(crate) const SHOW_SOURCES_DOES: &str = "Shows where each value in the details came from.";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";

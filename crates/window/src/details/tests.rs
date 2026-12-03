@@ -1,5 +1,6 @@
 use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, refresh};
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use sniffer_engine::setting::WindowWord;
 use sniffer_engine::source::built_at;
 use sniffer_engine::storage::PeerNotes;
 use sniffer_engine::testing::{Scratch, TestEngine};
@@ -53,16 +54,44 @@ fn selecting_a_row_shows_the_engines_facts_with_their_sources(app: &mut TestAppC
     ] {
         assert!(is_drawn(window, fact), "{fact} is drawn");
     }
+    assert!(!is_drawn(
+        window,
+        "This address isn't in the current capture."
+    ));
+}
+
+#[gpui::test]
+fn a_fact_shows_its_source_only_while_show_sources_is_on(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(window, ROW);
     let source: &'static str = format!(
         "Source Country: From DB-IP dbip-country-lite, {}",
         text::date(built_at())
     )
     .leak();
+    assert!(is_drawn(window, "Details Country: United States"));
+    assert!(!is_drawn(window, source));
+    click(window, "Settings");
+    click(window, "Table");
+    click(window, "Show sources Off");
+    assert!(is_drawn(window, "Show sources On"));
+    click(window, "Back");
     assert!(is_drawn(window, source), "{source} is drawn");
-    assert!(!is_drawn(
-        window,
-        "This address isn't in the current capture."
-    ));
+    let saved = shell.update(window, |view, _| {
+        let choices = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .window_choices();
+        view.engine_mut().stop();
+        choices
+    });
+    let word = |text| WindowWord::parse(text).expect("a word");
+    assert_eq!(saved.get(&word("sources")), Some(&word("shown")));
+    let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    click(again, ROW);
+    assert!(is_drawn(again, source), "{source} is drawn after a restart");
 }
 
 #[gpui::test]

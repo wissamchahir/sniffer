@@ -188,6 +188,33 @@ impl Choice for Charts {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub(crate) enum SourceLines {
+    #[default]
+    Hidden,
+    Shown,
+}
+
+impl SourceLines {
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Hidden => Self::Shown,
+            Self::Shown => Self::Hidden,
+        }
+    }
+}
+
+impl Choice for SourceLines {
+    const NAME: &'static str = "sources";
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Hidden => HIDDEN,
+            Self::Shown => SHOWN,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Choices {
     pub(crate) theme: Theme,
@@ -196,6 +223,7 @@ pub(crate) struct Choices {
     pub(crate) sidebar: Sidebar,
     pub(crate) details: Details,
     pub(crate) charts: Charts,
+    pub(crate) sources: SourceLines,
     pub(crate) hidden: BTreeSet<Column>,
 }
 
@@ -221,6 +249,7 @@ impl Choices {
             sidebar: Sidebar::read(saved),
             details: Details::read(saved),
             charts: Charts::read(saved),
+            sources: SourceLines::read(saved),
             hidden,
         }
     }

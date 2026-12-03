@@ -563,6 +563,10 @@ impl Shell {
                 self.choices.charts = charts;
                 charts.saved()
             }
+            Change::Sources(sources) => {
+                self.choices.sources = sources;
+                sources.saved()
+            }
             Change::ResetLayout => {
                 let first = Choices::default();
                 self.choices.sidebar = first.sidebar;
@@ -1714,6 +1718,7 @@ impl Render for Shell {
                     fields: &self.fields,
                     scale: window.scale_factor(),
                     placement: self.choices.details,
+                    sources: self.choices.sources,
                 },
                 tokens,
                 context,
