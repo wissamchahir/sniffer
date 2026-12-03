@@ -31,7 +31,7 @@ Dragging the sidebar's edge sets its width between 160 and 400 pixels, and below
 A row whose name is cut off, and every row while the sidebar shows icons, shows the full name in a tooltip.
 Right-clicking a row other than a list opens the palette's commands for that row, such as Show Joined, New list or Change adapter, and Hide sidebar.
 The sidebar's width, its folded groups, its side and its text size are window words, so they come back after a restart.
-The main panel names the chosen view, and a view with no peers shows its empty state, such as "Ready to capture" for a Session view.
+The main panel names the chosen view, and a view with nothing to list shows its empty state, which [Empty states](#empty-states) describes.
 
 The window owns one `Sniffer` and one `watch::Watcher`, and calls them only from its own thread, because a `Sniffer`'s wake channel can't be shared between threads.
 Every `watch::NEW_PEER_WAIT`, 100 milliseconds, its timer asks the engine whether anything changed.
@@ -149,7 +149,7 @@ It saves these changes through `Sniffer::edit_together`, so one Undo reverses al
 A list that holds only some of the selected peers starts unticked and stays as it is unless you tick it.
 Dragging a row from the table or a saved list onto a list in the sidebar adds the selected peers when the row is selected, and only that row's peer otherwise.
 The dragged rows show how many people they carry, and Escape cancels the drag so that letting go adds nobody.
-An empty list says how to add people, and while the session has people its Add from session asks in the palette for the ones to add.
+An empty list says how to add people, and its Add from session asks in the palette for the ones to add.
 The palette refuses an empty name, or a name another list has, with the reason under the field.
 Right-clicking a list in the sidebar opens Rename list, Move list up unless it is first, Move list down unless it is last, Mark as seen or Mark as unseen, Mute list or Unmute list, Delete list and the six list colors.
 While a list is on screen, the palette offers the same entries, and Set list color to for each color the list doesn't have.
@@ -191,7 +191,6 @@ Clicking a value shows only that value, and its checkbox adds it to the values a
 The menu opens with its Search filters field focused, so typing narrows the fields or the values at once, ignoring case.
 The arrow keys move the highlight, Return opens the highlighted field or shows only the highlighted value, and Escape closes the menu.
 Each field in use shows as a chip under the header, and Clear filters removes them all, while the sidebar's counts stay whole.
-When the filters leave no one, the table says so in one line and offers Clear filters under it.
 The search box in the panel's header narrows the chosen view to the rows whose label, note, lists, address, country or network holds the text, ignoring case, and the sidebar's counts stay whole.
 A Saved view's header holds Import and Export, which use the system's Open and Save windows through GPUI.
 Import reads the file with `NotebookFile::read_limited` off the window's thread, and shows what `Sniffer::check_import` would add, keep and replace before it changes anything.
@@ -272,7 +271,7 @@ Each row shows the peer's country and network from `Sniffer::sightings_of`, or i
 The search field narrows History as it narrows the peer table, with the history's own sightings.
 Selecting a row opens the peer's details, and they show the history's country and network when the peer is neither in the capture nor saved.
 Devices lists All devices and each device from `Sniffer::neighbours`, read when the page opens, and Watch counts only that device through `Sniffer::choose_device`.
-As in the prototype, an empty History or Devices page says so in a row of its own, and Devices keeps All devices above it.
+An empty Devices page keeps All devices above its empty state.
 Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Interface, Layout, Table, Capture, Notifications, Hide rules, Privacy, Data, Shortcuts, Developer and About, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
@@ -349,6 +348,32 @@ That notice offers Choose adapter when the adapter went away, didn't open or has
 Each ARP warning from `View.arp_warnings` stays as a notice until you close it, because the engine hands each warning over once.
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.
+
+### Empty states
+
+An empty state is one line that says why a panel has nothing to list and one button for the next step, in `crates/window/src/empty.rs`.
+`empty::Empty` holds both, so a state can't lack its button, and `empty::Facts::empty` derives it from the chosen view, the engine, the search, History and Devices.
+A button that runs a palette command carries the command's name and shows its key.
+
+| What leaves the panel empty | The button |
+| --- | --- |
+| No capture is running, or the last one failed | Start capture |
+| No capture can start | Change adapter for an adapter problem, and Check capture setup otherwise |
+| A running capture has heard no peer | Check capture setup |
+| The capture is paused | Resume capture, or Change adapter while the adapter is gone |
+| The session has peers, but this view has none | Show Everyone, and from Everyone, Show Hidden or Show Services and relays |
+| The search matches no one | Clear search |
+| The filters leave no one | Clear filters |
+| All saved has no one | Show Everyone |
+| A list has no one | Add from session, or Start capture or Show Everyone while the session has no one |
+| History has no one | Start capture, or Show Everyone while one can't start |
+| Devices has no device | Start capture, Look again while one can't start, or Change adapter without a capture adapter |
+| The notebook didn't open | Show Everyone |
+| The engine didn't start | Quit Sniffer |
+
+Without session numbers, an empty Joined, Left, No direct link or Services and relays view says that Sniffer can't sort peers into it.
+The line about devices names Windows only in the Windows build.
+The first run's console step offers Look again.
 
 ### Questions in the palette
 

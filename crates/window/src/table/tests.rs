@@ -254,7 +254,7 @@ fn each_session_view_lists_only_its_own_peers(app: &mut TestAppContext) {
     );
     assert!(!is_drawn(window, "Address of 203.0.113.30: 203.0.113.30"));
     click(window, "Hidden");
-    assert!(is_drawn(window, "Ready to capture"));
+    assert!(is_drawn(window, "Nothing in this session is hidden."));
 }
 
 #[gpui::test]

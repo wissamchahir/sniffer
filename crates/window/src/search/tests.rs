@@ -58,10 +58,7 @@ fn search_narrows_a_saved_view_and_says_when_no_one_matches(app: &mut TestAppCon
     assert!(!is_drawn(window, "Label of 9.9.9.9: Quad"));
     assert!(is_drawn(window, "Not here 1"));
     search(window, "zzz");
-    assert!(is_drawn(window, "No one matches \u{201C}zzz\u{201D}"));
-    assert!(is_drawn(
-        window,
-        "Search looks through labels, notes, lists, addresses, countries and networks."
-    ));
-    assert!(!is_drawn(window, "No one is saved"));
+    assert!(is_drawn(window, "No one matches \u{201C}zzz\u{201D}."));
+    click(window, "Action Clear search");
+    assert!(is_drawn(window, "Label of 9.9.9.9: Quad"));
 }

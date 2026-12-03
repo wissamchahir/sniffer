@@ -1,7 +1,6 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::flags::{self, Flag};
-use crate::panel;
 use crate::picker::{self, Pick};
 use crate::search::Query;
 use crate::selection::{Click, Selection};
@@ -9,8 +8,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Inks, Tokens};
 use crate::wording;
 use gpui::{
-    ClickEvent, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*,
-    px,
+    AnyElement, ClickEvent, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, div,
+    prelude::*, px,
 };
 use sniffer_engine::devices::{DeviceChoice, Neighbourhood};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -122,22 +121,12 @@ pub(crate) fn history(
     scale: f32,
     tokens: Tokens,
     context: &Context<'_, Shell>,
-) -> Stateful<Div> {
-    let Some(history) = remembered.history else {
-        return page("history", Vec::<Div>::new());
-    };
+) -> Option<Stateful<Div>> {
+    let history = remembered.history?;
     let notebook = remembered.notebook;
     let matching = history.rows(remembered.query, notebook);
     if matching.is_empty() {
-        let (title, steps) = if history.met_again().is_empty() {
-            (wording::NO_HISTORY.into(), wording::HISTORY_STEPS.into())
-        } else {
-            (
-                wording::no_match(remembered.query).into(),
-                wording::SEARCH_COVERS.into(),
-            )
-        };
-        return page("history", [panel::empty_note(title, steps, tokens)]);
+        return None;
     }
     let rows = matching.into_iter().zip(0_u64..).map(|(summary, order)| {
         let address = summary.address;
@@ -228,12 +217,12 @@ pub(crate) fn history(
                 }),
             )
     });
-    page("history", rows)
+    Some(page("history", rows))
 }
 
 pub(crate) fn devices(
     (neighbourhood, own): (&Neighbourhood, Addresses),
-    chosen: DeviceChoice,
+    (chosen, empty): (DeviceChoice, Option<AnyElement>),
     (tokens, inks): (Tokens, Inks),
     icon_side: f32,
     context: &Context<'_, Shell>,
@@ -283,12 +272,8 @@ pub(crate) fn devices(
                         })),
                 )
         });
-    let none = neighbourhood.neighbours.is_empty().then(|| {
-        line(tokens).child(words(
-            wording::NO_DEVICES.into(),
-            wording::DEVICES_STEPS.into(),
-            tokens,
-        ))
-    });
-    page("devices", rows.chain(none))
+    page(
+        "devices",
+        rows.map(IntoElement::into_any_element).chain(empty),
+    )
 }

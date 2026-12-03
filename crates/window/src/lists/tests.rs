@@ -77,10 +77,9 @@ fn the_plus_beside_saved_makes_an_empty_list_that_stays_after_a_restart(app: &mu
     name_list(&shell, window, "Crew");
     assert!(!is_drawn(window, "Field List name"));
     click(window, "Crew");
-    assert!(is_drawn(window, "Crew is empty"));
     assert!(is_drawn(
         window,
-        "To add someone, drag them onto this list, or right-click them and select Add to list."
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
     ));
     stop(&shell, window);
     let (again, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
@@ -507,12 +506,11 @@ fn an_empty_list_says_how_to_add_people_and_adds_them_from_the_session(app: &mut
         ],
     );
     click(window, "Crew");
-    assert!(is_drawn(window, "Crew is empty"));
     assert!(is_drawn(
         window,
-        "To add someone, drag them onto this list, or right-click them and select Add to list."
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
     ));
-    click(window, "Add from session");
+    click(window, "Action Add from session");
     assert!(is_drawn(window, "Title Add to Crew"));
     assert!(is_drawn(window, "Unticked 8.8.8.8"));
     assert!(is_drawn(window, "Unticked Quad"));
@@ -525,12 +523,15 @@ fn an_empty_list_says_how_to_add_people_and_adds_them_from_the_session(app: &mut
     window.run_until_parked();
     refresh(&shell, window);
     assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::from([QUAD]));
-    assert!(!is_drawn(window, "Crew is empty"));
+    assert!(!is_drawn(
+        window,
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
+    ));
     assert!(!is_drawn(window, "Add from session"));
 }
 
 #[gpui::test]
-fn an_empty_list_offers_no_add_from_session_without_a_session(app: &mut TestAppContext) {
+fn an_empty_list_without_a_session_offers_start_capture(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     save(
@@ -541,8 +542,12 @@ fn an_empty_list_offers_no_add_from_session_without_a_session(app: &mut TestAppC
         )],
     );
     click(window, "Crew");
-    assert!(is_drawn(window, "Crew is empty"));
+    assert!(is_drawn(
+        window,
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
+    ));
     assert!(!is_drawn(window, "Add from session"));
+    assert!(is_drawn(window, "Action Start capture"));
 }
 
 fn run_command(shell: &Entity<Shell>, window: &mut VisualTestContext, typed: &str) {
@@ -650,16 +655,22 @@ fn undo_takes_people_added_from_the_session_back_off_the_list(app: &mut TestAppC
         )],
     );
     click(window, "Crew");
-    click(window, "Add from session");
+    click(window, "Action Add from session");
     window.simulate_input("9.9.9.9");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.simulate_keystrokes("secondary-enter");
     window.run_until_parked();
     refresh(&shell, window);
-    assert!(!is_drawn(window, "Crew is empty"));
+    assert!(!is_drawn(
+        window,
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
+    ));
     undo(&shell, window);
-    assert!(is_drawn(window, "Crew is empty"));
+    assert!(is_drawn(
+        window,
+        "Crew is empty until you drag someone onto it, or right-click them and select Add to list."
+    ));
     assert_eq!(on_list(&shell, window, "Crew"), BTreeSet::new());
     assert_eq!(list_names(&shell, window), ["Crew"]);
 }

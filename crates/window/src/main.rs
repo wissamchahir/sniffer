@@ -11,6 +11,7 @@ mod charts;
 mod choices;
 mod columns;
 mod details;
+mod empty;
 mod engine;
 mod filters;
 mod first_run;

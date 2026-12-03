@@ -9,6 +9,7 @@ use crate::choices::{
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
+use crate::empty::{self, Empty, Next};
 use crate::engine::{Control, Engine, LOOK_INTERVAL, News};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
@@ -3632,7 +3633,7 @@ impl Shell {
     ) -> Option<Stateful<Div>> {
         match &self.place {
             Place::History => {
-                return Some(pages::history(
+                return pages::history(
                     &Remembered {
                         history: self.history.as_ref(),
                         notebook: self.engine.notebook().ok(),
@@ -3643,14 +3644,14 @@ impl Shell {
                     window.scale_factor(),
                     tokens,
                     context,
-                ));
+                );
             }
             Place::Devices => {
                 let chosen = self.engine.view()?.capture.device_choice;
                 let icon_side = tokens::icon_side(window.scale_factor());
                 return Some(pages::devices(
                     (&self.devices, self.choices.own()),
-                    chosen,
+                    (chosen, self.empty_state((tokens, icon_side), context)),
                     (tokens, Inks::of(self.appearance())),
                     icon_side,
                     context,
@@ -4039,20 +4040,61 @@ impl Shell {
         self.shown().filter(|_| !self.is_zoomed)
     }
 
-    fn add_from_session(&self, tokens: Tokens, context: &Context<'_, Self>) -> Option<AnyElement> {
-        let Place::List(name) = &self.place else {
-            return None;
+    fn empty_state(
+        &self,
+        (tokens, icon_side): (Tokens, f32),
+        context: &Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let query = self.query(context);
+        let shown = self.facts_of_empty(&query).empty()?;
+        Some(empty::view(shown, (tokens, icon_side), context))
+    }
+
+    fn console_step_empty(
+        &self,
+        (tokens, icon_side): (Tokens, f32),
+        context: &Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let query = self.query(context);
+        let found = self.facts_of_empty(&query).devices()?;
+        let shown = Empty {
+            next: Next::LookAgain,
+            ..found
         };
-        let list = ListName::parse(name).ok()?;
-        let has_people = !self.session_people().is_empty();
-        has_people.then(|| {
-            parts::button(wording::ADD_FROM_SESSION, tokens)
-                .px(px(tokens::GAP))
-                .on_click(context.listener(move |shell, _, window, shell_context| {
-                    shell.ask_add_from_session(list.clone(), window, shell_context);
-                }))
-                .into_any_element()
-        })
+        Some(empty::view(shown, (tokens, icon_side), context))
+    }
+
+    fn facts_of_empty<'shell>(&'shell self, query: &'shell Query) -> empty::Facts<'shell> {
+        empty::Facts {
+            place: &self.place,
+            engine: &self.engine,
+            query,
+            history: self.history.as_ref(),
+            devices: &self.devices,
+        }
+    }
+
+    pub(crate) fn take_next_step(
+        &mut self,
+        next: Next,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        match next {
+            Next::Run(command) => self.run(command, window, context),
+            Next::AddFromSession(list) => self.ask_add_from_session(list, window, context),
+            Next::ClearSearch => {
+                self.search.update(context, |input, input_context| {
+                    input.set_value("", window, input_context);
+                });
+                context.notify();
+            }
+            Next::LookAgain => {
+                self.devices = self.neighbourhood();
+                context.notify();
+            }
+            Next::Quit => context.quit(),
+        }
     }
 
     fn carried(&self, address: IpAddr) -> BTreeSet<IpAddr> {
@@ -4285,49 +4327,32 @@ impl Render for Shell {
                         .min_h_0()
                         .gap(px(tokens::GAP))
                         .when(self.choices.details == Details::Below, Styled::flex_col)
-                        .child(panel::panel(
-                            panel::Shown {
-                                place: &self.place,
-                                unstarted: self.engine.unstarted(),
-                                search: &self.search,
-                                query: &self.query(context),
-                                actions: self.actions(tokens, icon_side, context),
-                                chips: filters::chips(&self.filters, tokens, icon_side, context)
-                                    .filter(|_| self.place.is_session()),
-                                has_filters: !self.filters.is_empty() && self.place.is_session(),
-                                count: self.count(context),
-                                icon_side,
-                                start: self
-                                    .engine
-                                    .view()
-                                    .filter(|view| Control::Start.is_offered(&view.capture))
-                                    .map(|view| {
-                                        bar::button(
-                                            Control::Start,
-                                            &view.capture,
-                                            (tokens, icon_side),
-                                            context,
-                                        )
-                                        .into_any_element()
-                                    }),
-                                add_from_session: self.add_from_session(tokens, context),
-                                clear_filters: Some(
-                                    parts::named_button(
-                                        ElementId::Name("clear-filters-empty".into()),
-                                        wording::CLEAR_FILTERS.into(),
-                                        wording::CLEAR_FILTERS.into(),
+                        .child({
+                            let table = self.table(window, tokens, context);
+                            let empty = table
+                                .is_none()
+                                .then(|| self.empty_state((tokens, icon_side), context))
+                                .flatten();
+                            panel::panel(
+                                panel::Shown {
+                                    place: &self.place,
+                                    search: &self.search,
+                                    actions: self.actions(tokens, icon_side, context),
+                                    chips: filters::chips(
+                                        &self.filters,
                                         tokens,
+                                        icon_side,
+                                        context,
                                     )
-                                    .px(px(tokens::GAP))
-                                    .on_click(context.listener(|shell, _, _, shell_context| {
-                                        shell.clear_filter(None, shell_context);
-                                    }))
-                                    .into_any_element(),
-                                ),
-                            },
-                            self.table(window, tokens, context),
-                            tokens,
-                        ))
+                                    .filter(|_| self.place.is_session()),
+                                    count: self.count(context),
+                                    icon_side,
+                                    empty,
+                                },
+                                table,
+                                tokens,
+                            )
+                        })
                         .children(details),
                 )
             });
@@ -4385,7 +4410,10 @@ impl Render for Shell {
                 first_run::Step::Console => self.engine.view().map(|view| {
                     pages::devices(
                         (&self.devices, self.choices.own()),
-                        view.capture.device_choice,
+                        (
+                            view.capture.device_choice,
+                            self.console_step_empty((tokens, icon_side), context),
+                        ),
                         (tokens, Inks::of(self.appearance())),
                         icon_side,
                         context,

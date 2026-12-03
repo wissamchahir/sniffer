@@ -156,7 +156,7 @@ fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
     assert!(!is_drawn(window, "Setting Theme"));
     click(window, "Back");
     assert!(is_drawn(window, "Everyone"));
-    assert!(is_drawn(window, "Ready to capture"));
+    assert!(is_drawn(window, "No capture is running."));
 }
 
 #[gpui::test]
@@ -235,7 +235,7 @@ fn the_sidebar_hides_from_layout_the_title_bar_or_its_shortcut_and_stays_hidden(
     assert!(is_drawn(window, "Back"));
     click(window, "Back");
     assert!(!is_drawn(window, "Everyone"));
-    assert!(is_drawn(window, "Ready to capture"));
+    assert!(is_drawn(window, "No capture is running."));
     click(window, "Show sidebar");
     assert!(is_drawn(window, "Everyone"));
     window.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));

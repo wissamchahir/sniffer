@@ -66,7 +66,6 @@ fn met_twice<'app>(
     );
     let (shell, window) = capturing(app, engine, 2);
     click(window, "History");
-    assert!(is_drawn(window, "No one met twice"));
     assert!(is_drawn(
         window,
         "A peer appears here once you meet them in a second sniff."
@@ -100,7 +99,10 @@ fn history_lists_the_peers_met_in_two_sniffs_or_says_no_one_is_yet(app: &mut Tes
         "History 8.8.8.8: Google LLC (AS15169), 2 sniffs"
     ));
     assert!(is_drawn(window, "History 9.9.9.9: Resolver, 2 sniffs"));
-    assert!(!is_drawn(window, "No one met twice"));
+    assert!(!is_drawn(
+        window,
+        "A peer appears here once you meet them in a second sniff."
+    ));
 }
 
 #[gpui::test]
@@ -122,8 +124,11 @@ fn history_searches_its_peers_and_opens_one_after_the_capture_moved_on(app: &mut
         "History 8.8.8.8: Google LLC (AS15169), 2 sniffs"
     ));
     search(window, "nobody");
-    assert!(is_drawn(window, "No one matches \u{201C}nobody\u{201D}"));
-    assert!(!is_drawn(window, "No one met twice"));
+    assert!(is_drawn(window, "No one matches \u{201C}nobody\u{201D}."));
+    assert!(!is_drawn(
+        window,
+        "A peer appears here once you meet them in a second sniff."
+    ));
     search(window, "");
     click(window, "History 8.8.8.8: Google LLC (AS15169), 2 sniffs");
     assert!(is_drawn(window, "Header 8.8.8.8"));
@@ -216,16 +221,12 @@ fn devices_covers_each_device_address_while_hide_my_own_addresses_too_is_on(
 }
 
 #[gpui::test]
-fn devices_keeps_all_devices_and_says_when_it_finds_none(app: &mut TestAppContext) {
+fn devices_keeps_all_devices_above_its_empty_state(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Devices");
     assert!(is_drawn(window, "Watching All devices"));
-    assert!(is_drawn(window, "No devices found"));
-    assert!(is_drawn(
-        window,
-        "Sniffer lists the devices that Windows knows on the capture adapter\u{2019}s network and the devices that the capture heard."
-    ));
+    assert!(is_drawn(window, "Action Start capture"));
 }
 
 #[gpui::test]
@@ -234,11 +235,13 @@ fn history_with_no_one_met_twice_says_so_where_every_empty_view_does(app: &mut T
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "All saved");
     let unsaved = window
-        .debug_bounds("No one is saved")
+        .debug_bounds(
+            "No one is saved until you give them a label or a note, or add them to a list.",
+        )
         .expect("All saved has no one");
     click(window, "History");
     let none = window
-        .debug_bounds("No one met twice")
+        .debug_bounds("A peer appears here once you meet them in a second sniff.")
         .expect("History says no one is met twice");
     assert_eq!(none.center().y, unsaved.center().y);
 }

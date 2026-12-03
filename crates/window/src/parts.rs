@@ -22,7 +22,7 @@ pub(crate) fn named_button(
     text: SharedString,
     tokens: Tokens,
 ) -> Stateful<Div> {
-    outlined(frame(id, label, tokens), tokens).child(text)
+    outlined_frame(id, label, tokens).child(text)
 }
 
 pub(crate) fn marked_button(
@@ -97,7 +97,30 @@ fn outlined(button: Stateful<Div>, tokens: Tokens) -> Stateful<Div> {
         .whitespace_nowrap()
 }
 
+pub(crate) fn outlined_frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
+    outlined(frame(id, label, tokens), tokens)
+}
+
+pub(crate) fn solid_frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
+    pressable(id, label)
+        .px(px(tokens::BUTTON_INSET))
+        .border_1()
+        .border_color(tokens.solid)
+        .bg(tokens.solid)
+        .text_color(tokens.on_solid)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .hover(|style| style.opacity(tokens::SOLID_HOVER_OPACITY))
+        .focus_visible(move |style| style.border_color(tokens.text))
+}
+
 fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
+    pressable(id, label)
+        .hover(move |style| style.bg(tokens.hover))
+        .focus_visible(move |style| style.bg(tokens.selected))
+}
+
+fn pressable(id: ElementId, label: SharedString) -> Stateful<Div> {
     let selector = label.to_string();
     div()
         .id(id)
@@ -110,8 +133,6 @@ fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {
         .items_center()
         .h(px(tokens::ITEM_HEIGHT))
         .cursor_pointer()
-        .hover(move |style| style.bg(tokens.hover))
-        .focus_visible(move |style| style.bg(tokens.selected))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 

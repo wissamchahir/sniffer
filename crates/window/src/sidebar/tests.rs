@@ -125,10 +125,10 @@ fn dragging_the_edge_resizes_the_sidebar_down_to_icons_and_the_width_stays_after
 ) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
-    let note = middle_of(window, "Ready to capture");
+    let note = middle_of(window, "No capture is running.");
     drag_edge(window, 40.0);
     assert_eq!(width_of(window, "Joined"), 248.0);
-    assert_eq!(middle_of(window, "Ready to capture"), note + 20.0);
+    assert_eq!(middle_of(window, "No capture is running."), note + 20.0);
     drag_edge(window, -140.0);
     assert_eq!(
         width_of(window, "Joined"),
@@ -169,12 +169,12 @@ fn hiding_the_sidebar_keeps_the_window_width_and_gives_the_room_to_the_table(
     let scratch = Scratch::new();
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     let viewport = window.update(|drawn, _| drawn.viewport_size());
-    let note = middle_of(window, "Ready to capture");
+    let note = middle_of(window, "No capture is running.");
     window.simulate_keystrokes(Keys::Sidebar.binding(System::CURRENT));
     window.run_until_parked();
     assert!(!is_drawn(window, "Joined"));
     assert_eq!(window.update(|drawn, _| drawn.viewport_size()), viewport);
-    assert_eq!(middle_of(window, "Ready to capture"), note - 108.0);
+    assert_eq!(middle_of(window, "No capture is running."), note - 108.0);
 }
 
 fn rest_on(window: &mut VisualTestContext, text: &'static str) {
@@ -353,7 +353,7 @@ fn interface_settings_put_the_sidebar_on_the_right_and_stay_after_a_restart(
 ) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
-    let note = middle_of(window, "Ready to capture");
+    let note = middle_of(window, "No capture is running.");
     click(window, "Settings");
     click(window, "Interface");
     assert!(is_drawn(
@@ -362,8 +362,8 @@ fn interface_settings_put_the_sidebar_on_the_right_and_stay_after_a_restart(
     ));
     click(window, "Sidebar position Right");
     leave_settings(window);
-    assert!(middle_of(window, "Joined") > middle_of(window, "Ready to capture"));
-    assert_eq!(middle_of(window, "Ready to capture"), note - 216.0);
+    assert!(middle_of(window, "Joined") > middle_of(window, "No capture is running."));
+    assert_eq!(middle_of(window, "No capture is running."), note - 216.0);
     let edge = middle_of(window, "Resize sidebar");
     assert!(
         edge < middle_of(window, "Joined"),
@@ -373,7 +373,7 @@ fn interface_settings_put_the_sidebar_on_the_right_and_stay_after_a_restart(
     assert_eq!(width_of(window, "Joined"), 248.0);
     shell.update(window, |view, _| view.engine_mut().stop());
     let (_, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
-    assert!(middle_of(reopened, "Joined") > middle_of(reopened, "Ready to capture"));
+    assert!(middle_of(reopened, "Joined") > middle_of(reopened, "No capture is running."));
     assert_eq!(width_of(reopened, "Joined"), 248.0);
 }
 

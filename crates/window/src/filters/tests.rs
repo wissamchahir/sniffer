@@ -120,7 +120,7 @@ fn filters_that_match_no_one_say_how_to_see_everyone(app: &mut TestAppContext) {
     window.run_until_parked();
     assert_eq!(shown(window), [false, false, false]);
     assert!(is_drawn(window, "No one in this view matches the filters."));
-    assert!(!is_drawn(window, "Ready to capture"));
+    assert!(!is_drawn(window, "No capture is running."));
     click(window, "Action Clear filters");
     assert_eq!(shown(window), [true, true, true]);
     assert!(!is_drawn(

@@ -155,13 +155,11 @@ fn choose(window: &mut VisualTestContext, entry: &'static str) {
 }
 
 #[gpui::test]
-fn the_window_opens_on_everyone_ready_to_capture(app: &mut TestAppContext) {
-    let (_, window) = open(app);
-    assert!(is_drawn(window, "Ready to capture"));
-    assert!(is_drawn(
-        window,
-        "Start a capture, and then join a game on your console."
-    ));
+fn the_window_opens_on_everyone_without_a_capture(app: &mut TestAppContext) {
+    let (shell, window) = open(app);
+    settle(&shell, window);
+    assert!(is_drawn(window, "No capture is running."));
+    assert!(is_drawn(window, "Action Start capture"));
 }
 
 #[gpui::test]
@@ -169,12 +167,11 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     choose(window, "All saved");
-    assert!(is_drawn(window, "No one is saved"));
     assert!(is_drawn(
         window,
-        "To save someone, give them a label or a note, or add them to a list."
+        "No one is saved until you give them a label or a note, or add them to a list."
     ));
-    assert!(!is_drawn(window, "Ready to capture"));
+    assert!(!is_drawn(window, "No capture is running."));
     save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
     choose(window, "Friends");
     save(
@@ -185,17 +182,18 @@ fn each_view_shows_its_own_empty_state(app: &mut TestAppContext) {
             peers: BTreeSet::from([FRIEND.into()]),
         }],
     );
-    assert!(is_drawn(window, "Friends is empty"));
     assert!(is_drawn(
         window,
-        "To add someone, drag them onto this list, or right-click them and select Add to list."
+        "Friends is empty until you drag someone onto it, or right-click them and select Add to list."
     ));
     choose(window, "Left");
-    assert!(is_drawn(window, "Ready to capture"));
-    assert!(!is_drawn(window, "Friends is empty"));
+    assert!(is_drawn(window, "No capture is running."));
+    assert!(!is_drawn(
+        window,
+        "Friends is empty until you drag someone onto it, or right-click them and select Add to list."
+    ));
     choose(window, "History");
-    assert!(!is_drawn(window, "Ready to capture"));
-    assert!(!is_drawn(window, "No one is saved"));
+    assert!(!is_drawn(window, "No capture is running."));
 }
 
 fn settle(shell: &Entity<Shell>, window: &mut VisualTestContext) {
@@ -352,7 +350,7 @@ fn quitting_stops_the_engine(app: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_without_an_engine_says_why(app: &mut TestAppContext) {
     let (_, window) = open_on(app, Engine::Unstarted(Unstarted::OnlyOnWindows));
-    assert!(is_drawn(window, "Sniffer can't capture"));
+    assert!(is_drawn(window, "Action Quit Sniffer"));
     assert!(is_drawn(
         window,
         "Sniffer captures on Windows 11 only. To see a recording, open the window with --replay FILE."

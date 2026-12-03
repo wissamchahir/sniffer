@@ -26,7 +26,7 @@ use sniffer_engine::alerts::{Alert, AlertKind, Delivery, Volume};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
-use sniffer_engine::devices::DeviceChoice;
+use sniffer_engine::devices::{DeviceChoice, NeighbourProblem};
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::hops::HopTrail;
@@ -71,15 +71,7 @@ pub(crate) const ALL_SAVED: &str = "All saved";
 pub(crate) const HISTORY: &str = "History";
 pub(crate) const DEVICES: &str = "Devices";
 pub(crate) const SETTINGS: &str = "Settings";
-pub(crate) const READY: &str = "Ready to capture";
-pub(crate) const CANT_CAPTURE: &str = "Sniffer can't capture";
 pub(crate) const SCROLL_COLUMNS: &str = "Scroll the columns";
-pub(crate) const READY_STEPS: &str = "Start a capture, and then join a game on your console.";
-pub(crate) const NO_ONE_SAVED: &str = "No one is saved";
-pub(crate) const HOW_TO_SAVE: &str =
-    "To save someone, give them a label or a note, or add them to a list.";
-pub(crate) const HOW_TO_ADD_TO_A_LIST: &str =
-    "To add someone, drag them onto this list, or right-click them and select Add to list.";
 pub(crate) const NEVER: &str = "Never";
 pub(crate) const NOT_IN_THE_CAPTURE: &str = "This address isn't in the current capture.";
 pub(crate) const LABEL: &str = "Label";
@@ -90,6 +82,31 @@ pub(crate) const CREATE_LIST: &str = "Create list";
 pub(crate) const ADD_TO_LIST: &str = "Add to list";
 pub(crate) const FILTER_LISTS: &str = "Filter lists";
 pub(crate) const SAVE_LISTS: &str = "Save lists";
+pub(crate) const NO_CAPTURE_RUNNING: &str = "No capture is running.";
+pub(crate) const NO_PEER_YET: &str = "No peer has appeared yet, so join a game on your console.";
+pub(crate) const CAPTURE_PAUSED: &str = "The capture is paused.";
+pub(crate) const PAUSED_WITHOUT_ADAPTER: &str =
+    "The capture is paused until the adapter comes back.";
+pub(crate) const PAUSED_WITHOUT_PROGRAM: &str = "The capture is paused until the program starts.";
+pub(crate) const ALL_ELSEWHERE: &str =
+    "Every address in this session is hidden or belongs to a service or relay.";
+pub(crate) const NONE_JOINED: &str = "No peer is joined.";
+pub(crate) const NONE_LEFT: &str = "No peer has left.";
+pub(crate) const NONE_WITHOUT_DIRECT_LINK: &str = "No peer is without a direct link.";
+pub(crate) const NO_SERVICES: &str = "No service or relay has appeared.";
+pub(crate) const UNSORTED: &str = "Sniffer sorts peers into this view only with session numbers.";
+pub(crate) const NONE_HIDDEN: &str = "Nothing in this session is hidden.";
+pub(crate) const NO_ONE_SAVED: &str =
+    "No one is saved until you give them a label or a note, or add them to a list.";
+pub(crate) const NONE_MET_TWICE: &str = "A peer appears here once you meet them in a second sniff.";
+pub(crate) const NO_DEVICES_WITHOUT_ADAPTER: &str =
+    "No device is listed because there\u{2019}s no capture adapter.";
+const NO_DEVICES_ON_MAC: &str =
+    "The capture has heard no device, and on a Mac Sniffer hears only a recording.";
+const NO_DEVICES_ON_WINDOWS: &str = "Windows knows no device on the capture adapter\u{2019}s network, and the capture has heard none.";
+const DEVICES_UNLISTED: &str = "Windows didn\u{2019}t list every device on the capture adapter\u{2019}s network, and the capture has heard none.";
+pub(crate) const CLEAR_SEARCH: &str = "Clear search";
+pub(crate) const LOOK_AGAIN: &str = "Look again";
 pub(crate) const ADD_FROM_SESSION: &str = "Add from session";
 pub(crate) const FILTER_PEOPLE: &str = "Filter people";
 pub(crate) const ADD_PEOPLE: &str = "Add people";
@@ -103,8 +120,6 @@ pub(crate) const NPCAP_VERSION: &str = "Npcap version";
 pub(crate) const CAPTURE_ACCESS: &str = "Capture access";
 const NPCAP_DOWNLOAD: &str = "https://npcap.com/#download";
 pub(crate) const SEARCH: &str = "Search";
-pub(crate) const SEARCH_COVERS: &str =
-    "Search looks through labels, notes, lists, addresses, countries and networks.";
 
 pub(crate) const IMPORT: &str = "Import";
 pub(crate) const EXPORT: &str = "Export";
@@ -282,10 +297,6 @@ pub(crate) const RESET: &str = "Reset";
 pub(crate) const UNPIN_ALL: &str = "Unpin all";
 pub(crate) const PIN_LIMIT: &str = "You can pin up to 3 columns.";
 
-pub(crate) const NO_HISTORY: &str = "No one met twice";
-pub(crate) const HISTORY_STEPS: &str = "A peer appears here once you meet them in a second sniff.";
-pub(crate) const NO_DEVICES: &str = "No devices found";
-pub(crate) const DEVICES_STEPS: &str = "Sniffer lists the devices that Windows knows on the capture adapter\u{2019}s network and the devices that the capture heard.";
 pub(crate) const NO_PLAYER_COUNT: &str = "Sniffer counts players only with session numbers.";
 pub(crate) const NO_PINGS: &str = "Sniffer pings your line while a capture runs.";
 pub(crate) const NO_ANSWER: &str = "No answer";
@@ -478,7 +489,7 @@ fn wide(count: usize) -> u64 {
 }
 
 pub(crate) fn no_match(query: &Query) -> String {
-    format!("No one matches \u{201C}{}\u{201D}", query.text())
+    format!("No one matches \u{201C}{}\u{201D}.", query.text())
 }
 
 pub(crate) fn group(group: Group) -> &'static str {
@@ -727,7 +738,9 @@ pub(crate) fn unsaved(problem: &Problem) -> String {
 }
 
 pub(crate) fn empty_list(name: &str) -> String {
-    format!("{name} is empty")
+    format!(
+        "{name} is empty until you drag someone onto it, or right-click them and select Add to list."
+    )
 }
 
 pub(crate) fn arrange(arrange: Arrange) -> String {
@@ -815,6 +828,40 @@ fn state(capture: &Snapshot) -> Option<String> {
             PauseReason::Process => "Paused until the program starts".to_owned(),
         }),
         CaptureState::Failed { reason, .. } => Some(format!("Failed because {}", fault(reason))),
+    }
+}
+
+pub(crate) fn why_the_capture_failed(reason: &Fault) -> String {
+    format!("The capture failed because {}.", fault(reason))
+}
+
+pub(crate) fn no_capture_can_start(refusal: &StartRefusal) -> &'static str {
+    match refusal {
+        StartRefusal::Stopped => "No capture can start because the capture service stopped.",
+        StartRefusal::Unchecked => {
+            "No capture can start until Sniffer has checked Npcap and the adapters."
+        }
+        StartRefusal::Npcap(_) => "No capture can start because Npcap isn't ready.",
+        StartRefusal::NoAutomaticAdapter => {
+            "No capture can start because Sniffer found no adapter to capture on."
+        }
+        StartRefusal::UnknownAdapter(_) => {
+            "No capture can start because the chosen adapter is missing."
+        }
+        StartRefusal::AdapterWithoutAddress(_) => {
+            "No capture can start because the chosen adapter has no address."
+        }
+        StartRefusal::Unlisted(_) => {
+            "No capture can start because Sniffer can't list the adapters."
+        }
+    }
+}
+
+pub(crate) fn no_devices(system: System, problems: &[NeighbourProblem]) -> &'static str {
+    match system {
+        System::Mac => NO_DEVICES_ON_MAC,
+        System::Windows if problems.is_empty() => NO_DEVICES_ON_WINDOWS,
+        System::Windows => DEVICES_UNLISTED,
     }
 }
 
