@@ -229,23 +229,7 @@ impl Keys {
     }
 
     pub(crate) fn shown(self, system: System) -> String {
-        let (key, has_shift) = match self {
-            Self::Palette => ("P", true),
-            Self::Settings => (",", false),
-            Self::Find => ("F", false),
-            Self::Filter => ("F", true),
-            Self::Capture => ("E", false),
-            Self::Pause => ("E", true),
-            Self::Copy => ("C", false),
-            Self::Sidebar => ("/", false),
-            Self::Dismiss => (".", true),
-        };
-        match (system, has_shift) {
-            (System::Mac, false) => format!("\u{2318}{key}"),
-            (System::Mac, true) => format!("\u{21E7}\u{2318}{key}"),
-            (System::Windows, false) => format!("Ctrl+{key}"),
-            (System::Windows, true) => format!("Ctrl+Shift+{key}"),
-        }
+        written(self.binding(system), system)
     }
 }
 
@@ -276,6 +260,36 @@ struct Drawn {
     opens_step: bool,
     selector: String,
     hint_selector: String,
+}
+
+fn written(binding: &str, system: System) -> String {
+    let (prefix, pressed) = binding.strip_suffix("--").map_or_else(
+        || binding.rsplit_once('-').unwrap_or(("", binding)),
+        |held| (held, "-"),
+    );
+    let held: Vec<&str> = prefix.split('-').collect();
+    let modifiers = [
+        ("ctrl", "\u{2303}", "Ctrl+"),
+        ("alt", "\u{2325}", "Alt+"),
+        ("shift", "\u{21E7}", "Shift+"),
+        ("cmd", "\u{2318}", "Win+"),
+    ]
+    .into_iter()
+    .filter(|(name, _, _)| held.contains(name))
+    .map(|(_, mac, windows)| match system {
+        System::Mac => mac,
+        System::Windows => windows,
+    });
+    let key = match (pressed, system) {
+        ("enter", System::Mac) => "\u{21A9}".to_owned(),
+        ("enter", System::Windows) => "Enter".to_owned(),
+        ("left", System::Mac) => "\u{2190}".to_owned(),
+        ("left", System::Windows) => "Left".to_owned(),
+        ("right", System::Mac) => "\u{2192}".to_owned(),
+        ("right", System::Windows) => "Right".to_owned(),
+        (other, _) => other.to_uppercase(),
+    };
+    modifiers.chain([key.as_str()]).collect()
 }
 
 pub(crate) fn page() -> usize {
