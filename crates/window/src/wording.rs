@@ -1315,6 +1315,14 @@ pub(crate) fn accent(accent: Accent) -> &'static str {
     }
 }
 
+pub(crate) fn fold_group(group: &str, is_folded: bool) -> String {
+    if is_folded {
+        format!("Expand {group}")
+    } else {
+        format!("Collapse {group}")
+    }
+}
+
 pub(crate) fn shown(is_shown: bool) -> &'static str {
     if is_shown { "Shown" } else { "Hidden" }
 }

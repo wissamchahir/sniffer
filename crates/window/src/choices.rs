@@ -1,5 +1,6 @@
 use crate::details::Section;
 use crate::peers::Column;
+use crate::sidebar::Group;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
 use sniffer_engine::effects::Motion;
@@ -653,6 +654,7 @@ pub(crate) struct Choices {
     pub(crate) first_run: FirstRun,
     pub(crate) hidden: BTreeSet<Column>,
     pub(crate) closed: BTreeSet<Section>,
+    pub(crate) folded: BTreeSet<Group>,
     pub(crate) widths: Widths,
     pub(crate) order: Order,
 }
@@ -706,6 +708,15 @@ impl Choices {
                 .filter(|section| {
                     saved.iter().any(|(name, value)| {
                         name.text() == section_name(*section) && value.text() == CLOSED
+                    })
+                })
+                .collect(),
+            folded: Group::VARIANTS
+                .iter()
+                .copied()
+                .filter(|group| {
+                    saved.iter().any(|(name, value)| {
+                        name.text() == group_name(*group) && value.text() == CLOSED
                     })
                 })
                 .collect(),
@@ -922,4 +933,15 @@ pub(crate) fn section_saved(section: Section, is_closed: bool) -> Option<Setting
 
 fn section_name(section: Section) -> String {
     format!("details-group-{}", section.word())
+}
+
+pub(crate) fn group_saved(group: Group, is_folded: bool) -> Option<SettingValue> {
+    Some(SettingValue::Window {
+        name: WindowWord::parse(&group_name(group))?,
+        value: WindowWord::parse(if is_folded { CLOSED } else { OPEN })?,
+    })
+}
+
+fn group_name(group: Group) -> String {
+    format!("sidebar-group-{}", group.word())
 }

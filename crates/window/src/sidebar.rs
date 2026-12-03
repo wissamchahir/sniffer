@@ -15,7 +15,9 @@ use gpui::{
 };
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{ListColor, ListName, NotebookFile, SavedList};
+use std::collections::BTreeSet;
 use std::rc::Rc;
+use strum::VariantArray;
 
 #[cfg(test)]
 mod tests;
@@ -140,12 +142,43 @@ impl Place {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
+pub(crate) enum Group {
+    Session,
+    Saved,
+    Browse,
+}
+
+impl Group {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Saved => "saved",
+            Self::Browse => "browse",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Session => wording::SESSION,
+            Self::Saved => wording::SAVED,
+            Self::Browse => wording::BROWSE,
+        }
+    }
+}
+
+pub(crate) struct Shown<'shell> {
+    pub(crate) chosen: &'shell Place,
+    pub(crate) lists_area: &'shell Area,
+    pub(crate) hovered: Option<Group>,
+    pub(crate) folded: &'shell BTreeSet<Group>,
+}
+
 pub(crate) fn sidebar(
-    (chosen, lists_area, is_saved_heading_hovered): (&Place, &Area, bool),
+    shown: &Shown<'_>,
     (notebook, lists): (Option<&NotebookFile>, &[SavedList]),
     sightings: Option<&Sightings>,
-    tokens: Tokens,
-    icon_side: f32,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> Div {
     let session_places = Place::SESSION.into_iter().map(|place| (place, None));
@@ -180,7 +213,7 @@ pub(crate) fn sidebar(
                 (place, order),
                 mark,
                 count,
-                chosen,
+                shown.chosen,
                 tokens,
                 icon_side,
                 context,
@@ -194,6 +227,31 @@ pub(crate) fn sidebar(
     let browse: Vec<_> = entries.collect();
     let (settings_icon, settings_hue) = Place::Settings.mark(tokens, None);
     let settings = (settings_icon, settings_hue, None);
+    let groups = [
+        (Group::Session, session),
+        (Group::Saved, saved),
+        (Group::Browse, browse),
+    ]
+    .into_iter()
+    .map(|(group, rows)| {
+        let is_folded = shown.folded.contains(&group);
+        let is_hovered = shown.hovered == Some(group);
+        let mut drawn = heading(group, (is_folded, is_hovered), (tokens, icon_side), context);
+        if group == Group::Saved {
+            drawn = drawn
+                .child(lists_anchor(shown.lists_area))
+                .when(is_hovered, |hovered| {
+                    hovered.child(new_list(tokens, icon_side, context))
+                });
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .when(group != Group::Session, |later| later.mt(px(tokens::GAP)))
+            .child(drawn)
+            .when(!is_folded, |open| open.children(rows))
+    });
     div()
         .flex()
         .flex_col()
@@ -209,37 +267,40 @@ pub(crate) fn sidebar(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(heading(wording::SESSION, tokens))
-                .children(session)
-                .child(
-                    saved_heading(lists_area, tokens, context)
-                        .when(is_saved_heading_hovered, |hovered| {
-                            hovered.child(new_list(tokens, icon_side, context))
-                        }),
-                )
-                .children(saved)
-                .child(heading(wording::BROWSE, tokens).mt(px(tokens::GAP)))
-                .children(browse),
+                .children(groups),
         )
         .child(item(
             (Place::Settings, u64::MAX),
             settings,
             None,
-            chosen,
+            shown.chosen,
             tokens,
             icon_side,
             context,
         ))
 }
 
-fn heading(text: &'static str, tokens: Tokens) -> Div {
+fn heading(
+    group: Group,
+    (is_folded, is_hovered): (bool, bool),
+    (tokens, icon_side): (Tokens, f32),
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let text = group.name();
+    let fold = wording::fold_group(text, is_folded);
     div()
+        .id(ElementId::Name(group.word().into()))
+        .role(Role::Button)
+        .aria_label(SharedString::from(text))
+        .aria_expanded(!is_folded)
         .flex()
         .flex_none()
         .items_center()
         .h(px(tokens::HEADING_HEIGHT))
         .pl(px(tokens::HEADING_INSET))
-        .pr(px(tokens::HEADING_INSET))
+        .pr(px(tokens::GAP))
+        .relative()
+        .cursor_pointer()
         .text_size(px(tokens::HEADING_SIZE))
         .text_color(tokens.faint)
         .child(
@@ -248,28 +309,49 @@ fn heading(text: &'static str, tokens: Tokens) -> Div {
                 .flex_1()
                 .child(text),
         )
-}
-
-fn saved_heading(lists_area: &Area, tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
-    let tracked = Rc::clone(lists_area);
-    heading(wording::SAVED, tokens)
-        .id("saved-heading")
-        .mt(px(tokens::GAP))
-        .pr(px(tokens::GAP))
-        .relative()
-        .child(
-            canvas(
-                move |bounds, _, _| tracked.set(Some(bounds)),
-                |_, (), _, _| {},
+        .when(is_hovered, |hovered| {
+            let icon = if is_folded {
+                Icon::ChevronRight
+            } else {
+                Icon::ChevronDown
+            };
+            hovered.child(
+                parts::named_icon_button(
+                    ElementId::Name(SharedString::from(fold.clone())),
+                    SharedString::from(fold),
+                    icon,
+                    (icon_side, tokens),
+                )
+                .h(px(tokens::HEADING_HEIGHT))
+                .w(px(tokens::HEADING_HEIGHT))
+                .on_click(context.listener(
+                    move |shell, _: &ClickEvent, _, shell_context| {
+                        shell_context.stop_propagation();
+                        shell.fold_group(group, shell_context);
+                    },
+                )),
             )
-            .absolute()
-            .size_full(),
-        )
+        })
         .on_hover(
-            context.listener(|shell, is_hovered: &bool, _, shell_context| {
-                shell.hover_saved_heading(*is_hovered, shell_context);
+            context.listener(move |shell, is_pointed: &bool, _, shell_context| {
+                shell.hover_heading(group, *is_pointed, shell_context);
             }),
         )
+        .on_click(
+            context.listener(move |shell, _: &ClickEvent, _, shell_context| {
+                shell.fold_group(group, shell_context);
+            }),
+        )
+}
+
+fn lists_anchor(lists_area: &Area) -> impl IntoElement {
+    let tracked = Rc::clone(lists_area);
+    canvas(
+        move |bounds, _, _| tracked.set(Some(bounds)),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 fn new_list(tokens: Tokens, icon_side: f32, context: &Context<'_, Shell>) -> Stateful<Div> {
@@ -278,6 +360,7 @@ fn new_list(tokens: Tokens, icon_side: f32, context: &Context<'_, Shell>) -> Sta
         .w(px(tokens::HEADING_HEIGHT))
         .on_click(
             context.listener(|shell, _: &ClickEvent, window, shell_context| {
+                shell_context.stop_propagation();
                 shell.ask_list_name(window, shell_context);
             }),
         )

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::details::Section;
 use crate::peers::Column;
+use crate::sidebar::Group;
 use crate::tokens::{Accent, Appearance};
 use sniffer_engine::effects::Motion;
 use sniffer_engine::setting::WindowWord;
@@ -53,6 +54,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         first_run: FirstRun::Unseen,
         hidden: hidden_at_first(),
         closed: BTreeSet::new(),
+        folded: BTreeSet::new(),
         widths: Widths::default(),
         order: Order::default(),
     };
@@ -79,7 +81,9 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             ("wheel-text-size", "off"),
             ("details-group-network", "closed"),
             ("details-group-history", "closed"),
-            ("details-group-traffic", "open")
+            ("details-group-traffic", "open"),
+            ("sidebar-group-saved", "closed"),
+            ("sidebar-group-browse", "open")
         ])),
         Choices {
             theme: Theme::Dark,
@@ -103,6 +107,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             first_run: FirstRun::Seen,
             wheel: WheelText::Off,
             closed: BTreeSet::from([Section::Network, Section::History]),
+            folded: BTreeSet::from([Group::Saved]),
             ..first.clone()
         }
     );

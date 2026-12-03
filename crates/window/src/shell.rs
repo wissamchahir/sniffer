@@ -105,7 +105,7 @@ pub(crate) struct Shell {
     filter_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
     lists_area: Area,
-    is_saved_heading_hovered: bool,
+    hovered_heading: Option<sidebar::Group>,
     selected: Option<Selection>,
     sort: Option<Sort>,
     pins: Pins,
@@ -354,7 +354,7 @@ impl Shell {
             filter_search,
             rows_scroll: UniformListScrollHandle::new(),
             lists_area: Area::default(),
-            is_saved_heading_hovered: false,
+            hovered_heading: None,
             selected: None,
             sort: kept.sort,
             pins: Pins {
@@ -1913,12 +1913,28 @@ impl Shell {
         mem::replace(&mut self.is_strip_pressed, false)
     }
 
-    pub(crate) fn hover_saved_heading(
+    pub(crate) fn hover_heading(
         &mut self,
+        group: sidebar::Group,
         is_hovered: bool,
         context: &mut Context<'_, Self>,
     ) {
-        self.is_saved_heading_hovered = is_hovered;
+        if is_hovered {
+            self.hovered_heading = Some(group);
+        } else if self.hovered_heading == Some(group) {
+            self.hovered_heading = None;
+        }
+        context.notify();
+    }
+
+    pub(crate) fn fold_group(&mut self, group: sidebar::Group, context: &mut Context<'_, Self>) {
+        let is_folded = !self.choices.folded.remove(&group);
+        if is_folded {
+            self.choices.folded.insert(group);
+        }
+        if let Some(value) = choices::group_saved(group, is_folded) {
+            self.submit(Edit::from(value), context);
+        }
         context.notify();
     }
 
@@ -3798,11 +3814,15 @@ impl Render for Shell {
         } else {
             Some(self.opening(
                 sidebar::sidebar(
-                    (&self.place, &self.lists_area, self.is_saved_heading_hovered),
+                    &sidebar::Shown {
+                        chosen: &self.place,
+                        lists_area: &self.lists_area,
+                        hovered: self.hovered_heading,
+                        folded: &self.choices.folded,
+                    },
                     (self.engine.notebook().ok(), self.engine.lists()),
                     self.engine.view().map(|view| &view.sightings),
-                    tokens,
-                    icon_side,
+                    (tokens, icon_side),
                     context,
                 ),
                 context,
