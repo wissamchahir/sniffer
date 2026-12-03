@@ -13,7 +13,7 @@ use crate::pages::{self, History, Remembered};
 use crate::palette::{self, Command, Offered, Step, System};
 use crate::panel;
 use crate::parts;
-use crate::peers::{Column, Sort, Status};
+use crate::peers::{self, Column, Sort, Status};
 use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
@@ -476,6 +476,21 @@ impl Shell {
             .filter_map(|index| view.sightings.rows.get(index))
             .map(|sighting| sighting.address)
             .collect()
+    }
+
+    fn count(&self, context: &App) -> Option<String> {
+        let all = match &self.place {
+            Place::AllSaved => saved::count(self.engine.notebook().ok()?, None),
+            Place::List(name) => saved::count(self.engine.notebook().ok()?, Some(name)),
+            Place::Everyone
+            | Place::Joined
+            | Place::Left
+            | Place::NoDirectLink
+            | Place::Services
+            | Place::Hidden => peers::count(&self.engine.view()?.sightings, &self.place),
+            Place::History | Place::Devices | Place::Settings => return None,
+        };
+        (all > 0).then(|| wording::shown_of(self.order(context).len(), all))
     }
 
     fn peer_rows_shown(&self, view: &View, query: &Query) -> Vec<usize> {
@@ -2201,6 +2216,7 @@ impl Render for Shell {
                                 chips: filters::chips(&self.filters, tokens, icon_side, context)
                                     .filter(|_| self.place.is_session()),
                                 has_filters: !self.filters.is_empty() && self.place.is_session(),
+                                count: self.count(context),
                             },
                             self.table(window, tokens, context),
                             tokens,

@@ -713,6 +713,14 @@ pub(crate) fn sorted_heading(column: Column, is_descending: Option<bool>) -> Str
     }
 }
 
+pub(crate) fn shown_of(shown: usize, all: usize) -> String {
+    if shown == all {
+        all.to_string()
+    } else {
+        format!("{shown} of {all}")
+    }
+}
+
 pub(crate) fn pinned(count: usize) -> String {
     match count {
         1 => "1 column is pinned. Drag the line to pin up to 3.".to_owned(),

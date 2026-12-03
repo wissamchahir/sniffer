@@ -16,6 +16,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) actions: Vec<AnyElement>,
     pub(crate) chips: Option<Div>,
     pub(crate) has_filters: bool,
+    pub(crate) count: Option<String>,
 }
 
 pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Tokens) -> Div {
@@ -55,12 +56,22 @@ pub(crate) fn panel(shown: Shown<'_>, table: Option<Stateful<Div>>, tokens: Toke
                 .gap(px(tokens::GAP))
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
                         .child(place.name()),
                 )
+                .children(shown.count.map(|count| {
+                    let selector = format!("Count {count}");
+                    div()
+                        .debug_selector(|| selector)
+                        .flex_none()
+                        .font_family(tokens::MONO)
+                        .text_size(px(tokens::FIGURES_SIZE))
+                        .text_color(tokens.faint)
+                        .child(count)
+                }))
+                .child(div().flex_1())
                 .children(shown.actions)
                 .when(has_search, |header| {
                     header.child(

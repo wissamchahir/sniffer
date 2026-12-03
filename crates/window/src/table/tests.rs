@@ -2,7 +2,7 @@ use crate::choices::Choices;
 use crate::engine::Engine;
 use crate::peers::Column;
 use crate::shell::Shell;
-use crate::tests::{capturing, engine_keeping, hearing, refresh};
+use crate::tests::{capturing, engine_keeping, hearing, refresh, search};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px,
@@ -16,6 +16,7 @@ use sniffer_engine::testing::{
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
+use strum::VariantArray as _;
 
 const NUMBERS: &str = "## Session numbers\n\n\
     - Recording: synthetic.recording, 60 s, 900 packets\n\
@@ -548,7 +549,6 @@ fn the_end_home_and_page_keys_move_through_the_table_and_keep_the_row_in_view(
 
 #[test]
 fn addresses_and_numbers_read_in_figures_and_side_facts_read_muted() {
-    use strum::VariantArray as _;
     let figures: Vec<Column> = Column::VARIANTS
         .iter()
         .copied()
@@ -583,4 +583,12 @@ fn addresses_and_numbers_read_in_figures_and_side_facts_read_muted() {
             Column::Note,
         ]
     );
+}
+
+#[gpui::test]
+fn the_table_heading_counts_its_rows_and_the_rows_a_search_keeps(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    assert!(is_drawn(window, "Count 4"), "Everyone counts 4");
+    search(window, "203.0.113.10");
+    assert!(is_drawn(window, "Count 1 of 4"), "the search keeps 1 of 4");
 }
