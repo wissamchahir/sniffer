@@ -1,9 +1,10 @@
 use crate::assets::Icon;
 use crate::choices::{Sidebar, SidebarSide, SidebarText, SidebarWidth};
 use crate::hover::{self, Measure};
+use crate::keymap::Keys;
 use crate::lists::Dragged;
-use crate::menu;
-use crate::palette::Command;
+use crate::menu::{self, Entry, Listing, Part};
+use crate::palette::{Command, PageNumber};
 use crate::parts;
 use crate::peers::{self, Status};
 use crate::saved;
@@ -699,26 +700,26 @@ fn item(
     }
 }
 
-pub(crate) fn place_layer(
-    (place, position): (&Place, Point<Pixels>),
-    tokens: Tokens,
-    context: &Context<'_, Shell>,
-) -> AnyElement {
-    let entries = place
+pub(crate) fn place_menu((place, position): (&Place, Point<Pixels>), lists: &[Place]) -> Listing {
+    let own_page = PageNumber::VARIANTS
+        .iter()
+        .copied()
+        .find(|page| page.place(lists.iter().cloned()).as_ref() == Some(place));
+    let parts = place
         .commands()
         .into_iter()
-        .zip(0_u64..)
-        .map(|(command, order)| {
-            menu::entry(wording::command(&command), order, tokens).on_click(context.listener(
-                move |shell, _, window, shell_context| {
-                    shell.close_overlay(shell_context);
-                    shell.run(command.clone(), window, shell_context);
-                },
-            ))
-        });
-    let body = div()
-        .w(px(menu::MENU_WIDTH))
-        .py(px(tokens::FACT_INSET))
-        .children(entries);
-    menu::popover(position, body, tokens, context)
+        .map(|command| {
+            let is_own = command == Command::Show(place.clone());
+            let mut entry = Entry::command(command);
+            if is_own {
+                entry.keys = entry.keys.or_else(|| own_page.map(Keys::Page));
+            }
+            Part::Entry(entry)
+        })
+        .collect();
+    Listing {
+        position,
+        width: menu::MENU_WIDTH,
+        parts,
+    }
 }

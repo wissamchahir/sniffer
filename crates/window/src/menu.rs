@@ -1,19 +1,22 @@
 use crate::choices::Addresses;
+use crate::columns::Pin;
 use crate::details::Fact;
 use crate::filters::Field;
-use crate::keymap::Keys;
-use crate::palette::Command;
+use crate::keymap::{Keymap, Keys};
+use crate::lists::Arrange;
+use crate::palette::{Command, System};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
+    AnyElement, Context, Div, Edges, ElementId, MouseButton, Pixels, Point, Role, Stateful,
     anchored, deferred, div, prelude::*, px,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::location::AsNumber;
+use sniffer_engine::storage::{ListColor, ListName};
 use std::net::IpAddr;
 
 #[cfg(test)]
@@ -39,53 +42,223 @@ pub(crate) struct Menu {
     pub(crate) position: Point<Pixels>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Effect {
+    Row(Menu, Choice),
+    Fact(Fact),
+    Command(Command),
+    Arrange(ListName, Arrange),
+    Pin(Pin),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Entry {
+    pub(crate) text: String,
+    pub(crate) keys: Option<Keys>,
+    pub(crate) effect: Effect,
+}
+
+impl Entry {
+    pub(crate) fn command(command: Command) -> Self {
+        Self {
+            text: wording::command(&command),
+            keys: command.keys(),
+            effect: Effect::Command(command),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Swatch {
+    pub(crate) color: ListColor,
+    pub(crate) is_on: bool,
+    pub(crate) entry: Entry,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Part {
+    Note(&'static str),
+    Entry(Entry),
+    Rule,
+    Swatches(Vec<Swatch>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Listing {
+    pub(crate) position: Point<Pixels>,
+    pub(crate) width: f32,
+    pub(crate) parts: Vec<Part>,
+}
+
+impl Listing {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.parts.iter().flat_map(|part| {
+            let (one, swatches) = match part {
+                Part::Entry(entry) => (Some(entry), [].as_slice()),
+                Part::Swatches(swatches) => (None, swatches.as_slice()),
+                Part::Note(_) | Part::Rule => (None, [].as_slice()),
+            };
+            one.into_iter()
+                .chain(swatches.iter().map(|swatch| &swatch.entry))
+        })
+    }
+
+    pub(crate) fn answering(&self, pressed: Keys, keymap: &Keymap) -> Option<&Entry> {
+        let sharing = keymap.sharing(pressed, System::CURRENT);
+        self.entries().find(|entry| {
+            entry
+                .keys
+                .is_some_and(|keys| keys == pressed || sharing.contains(&keys))
+        })
+    }
+}
+
+pub(crate) fn row(menu: Menu, choices: Vec<Choice>) -> Listing {
+    let parts = choices
+        .into_iter()
+        .map(|choice| {
+            Part::Entry(Entry {
+                text: wording::choice(&choice),
+                keys: Command::Row(choice.clone()).keys(),
+                effect: Effect::Row(menu, choice),
+            })
+        })
+        .collect();
+    Listing {
+        position: menu.position,
+        width: MENU_WIDTH,
+        parts,
+    }
+}
+
+pub(crate) fn fact(fact: Fact, position: Point<Pixels>) -> Listing {
+    Listing {
+        position,
+        width: MENU_WIDTH,
+        parts: vec![Part::Entry(Entry {
+            text: wording::COPY.to_owned(),
+            keys: Some(Keys::Copy),
+            effect: Effect::Fact(fact),
+        })],
+    }
+}
+
 pub(crate) fn layer(
-    menu: Menu,
-    choices: Vec<Choice>,
-    tokens: Tokens,
+    listing: &Listing,
+    (tokens, icon_side): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
-    let entries = choices.into_iter().zip(0_u64..).map(|(choice, order)| {
-        let text = wording::choice(&choice);
-        let line = match Command::Row(choice.clone()).keys() {
-            Some(keys) => keyed_entry(text, keys, (order, tokens), context),
-            None => entry(text, order, tokens),
-        };
-        line.on_click(context.listener(move |shell, _, window, shell_context| {
-            shell.choose_from_menu(menu, &choice, window, shell_context);
-        }))
-    });
+    let mut order = 0_u64..;
+    let parts: Vec<AnyElement> = listing
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Note(note) => div()
+                .debug_selector(|| (*note).to_owned())
+                .px(px(tokens::HEADER_INSET))
+                .py(px(tokens::FACT_INSET))
+                .text_color(tokens.muted)
+                .child(*note)
+                .into_any_element(),
+            Part::Rule => div()
+                .h(px(1.0))
+                .my(px(tokens::FACT_INSET))
+                .bg(tokens.rule)
+                .into_any_element(),
+            Part::Entry(line) => {
+                entry(line, order.next().unwrap_or_default(), tokens, context).into_any_element()
+            }
+            Part::Swatches(swatches) => div()
+                .flex()
+                .gap(px(tokens::FACT_INSET))
+                .px(px(tokens::GAP))
+                .py(px(tokens::FACT_INSET))
+                .children(
+                    swatches
+                        .iter()
+                        .zip(order.by_ref())
+                        .map(|(shown, at)| swatch(shown, at, (tokens, icon_side), context)),
+                )
+                .into_any_element(),
+        })
+        .collect();
     popover(
-        menu.position,
+        listing.position,
         div()
-            .w(px(MENU_WIDTH))
+            .w(px(listing.width))
             .py(px(tokens::FACT_INSET))
-            .children(entries),
+            .children(parts),
         tokens,
         context,
     )
 }
 
-pub(crate) fn fact_layer(
-    fact: Fact,
-    position: Point<Pixels>,
-    tokens: Tokens,
-    context: &Context<'_, Shell>,
-) -> AnyElement {
-    let copy = entry(wording::COPY.to_owned(), 0, tokens).on_click(context.listener(
-        move |shell, _, window, shell_context| {
-            shell.copy_fact(fact, window, shell_context);
-        },
-    ));
-    popover(
-        position,
+fn picking(drawn: Stateful<Div>, effect: Effect, context: &Context<'_, Shell>) -> Stateful<Div> {
+    drawn.on_click(context.listener(move |shell, _, window, shell_context| {
+        shell.carry_out(effect.clone(), window, shell_context);
+    }))
+}
+
+fn entry(line: &Entry, order: u64, tokens: Tokens, context: &Context<'_, Shell>) -> Stateful<Div> {
+    let text = line.text.clone();
+    let selector = format!("Menu {text}");
+    let hint = line.keys.and_then(|keys| keys.shown(context));
+    let hinted = hint.map(|written| {
+        let keyed = format!("Keys {text} {written}");
         div()
-            .w(px(MENU_WIDTH))
-            .py(px(tokens::FACT_INSET))
-            .child(copy),
-        tokens,
-        context,
-    )
+            .debug_selector(|| keyed)
+            .ml_auto()
+            .pl(px(tokens::GAP))
+            .text_size(px(tokens::HEADING_SIZE))
+            .text_color(tokens.muted)
+            .child(written)
+    });
+    let drawn = div()
+        .id(ElementId::NamedInteger("menu-entry".into(), order))
+        .debug_selector(|| selector)
+        .role(Role::MenuItem)
+        .aria_label(text.clone())
+        .tab_index(0)
+        .flex()
+        .items_center()
+        .h(px(tokens::ITEM_HEIGHT))
+        .gap(px(tokens::GAP))
+        .px(px(tokens::HEADER_INSET))
+        .cursor_pointer()
+        .hover(move |style| style.bg(tokens.hover))
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(div().min_w_0().truncate().child(text))
+        .children(hinted);
+    picking(drawn, line.effect.clone(), context)
+}
+
+fn swatch(
+    shown: &Swatch,
+    order: u64,
+    (tokens, icon_side): (Tokens, f32),
+    context: &Context<'_, Shell>,
+) -> Stateful<Div> {
+    let name = shown.entry.text.clone();
+    let selector = format!("Color {name}");
+    let is_on = shown.is_on;
+    let drawn = div()
+        .id(ElementId::NamedInteger("menu-entry".into(), order))
+        .debug_selector(|| selector)
+        .role(Role::RadioButton)
+        .aria_label(name)
+        .aria_selected(is_on)
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(tokens::ITEM_HEIGHT))
+        .cursor_pointer()
+        .when(is_on, |item| item.bg(tokens.selected))
+        .hover(move |style| style.bg(tokens.hover))
+        .focus_visible(move |style| style.bg(tokens.selected))
+        .child(div().size(px(icon_side)).bg(tokens.list(shown.color)));
+    picking(drawn, shown.entry.effect.clone(), context)
 }
 
 pub(crate) fn hide_layer(
@@ -172,44 +345,4 @@ pub(crate) fn popover(
             .with_priority(2),
         )
         .into_any_element()
-}
-
-pub(crate) fn keyed_entry(
-    text: String,
-    keys: Keys,
-    (order, tokens): (u64, Tokens),
-    app: &App,
-) -> Stateful<Div> {
-    let Some(hint) = keys.shown(app) else {
-        return entry(text, order, tokens);
-    };
-    let selector = format!("Keys {text} {hint}");
-    entry(text, order, tokens).child(
-        div()
-            .debug_selector(|| selector)
-            .ml_auto()
-            .pl(px(tokens::GAP))
-            .text_size(px(tokens::HEADING_SIZE))
-            .text_color(tokens.muted)
-            .child(hint),
-    )
-}
-
-pub(crate) fn entry(text: String, order: u64, tokens: Tokens) -> Stateful<Div> {
-    let selector = format!("Menu {text}");
-    div()
-        .id(ElementId::NamedInteger("menu-entry".into(), order))
-        .debug_selector(|| selector)
-        .role(Role::MenuItem)
-        .aria_label(text.clone())
-        .tab_index(0)
-        .flex()
-        .items_center()
-        .h(px(tokens::ITEM_HEIGHT))
-        .gap(px(tokens::GAP))
-        .px(px(tokens::HEADER_INSET))
-        .cursor_pointer()
-        .hover(move |style| style.bg(tokens.hover))
-        .focus_visible(move |style| style.bg(tokens.selected))
-        .child(div().min_w_0().truncate().child(text))
 }

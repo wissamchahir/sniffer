@@ -10,9 +10,10 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::keymap::{Choice, Combination, Keys};
-use crate::palette::System;
+use crate::palette::{PageNumber, System};
 use crate::settings::Change;
 use crate::shell::Shell;
+use crate::sidebar::Place;
 use crate::tokens::{Accent, Appearance, Tokens};
 
 const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
@@ -28,6 +29,21 @@ const LABEL_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Label \u{21E7}\u{2318}L"
 } else {
     "Keys Label Ctrl+Shift+L"
+};
+const JOINED_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Show Joined \u{2318}2"
+} else {
+    "Keys Show Joined Ctrl+2"
+};
+const SIDEBAR_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Hide sidebar \u{2318}/"
+} else {
+    "Keys Hide sidebar Ctrl+/"
+};
+const VALUE_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Copy \u{2318}C"
+} else {
+    "Keys Copy Ctrl+C"
 };
 const DOCUMENTATION: &str = "Address of 203.0.113.9: 203.0.113.9";
 
@@ -455,4 +471,63 @@ fn an_open_menu_follows_a_change_to_dark(app: &mut TestAppContext) {
     window.run_until_parked();
     assert!(is_drawn(window, "Menu Copy address"), "the menu stays open");
     assert!(is_painted(window, "Popup", dark));
+}
+
+#[gpui::test]
+fn a_row_menu_entrys_shortcut_picks_the_entry(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, ROW);
+    window.simulate_keystrokes(Keys::Copy.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Menu Copy address"), "the menu closes");
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("8.8.8.8".to_owned())
+    );
+}
+
+#[gpui::test]
+fn a_shortcut_set_for_an_entry_picks_it_while_the_menu_is_open(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    let chosen = Combination::parse("alt-h").expect("a key GPUI reads");
+    shell.update_in(window, |view, drawn, view_context| {
+        let change = Change::Shortcut(Keys::Hide, Some(Choice::Changed(chosen)));
+        view.change_setting(change, drawn, view_context);
+    });
+    assert!(is_drawn(window, "Count 1"));
+    right_click(window, ROW);
+    window.simulate_keystrokes("alt-h");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(!is_drawn(window, "Menu Hide this address"));
+    assert!(!is_drawn(window, "Count 1"));
+}
+
+#[gpui::test]
+fn a_sidebar_rows_menu_shows_its_page_key_and_the_key_picks_it(app: &mut TestAppContext) {
+    let (shell, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    right_click(window, "Joined");
+    assert!(is_drawn(window, JOINED_KEYS));
+    assert!(is_drawn(window, SIDEBAR_KEYS));
+    let page = Keys::Page(PageNumber::Two).binding(System::CURRENT);
+    window.simulate_keystrokes(page);
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Menu Show Joined"));
+    assert!(shell.read_with(window, |view, _| *view.place() == Place::Joined));
+}
+
+#[gpui::test]
+fn a_values_menu_shows_the_copy_key_and_the_key_copies_the_value(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
+    click(window, ROW);
+    right_click(window, "Details Port: UDP 3074");
+    assert!(is_drawn(window, VALUE_KEYS));
+    window.simulate_keystrokes(Keys::Copy.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Menu Copy"));
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("UDP 3074".to_owned())
+    );
 }

@@ -1,11 +1,9 @@
-use crate::menu;
+use crate::menu::{self, Effect, Entry, Listing, Part, Swatch};
 use crate::parts;
 use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Pixels, Point, Role, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 use sniffer_engine::storage::{Attention, ListColor, ListName, SavedList};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -101,72 +99,43 @@ pub(crate) fn carry(
     }
 }
 
-pub(crate) fn arrange_layer(
+pub(crate) fn arrange_menu(
     (list, position): (&ListName, Point<Pixels>),
     (lists, held): (&[SavedList], Attention),
-    (tokens, icon_side): (Tokens, f32),
-    context: &Context<'_, Shell>,
-) -> AnyElement {
+) -> Listing {
     let place = lists.iter().position(|saved| saved.name == *list);
     let color = place
         .and_then(|found| lists.get(found))
         .map(|saved| saved.color);
     let is_first = place == Some(0);
     let is_last = place.is_some_and(|found| found.saturating_add(1) == lists.len());
-    let choices = [Arrange::Rename]
+    let arranging = |choice: Arrange| Entry {
+        text: wording::arrange(choice).to_owned(),
+        keys: None,
+        effect: Effect::Arrange(list.clone(), choice),
+    };
+    let swatches = ListColor::VARIANTS
+        .iter()
+        .map(|&swatch| Swatch {
+            color: swatch,
+            is_on: color == Some(swatch),
+            entry: arranging(Arrange::Color(swatch)),
+        })
+        .collect();
+    let parts = [Arrange::Rename]
         .into_iter()
         .chain((!is_first).then_some(Arrange::MoveUp))
         .chain((!is_last).then_some(Arrange::MoveDown))
         .chain(Attend::offered(held).map(Arrange::Attend))
-        .chain([Arrange::Delete]);
-    let entries = choices.zip(0_u64..).map(|(choice, order)| {
-        let chosen = list.clone();
-        menu::entry(wording::arrange(choice).to_owned(), order, tokens).on_click(context.listener(
-            move |shell, _, window, shell_context| {
-                shell.arrange(&chosen, choice, window, shell_context);
-            },
-        ))
-    });
-    let swatches = ListColor::VARIANTS
-        .iter()
-        .zip(0_u64..)
-        .map(|(&swatch, order)| {
-            let chosen = list.clone();
-            let name = wording::arrange(Arrange::Color(swatch));
-            let is_on = color == Some(swatch);
-            div()
-                .id(ElementId::NamedInteger("list-color".into(), order))
-                .debug_selector(|| format!("Color {name}"))
-                .role(Role::RadioButton)
-                .aria_label(name)
-                .aria_selected(is_on)
-                .tab_index(0)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(tokens::ITEM_HEIGHT))
-                .cursor_pointer()
-                .when(is_on, |item| item.bg(tokens.selected))
-                .hover(move |style| style.bg(tokens.hover))
-                .child(div().size(px(icon_side)).bg(tokens.list(swatch)))
-                .on_click(context.listener(move |shell, _, window, shell_context| {
-                    shell.arrange(&chosen, Arrange::Color(swatch), window, shell_context);
-                }))
-        });
-    let body = div()
-        .w(px(LAYER_WIDTH))
-        .py(px(tokens::FACT_INSET))
-        .children(entries)
-        .child(
-            div()
-                .flex()
-                .gap(px(tokens::FACT_INSET))
-                .px(px(tokens::GAP))
-                .py(px(tokens::FACT_INSET))
-                .children(swatches),
-        );
-    menu::popover(position, body, tokens, context)
+        .chain([Arrange::Delete])
+        .map(|choice| Part::Entry(arranging(choice)))
+        .chain([Part::Swatches(swatches)])
+        .collect();
+    Listing {
+        position,
+        width: LAYER_WIDTH,
+        parts,
+    }
 }
 
 pub(crate) fn delete_layer(

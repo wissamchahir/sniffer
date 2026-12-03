@@ -14,7 +14,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
-use crate::menu::{self, Choice, Menu};
+use crate::menu::{self, Choice, Effect, Listing, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
 use crate::palette::{
@@ -1207,12 +1207,63 @@ impl Shell {
         }
     }
 
+    fn listing(&self, window: &Window) -> Option<Listing> {
+        Some(match self.overlay.as_ref()? {
+            Overlay::Row(shown) => menu::row(*shown, self.choices(shown.address)),
+            Overlay::Fact(fact, position) => menu::fact(*fact, *position),
+            Overlay::Place(place, position) => {
+                sidebar::place_menu((place, *position), &self.list_places())
+            }
+            Overlay::Arrange(list, position) => lists::arrange_menu(
+                (list, *position),
+                (self.engine.lists(), self.engine.attention_of(list.text())),
+            ),
+            Overlay::Heading(column, position) => {
+                columns::heading_menu((*column, *position), &self.layout(window), self.pins.pinned)
+            }
+            Overlay::Picker(_)
+            | Overlay::Palette(_)
+            | Overlay::Filter(_)
+            | Overlay::Columns
+            | Overlay::Delete(..)
+            | Overlay::Hide(..) => return None,
+        })
+    }
+
+    pub(crate) fn carry_out(
+        &mut self,
+        effect: Effect,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        match effect {
+            Effect::Row(shown, choice) => self.choose_from_menu(shown, &choice, window, context),
+            Effect::Fact(fact) => self.copy_fact(fact, window, context),
+            Effect::Command(command) => {
+                self.close_overlay(context);
+                self.run(command, window, context);
+            }
+            Effect::Arrange(list, arrange) => self.arrange(&list, arrange, window, context),
+            Effect::Pin(pin) => self.pin(pin, context),
+        }
+    }
+
     pub(crate) fn press(
         &mut self,
         keys: Keys,
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
+        let keymap = keymap::keymap(context);
+        let picked = self.listing(window).and_then(|listing| {
+            listing
+                .answering(keys, &keymap)
+                .map(|entry| entry.effect.clone())
+        });
+        if let Some(effect) = picked {
+            self.carry_out(effect, window, context);
+            return;
+        }
         match (keys, keys.command()) {
             (Keys::Palette, _) => self.toggle_palette(Scope::Everything, window, context),
             (Keys::GoTo, _) => self.toggle_palette(Scope::GoTo, window, context),
@@ -4148,102 +4199,87 @@ impl Render for Shell {
         let import_layer = self
             .preview()
             .map(|preview| transfer::layer(&preview, tokens, context));
-        let menu_layer = self.overlay.as_ref().map(|overlay| match overlay {
-            Overlay::Row(shown) => {
-                menu::layer(*shown, self.choices(shown.address), tokens, context)
-            }
-            Overlay::Arrange(list, position) => lists::arrange_layer(
-                (list, *position),
-                (self.engine.lists(), self.engine.attention_of(list.text())),
-                (tokens, icon_side),
-                context,
-            ),
-            Overlay::Place(place, position) => {
-                sidebar::place_layer((place, *position), tokens, context)
-            }
-            Overlay::Fact(fact, position) => menu::fact_layer(*fact, *position, tokens, context),
-            Overlay::Hide(target, networks, position) => menu::hide_layer(
-                (target, networks, *position),
-                (tokens, self.choices.addresses),
-                context,
-            ),
-            Overlay::Delete(list, position) => lists::delete_layer(
-                (list, *position),
-                self.engine
-                    .notebook()
-                    .map_or(0, |notebook| saved::count(notebook, Some(list.text()))),
-                tokens,
-                context,
-            ),
-            Overlay::Palette(shown) => palette::layer(
-                shown,
-                &self.palette_rows(context),
-                (&self.command_search, &self.command_scroll, &self.recorder),
-                tokens,
-                icon_side,
-                context,
-            ),
-            Overlay::Filter(menu) => menu::popover(
-                self.filter_area
-                    .get()
-                    .map_or_else(Point::default, |area| area.bottom_left()),
-                filters::panel(
-                    (*menu, self.filter_offered(*menu, context)),
-                    (&self.filters, &self.filter_search),
-                    tokens,
-                    window.scale_factor(),
+        let listing = self.listing(window);
+        let menu_layer = self.overlay.as_ref().and_then(|overlay| {
+            Some(match overlay {
+                Overlay::Row(_)
+                | Overlay::Fact(..)
+                | Overlay::Place(..)
+                | Overlay::Arrange(..)
+                | Overlay::Heading(..) => {
+                    menu::layer(listing.as_ref()?, (tokens, icon_side), context)
+                }
+                Overlay::Hide(target, networks, position) => menu::hide_layer(
+                    (target, networks, *position),
+                    (tokens, self.choices.addresses),
                     context,
                 ),
-                tokens,
-                context,
-            ),
-            Overlay::Columns => menu::popover(
-                self.columns_area
-                    .get()
-                    .map_or_else(Point::default, |area| area.bottom_left()),
-                columns::chooser(
-                    (
-                        self.engine.places(),
-                        &self.choices.hidden,
-                        self.choices.order.columns(),
-                    ),
+                Overlay::Delete(list, position) => lists::delete_layer(
+                    (list, *position),
+                    self.engine
+                        .notebook()
+                        .map_or(0, |notebook| saved::count(notebook, Some(list.text()))),
+                    tokens,
+                    context,
+                ),
+                Overlay::Palette(shown) => palette::layer(
+                    shown,
+                    &self.palette_rows(context),
+                    (&self.command_search, &self.command_scroll, &self.recorder),
                     tokens,
                     icon_side,
                     context,
                 ),
-                tokens,
-                context,
-            ),
-            Overlay::Heading(column, position) => menu::popover(
-                *position,
-                columns::heading_menu(
-                    *column,
-                    &self.layout(window),
-                    self.pins.pinned,
-                    tokens,
-                    context,
-                ),
-                tokens,
-                context,
-            ),
-            Overlay::Picker(shown) => menu::popover(
-                self.source_area
-                    .get()
-                    .map_or_else(Point::default, |area| area.bottom_left()),
-                picker::panel(
-                    (
-                        &self.source(shown.neighbourhood.clone()),
-                        &self.picker_sections(shown, context),
-                        shown.highlighted,
+                Overlay::Filter(menu) => menu::popover(
+                    self.filter_area
+                        .get()
+                        .map_or_else(Point::default, |area| area.bottom_left()),
+                    filters::panel(
+                        (*menu, self.filter_offered(*menu, context)),
+                        (&self.filters, &self.filter_search),
+                        tokens,
+                        window.scale_factor(),
+                        context,
                     ),
-                    &self.source_search,
                     tokens,
-                    icon_side,
                     context,
                 ),
-                tokens,
-                context,
-            ),
+                Overlay::Columns => menu::popover(
+                    self.columns_area
+                        .get()
+                        .map_or_else(Point::default, |area| area.bottom_left()),
+                    columns::chooser(
+                        (
+                            self.engine.places(),
+                            &self.choices.hidden,
+                            self.choices.order.columns(),
+                        ),
+                        tokens,
+                        icon_side,
+                        context,
+                    ),
+                    tokens,
+                    context,
+                ),
+                Overlay::Picker(shown) => menu::popover(
+                    self.source_area
+                        .get()
+                        .map_or_else(Point::default, |area| area.bottom_left()),
+                    picker::panel(
+                        (
+                            &self.source(shown.neighbourhood.clone()),
+                            &self.picker_sections(shown, context),
+                            shown.highlighted,
+                        ),
+                        &self.source_search,
+                        tokens,
+                        icon_side,
+                        context,
+                    ),
+                    tokens,
+                    context,
+                ),
+            })
         });
         let (top, floating) = bar::placed(
             bar::bar(

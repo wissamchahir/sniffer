@@ -122,7 +122,6 @@ Each section's heading opens or closes it, and the window keeps each closed sect
 Right-clicking a fact's value opens a menu whose Copy copies that value, with a hidden hostname copied as it is, as Copy address does.
 The note is a `Textarea` that grows with its text, and Return saves it while Shift+Return starts a new line.
 The details' More actions button opens the row menu for the peer they show, as the prototype's does.
-Each row menu entry that has a key shows it, as the palette writes it.
 Command+C or Ctrl+C copies the selected row's address through a binding in the window's own key context, so a text field with selected text copies that text first, because GPUI ranks a binding without a context as the deepest.
 A Command or Ctrl click adds a row to the selection or takes it off, in `crates/window/src/selection.rs`.
 A Shift click selects every row between the anchor and the clicked one and moves the focus to the clicked row, as Finder does.
@@ -258,6 +257,9 @@ Page Up and Page Down move it a page, and Home and End move it to the first and 
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.
 An open layer is the row menu, the picker, Filter, Columns, a heading's menu, a list's menu, the Delete question or the Hide anyway question.
 Every menu closes when the window loses focus, the picker, Filter and Columns among them, while the palette and the two questions stay open.
+Each right-click menu is a `menu::Listing` that `Shell::listing` builds from the open layer, so the keys answer exactly the entries it draws.
+Every entry with a shortcut shows it, as the palette writes it, and pressing that shortcut while the menu is open picks the entry.
+In a sidebar row's menu, the entry that shows the row also takes that row's Go to page shortcut.
 An open menu, a row's hover card and a button's tooltip follow a change between light and dark, because each reads the tokens that `Tokens::apply` last applied.
 History lists the peers you met in two sniffs or more, from `Sniffer::everyone` read off the window's thread each time it opens, with the most sniffs first, in `crates/window/src/pages.rs`.
 Each row shows the peer's country and network from `Sniffer::sightings_of`, or its label instead of the network.
