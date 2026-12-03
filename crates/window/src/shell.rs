@@ -14,7 +14,9 @@ use crate::lists::{self, Arrange, Dragged};
 use crate::menu::{self, Choice, Menu};
 use crate::notices;
 use crate::pages::{self, History, Remembered};
-use crate::palette::{self, Command, Item, Offered, One, Palette, Prompt, Step, System, Text};
+use crate::palette::{
+    self, Command, Item, Offered, One, Palette, Prompt, Scope, Step, System, Text,
+};
 use crate::panel;
 use crate::parts;
 use crate::peers::{self, Column, Sort, Status};
@@ -368,7 +370,7 @@ impl Shell {
         })
     }
 
-    pub(crate) fn commands(&self, context: &App) -> Vec<Command> {
+    pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
         let controls = self.offered();
         let lists = self
             .engine
@@ -393,7 +395,7 @@ impl Shell {
                 .collect(),
             people: self.people(),
         };
-        palette::commands(&offered, &self.command_search.read(context).value())
+        palette::commands(&offered, scope, &self.command_search.read(context).value())
     }
 
     fn people(&self) -> Vec<palette::Person> {
@@ -468,9 +470,35 @@ impl Shell {
         self.select(address, window, context);
     }
 
-    pub(crate) fn open_palette(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.overlay = Some(Overlay::Palette(Palette::new(palette::Shown::Commands)));
+    pub(crate) fn open_palette(
+        &mut self,
+        scope: Scope,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.overlay = Some(Overlay::Palette(Palette::new(palette::Shown::Commands(
+            scope,
+        ))));
         self.show_field(SharedString::default(), window, context);
+    }
+
+    fn toggle_palette(
+        &mut self,
+        scope: Scope,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let is_open = matches!(
+            &self.overlay,
+            Some(Overlay::Palette(palette))
+                if scope == Scope::Everything
+                    || matches!(palette.shown(), palette::Shown::Commands(shown) if *shown == scope)
+        );
+        if is_open {
+            self.close_palette(window, context);
+        } else {
+            self.open_palette(scope, window, context);
+        }
     }
 
     pub(crate) fn ask(
@@ -499,10 +527,7 @@ impl Shell {
         let Some(Overlay::Palette(palette)) = &self.overlay else {
             return;
         };
-        let placeholder = palette.shown().prompt().map_or_else(
-            || SharedString::from(wording::SEARCH_COMMANDS),
-            |prompt| prompt.placeholder.clone(),
-        );
+        let placeholder = palette::placeholder(palette.shown());
         self.command_scroll.scroll_to_item(palette.chosen());
         self.command_search.update(context, |input, input_context| {
             input.set_placeholder(placeholder, window, input_context);
@@ -527,8 +552,8 @@ impl Shell {
             return Vec::new();
         };
         match palette.shown() {
-            palette::Shown::Commands => self
-                .commands(context)
+            palette::Shown::Commands(scope) => self
+                .commands(*scope, context)
                 .into_iter()
                 .map(palette::Row::Command)
                 .collect(),
@@ -815,7 +840,8 @@ impl Shell {
             Some(_) | None => {}
         }
         match command {
-            Command::Palette => self.open_palette(window, context),
+            Command::Palette => self.open_palette(Scope::Everything, window, context),
+            Command::GoTo => self.ask(palette::Shown::Commands(Scope::GoTo), window, context),
             Command::Capture(control) => self.act(control, context),
             Command::Find => self.find(window, context),
             Command::Filter => {
@@ -3489,11 +3515,12 @@ impl Render for Shell {
             )
             .on_action(context.listener(
                 |shell, _: &palette::ShowPalette, action_window, shell_context| {
-                    if matches!(shell.overlay, Some(Overlay::Palette(_))) {
-                        shell.close_palette(action_window, shell_context);
-                    } else {
-                        shell.run(Command::Palette, action_window, shell_context);
-                    }
+                    shell.toggle_palette(Scope::Everything, action_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::GoTo, action_window, shell_context| {
+                    shell.toggle_palette(Scope::GoTo, action_window, shell_context);
                 },
             ))
             .on_action(context.listener(

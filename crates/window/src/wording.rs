@@ -200,6 +200,7 @@ pub(crate) const ADAPTER_AND_DEVICE_DOES: &str =
 
 pub(crate) const PALETTE: &str = "Command palette";
 pub(crate) const SEARCH_COMMANDS: &str = "Search commands, settings, pages, lists and peers";
+pub(crate) const SEARCH_PLACES: &str = "Search peers, lists and pages";
 pub(crate) const NO_COMMANDS_MATCH: &str = "No commands match.";
 pub(crate) const NOTHING_MATCHES: &str = "Nothing matches.";
 pub(crate) const RUN: &str = "Run";
@@ -226,6 +227,7 @@ pub(crate) const MENU_FIND_PEER: &str = "Find Peer";
 pub(crate) const MENU_FILTER_PEERS: &str = "Filter Peers";
 pub(crate) const MENU_VIEW: &str = "View";
 pub(crate) const MENU_PALETTE: &str = "Command Palette\u{2026}";
+pub(crate) const MENU_GO_TO: &str = "Go To\u{2026}";
 pub(crate) const MENU_DETAILS: &str = "Move Details";
 pub(crate) const MENU_CHARTS: &str = "Show or Hide Charts";
 pub(crate) const MENU_ADDRESSES: &str = "Show or Hide Addresses";
@@ -1661,6 +1663,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::CheckCaptureSetup => CHECK_CAPTURE_SETUP.to_owned(),
         Command::RevealTitleBar => REVEAL_TITLE_BAR.to_owned(),
         Command::Peer(person) => person.title().to_string(),
+        Command::GoTo => "Go to".to_owned(),
     }
 }
 
@@ -1696,7 +1699,8 @@ pub(crate) fn shortcut_for(command: &Command) -> String {
         | Command::OpenFirstRun
         | Command::CheckCaptureSetup
         | Command::RevealTitleBar
-        | Command::Peer(_) => self::command(command),
+        | Command::Peer(_)
+        | Command::GoTo => self::command(command),
     }
 }
 

@@ -190,6 +190,8 @@ These are the session's peers and the saved people who aren't in it, from `Shell
 A peer row shows the label, or the address when there's none, with the address below a label, covered while Hide addresses is on.
 Its right side shows where the peer is: Here now, Joined, Left, No direct link, Service or relay, or Not here.
 Enter on a peer row selects the peer, on the session page that holds it, or on All saved when the peer isn't in the session.
+Go to…, on Command or Ctrl with K and in the palette, shows the palette as `Scope::GoTo`: the pages and lists in sidebar order, then every peer, with "Search peers, lists and pages" in the field.
+The same key closes it, and from the palette it's a step that Escape leaves.
 The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.
@@ -202,7 +204,7 @@ Navigate back and Navigate forward, on Option and Command with [ and ] or Alt wi
 The window keeps the last 50 places each way, the session history Chrome keeps, and the palette offers each only while there is a place to go.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.
 The palette and Settings write them as each system does, such as ⇧⌘P on a Mac and Ctrl+Shift+P on Windows.
-On a Mac, the menu bar holds the capture, copy, find, filter, palette, layout, zoom, text size, navigation, import and export commands.
+On a Mac, the menu bar holds the capture, copy, find, filter, palette, Go to…, layout, zoom, text size, navigation, import and export commands.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
 Page Up and Page Down move it a page, and Home and End move it to the first and last row.
 Escape steps back in the palette or closes it, and then closes an import, a menu or other open layer, a text field's focus, Settings, the details and then the selection, in that order.

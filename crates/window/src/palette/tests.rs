@@ -1,4 +1,4 @@
-use super::{Command, Keys, Offered, Step, System, commands, rows_height};
+use super::{Command, Keys, Offered, Scope, Step, System, commands, rows_height};
 use crate::choices::{Addresses, Bar, Charts, Details, OwnAddresses, Sidebar};
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
@@ -31,6 +31,12 @@ const PAUSE_KEYS: &str = if cfg!(target_os = "macos") {
     "Pause or resume capture \u{21E7}\u{2318}E"
 } else {
     "Pause or resume capture Ctrl+Shift+E"
+};
+
+const GO_TO_KEYS: &str = if cfg!(target_os = "macos") {
+    "Keys Go to\u{2026} \u{2318}K"
+} else {
+    "Keys Go to\u{2026} Ctrl+K"
 };
 
 const TO_THE_END: &str = if cfg!(target_os = "macos") {
@@ -117,7 +123,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         people: Vec::new(),
     };
     assert_eq!(
-        commands(&offered(false), "capture"),
+        commands(&offered(false), Scope::Everything, "capture"),
         [
             Command::Category(Category::Capture),
             Command::Capture(Control::Pause),
@@ -125,30 +131,33 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
             Command::CheckCaptureSetup
         ]
     );
-    assert_eq!(commands(&offered(false), "copy"), []);
-    assert_eq!(commands(&offered(true), "COPY"), [Command::Copy]);
+    assert_eq!(commands(&offered(false), Scope::Everything, "copy"), []);
     assert_eq!(
-        commands(&offered(false), "show friends"),
+        commands(&offered(true), Scope::Everything, "COPY"),
+        [Command::Copy]
+    );
+    assert_eq!(
+        commands(&offered(false), Scope::Everything, "show friends"),
         [Command::Show(Place::List("Friends".into()))]
     );
     assert_eq!(
-        commands(&offered(false), "sidebar"),
+        commands(&offered(false), Scope::Everything, "sidebar"),
         [Command::Sidebar(Sidebar::Hidden)]
     );
     assert_eq!(
-        commands(&offered(false), "details"),
+        commands(&offered(false), Scope::Everything, "details"),
         [Command::Details(Details::Below)]
     );
     assert_eq!(
-        commands(&offered(false), "charts"),
+        commands(&offered(false), Scope::Everything, "charts"),
         [Command::Charts(Charts::Hidden)]
     );
     assert_eq!(
-        commands(&offered(false), "addresses"),
+        commands(&offered(false), Scope::Everything, "addresses"),
         [Command::Addresses(Addresses::Hidden)]
     );
     let named = |query: &str| -> Vec<String> {
-        commands(&offered(false), query)
+        commands(&offered(false), Scope::Everything, query)
             .iter()
             .map(wording::command)
             .collect()
@@ -184,13 +193,13 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         ..offered(false)
     };
     assert_eq!(
-        commands(&hidden, "title bar")
+        commands(&hidden, Scope::Everything, "title bar")
             .iter()
             .map(wording::command)
             .collect::<Vec<_>>(),
         ["Set Title bar to Show on hover", "Reveal title bar"]
     );
-    assert_eq!(commands(&offered(false), "zzz"), []);
+    assert_eq!(commands(&offered(false), Scope::Everything, "zzz"), []);
 }
 
 #[test]
@@ -210,7 +219,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         people: Vec::new(),
     };
     let named = |query: &str| -> Vec<String> {
-        commands(&offered, query)
+        commands(&offered, Scope::Everything, query)
             .iter()
             .map(wording::command)
             .collect()
@@ -511,6 +520,7 @@ fn the_mac_menu_bar_names_each_menu_and_its_items(app: &mut TestAppContext) {
             "View",
             vec![
                 "Command Palette\u{2026}",
+                "Go To\u{2026}",
                 "Show or Hide Sidebar",
                 "Reveal Title Bar",
                 "Move Details",
@@ -704,4 +714,50 @@ fn a_peer_row_covers_its_address_while_addresses_are_hidden(app: &mut TestAppCon
         "Alice \u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
     ));
     assert!(!is_drawn(window, "Alice 8.8.8.8"));
+}
+
+#[gpui::test]
+fn go_to_opens_on_peers_lists_and_pages_and_the_same_key_closes_it(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE, QUAD])), 2);
+    save(&shell, window, vec![label(QUAD, "Alice")]);
+    press(window, Keys::GoTo);
+    assert!(is_drawn(window, "Field Search peers, lists and pages"));
+    assert!(is_drawn(window, "Command Show Everyone"));
+    assert!(is_drawn(window, "Command Show All saved"));
+    assert!(is_drawn(window, "Command Open History"));
+    assert!(is_drawn(window, "Peer 8.8.8.8"));
+    assert!(is_drawn(window, "Peer Alice"));
+    assert!(!is_drawn(window, "Command Stop capture"));
+    window.simulate_input("alice");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Peer 8.8.8.8"));
+    key(window, "enter");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.selected()),
+        Some(QUAD)
+    );
+    press(window, Keys::GoTo);
+    window.simulate_input("zzz");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Nothing matches."));
+    press(window, Keys::GoTo);
+    assert!(!is_drawn(window, "Field Search peers, lists and pages"));
+}
+
+#[gpui::test]
+fn go_to_in_the_palette_is_a_step_that_escape_leaves(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    press(window, Keys::Palette);
+    window.simulate_input("go to");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Go to\u{2026}"));
+    assert!(is_drawn(window, GO_TO_KEYS));
+    key(window, "enter");
+    assert!(is_drawn(window, "Field Search peers, lists and pages"));
+    key(window, "escape");
+    assert!(is_drawn(
+        window,
+        "Field Search commands, settings, pages, lists and peers"
+    ));
 }

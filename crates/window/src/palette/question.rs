@@ -1,4 +1,4 @@
-use super::Command;
+use super::{Command, Scope};
 use crate::shell::Shell;
 use gpui::{Context, SharedString, Window};
 use std::fmt;
@@ -277,7 +277,7 @@ impl Several {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Shown {
-    Commands,
+    Commands(Scope),
     Text(Text),
     One(One),
     Several(Several),
@@ -294,7 +294,7 @@ pub(crate) enum Row {
 impl Shown {
     pub(crate) fn prompt(&self) -> Option<&Prompt> {
         match self {
-            Self::Commands => None,
+            Self::Commands(_) => None,
             Self::Text(text) => Some(&text.prompt),
             Self::One(one) => Some(&one.prompt),
             Self::Several(several) => Some(&several.prompt),
@@ -303,7 +303,7 @@ impl Shown {
 
     fn prompt_mut(&mut self) -> Option<&mut Prompt> {
         match self {
-            Self::Commands => None,
+            Self::Commands(_) => None,
             Self::Text(text) => Some(&mut text.prompt),
             Self::One(one) => Some(&mut one.prompt),
             Self::Several(several) => Some(&mut several.prompt),
@@ -313,14 +313,14 @@ impl Shown {
     pub(crate) fn start(&self) -> SharedString {
         match self {
             Self::Text(text) => text.start.clone(),
-            Self::Commands | Self::One(_) | Self::Several(_) => SharedString::default(),
+            Self::Commands(_) | Self::One(_) | Self::Several(_) => SharedString::default(),
         }
     }
 
     pub(crate) fn first(&self) -> usize {
         match self {
             Self::Several(_) => 1,
-            Self::Commands | Self::Text(_) | Self::One(_) => 0,
+            Self::Commands(_) | Self::Text(_) | Self::One(_) => 0,
         }
     }
 
@@ -333,7 +333,7 @@ impl Shown {
                 .collect()
         };
         match self {
-            Self::Commands => Vec::new(),
+            Self::Commands(_) => Vec::new(),
             Self::Text(_) => vec![Row::Confirm],
             Self::One(one) => items(&mut one.items.iter()),
             Self::Several(several) => [Row::Confirm]

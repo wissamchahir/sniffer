@@ -22,7 +22,7 @@ use strum::VariantArray as _;
 
 pub(crate) use action::{
     CopyAddress, DecreaseTextSize, DismissNotice, ExportNotebook, ExportTableCsv, ExportTableJson,
-    FilterPeers, FindPeer, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
+    FilterPeers, FindPeer, GoTo, ImportNotebook, IncreaseTextSize, ListFirst, ListLast, ListNext,
     ListPageDown, ListPageUp, ListPrevious, MoveDetails, NavigateBack, NavigateForward,
     PauseCapture, Quit, ResetTextSize, RevealTitleBar, ShowPalette, ShowSettings, ToggleAddresses,
     ToggleCapture, ToggleCharts, ToggleSidebar, ZoomTable,
@@ -169,6 +169,13 @@ pub(crate) enum Command {
     CheckCaptureSetup,
     RevealTitleBar,
     Peer(Person),
+    GoTo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Everything,
+    GoTo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -293,6 +300,7 @@ pub(crate) enum Keys {
     Back,
     Forward,
     Reveal,
+    GoTo,
 }
 
 impl Command {
@@ -327,7 +335,8 @@ impl Command {
             | Self::ChangeColorway
             | Self::OpenFirstRun
             | Self::CheckCaptureSetup
-            | Self::RevealTitleBar => Group::Commands,
+            | Self::RevealTitleBar
+            | Self::GoTo => Group::Commands,
         }
     }
 
@@ -335,6 +344,7 @@ impl Command {
         matches!(
             self,
             Self::NewList
+                | Self::GoTo
                 | Self::AddToList
                 | Self::ExportTable(_)
                 | Self::ChangeColorway
@@ -363,6 +373,7 @@ impl Command {
             Self::Navigate(Way::Forward) => Some(Keys::Forward),
             Self::Show(Place::Settings) => Some(Keys::Settings),
             Self::RevealTitleBar => Some(Keys::Reveal),
+            Self::GoTo => Some(Keys::GoTo),
             Self::ClearFilters
             | Self::Columns
             | Self::Source
@@ -421,6 +432,8 @@ impl Keys {
             (Self::Forward, System::Windows) => "alt-right",
             (Self::Reveal, System::Mac) => "cmd-alt-t",
             (Self::Reveal, System::Windows) => "ctrl-shift-t",
+            (Self::GoTo, System::Mac) => "cmd-k",
+            (Self::GoTo, System::Windows) => "ctrl-k",
         }
     }
 
@@ -488,6 +501,16 @@ fn written(binding: &str, system: System) -> String {
     modifiers.chain([key.as_str()]).collect()
 }
 
+pub(crate) fn placeholder(shown: &Shown) -> SharedString {
+    match shown {
+        Shown::Commands(Scope::Everything) => wording::SEARCH_COMMANDS.into(),
+        Shown::Commands(Scope::GoTo) => wording::SEARCH_PLACES.into(),
+        Shown::Text(_) | Shown::One(_) | Shown::Several(_) => shown
+            .prompt()
+            .map_or_else(SharedString::default, |asked| asked.placeholder.clone()),
+    }
+}
+
 pub(crate) fn page() -> usize {
     usize::from(ROWS_SHOWN)
 }
@@ -500,6 +523,7 @@ pub(crate) fn bind(app: &mut App) {
     let binding = |keys: Keys| keys.binding(System::CURRENT);
     app.bind_keys([
         KeyBinding::new(binding(Keys::Palette), ShowPalette, None),
+        KeyBinding::new(binding(Keys::GoTo), GoTo, None),
         KeyBinding::new(binding(Keys::Settings), ShowSettings, None),
         KeyBinding::new(binding(Keys::Find), FindPeer, None),
         KeyBinding::new(binding(Keys::Filter), FilterPeers, None),
@@ -550,6 +574,7 @@ pub(crate) fn bind(app: &mut App) {
             ]),
             Menu::new(wording::MENU_VIEW).items([
                 MenuItem::action(wording::MENU_PALETTE, ShowPalette),
+                MenuItem::action(wording::MENU_GO_TO, GoTo),
                 MenuItem::action(wording::MENU_SIDEBAR, ToggleSidebar),
                 MenuItem::action(wording::MENU_REVEAL_TITLE_BAR, RevealTitleBar),
                 MenuItem::action(wording::MENU_DETAILS, MoveDetails),
@@ -571,6 +596,7 @@ pub(crate) fn bind(app: &mut App) {
 pub(crate) fn shortcuts() -> Vec<(String, String)> {
     [
         Command::Palette,
+        Command::GoTo,
         Command::Show(Place::Settings),
         Command::Find,
         Command::Filter,
@@ -595,7 +621,7 @@ pub(crate) fn shortcuts() -> Vec<(String, String)> {
     .collect()
 }
 
-pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
+pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<Command> {
     let places = [
         Place::Everyone,
         Place::Joined,
@@ -608,12 +634,16 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
     .into_iter()
     .chain(offered.lists.iter().cloned())
     .chain([Place::History, Place::Devices, Place::Settings]);
+    let people = offered.people.iter().cloned().map(Command::Peer);
+    if scope == Scope::GoTo {
+        return ranked(places.map(Command::Show).chain(people), query);
+    }
     let listed = offered
         .controls
         .iter()
         .copied()
         .map(Command::Capture)
-        .chain([Command::Find, Command::Filter])
+        .chain([Command::GoTo, Command::Find, Command::Filter])
         .chain(offered.has_filters.then_some(Command::ClearFilters))
         .chain([
             Command::Columns,
@@ -649,14 +679,7 @@ pub(crate) fn commands(offered: &Offered<'_>, query: &str) -> Vec<Command> {
         .chain(Category::VARIANTS.iter().copied().map(Command::Category))
         .chain([Command::OpenFirstRun, Command::CheckCaptureSetup])
         .chain((offered.bar != Bar::Always).then_some(Command::RevealTitleBar))
-        .chain(
-            offered
-                .people
-                .iter()
-                .filter(|_| !query.trim().is_empty())
-                .cloned()
-                .map(Command::Peer),
-        );
+        .chain(people.filter(|_| !query.trim().is_empty()));
     ranked(listed, query)
 }
 
@@ -710,7 +733,7 @@ pub(crate) fn hints(palette: &Palette) -> [(Hint, SharedString); 2] {
         wording::BACK
     });
     match palette.shown() {
-        Shown::Commands => [
+        Shown::Commands(_) => [
             (Hint::Return, wording::RUN.into()),
             (Hint::SecondaryReturn, wording::CHANGE_SHORTCUT.into()),
         ],
@@ -956,14 +979,11 @@ pub(crate) fn layer(
         )
     });
     let prompt = shown.prompt();
-    let placeholder = prompt.map_or_else(
-        || SharedString::from(wording::SEARCH_COMMANDS),
-        |asked| asked.placeholder.clone(),
-    );
+    let placeholder = placeholder(shown);
     let is_filtering = !matches!(shown, Shown::Text(_));
     let empty = match shown {
-        Shown::Commands => Some(wording::NO_COMMANDS_MATCH),
-        Shown::One(_) => Some(wording::NOTHING_MATCHES),
+        Shown::Commands(Scope::Everything) => Some(wording::NO_COMMANDS_MATCH),
+        Shown::Commands(Scope::GoTo) | Shown::One(_) => Some(wording::NOTHING_MATCHES),
         Shown::Text(_) | Shown::Several(_) => None,
     };
     let field_selector = format!("Field {placeholder}");
