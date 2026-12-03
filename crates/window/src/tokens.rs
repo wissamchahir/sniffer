@@ -21,6 +21,7 @@ pub(crate) const GAP: f32 = 8.0;
 pub(crate) const SIDEBAR_WIDTH: f32 = 224.0;
 pub(crate) const ITEM_HEIGHT: f32 = 28.0;
 pub(crate) const SWITCH_WIDTH: f32 = 72.0;
+pub(crate) const BUTTON_INSET: f32 = 10.0;
 pub(crate) const HEADING_HEIGHT: f32 = 26.0;
 pub(crate) const HEADING_INSET: f32 = 16.0;
 pub(crate) const HEADER_HEIGHT: f32 = 40.0;
@@ -129,13 +130,13 @@ pub(crate) struct Inks {
 
 impl Inks {
     pub(crate) fn of(appearance: Appearance) -> Self {
-        let (lightness, strong) = match appearance {
-            Appearance::Dark => (0.8, gray(1.0).opacity(0.26)),
-            Appearance::Light => (0.54, gray(0.0).opacity(0.34)),
+        let lightness = match appearance {
+            Appearance::Dark => 0.8,
+            Appearance::Light => 0.54,
         };
         Self {
             appearance,
-            strong,
+            strong: strong(appearance),
             received: oklch(lightness, 0.12, 195.0),
             sent: oklch(lightness - 0.08, 0.14, 262.0),
             players: oklch(lightness - 0.04, 0.17, 312.0),
@@ -205,6 +206,10 @@ impl Tokens {
                 appearance,
             },
         }
+    }
+
+    pub(crate) fn strong(self) -> Hsla {
+        strong(self.appearance)
     }
 
     pub(crate) fn lists(self) -> [Hsla; 6] {
@@ -278,6 +283,13 @@ pub(crate) fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.otf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()),
     ]
+}
+
+fn strong(appearance: Appearance) -> Hsla {
+    match appearance {
+        Appearance::Dark => gray(1.0).opacity(0.26),
+        Appearance::Light => gray(0.0).opacity(0.34),
+    }
 }
 
 fn gray(lightness: f32) -> Hsla {

@@ -2,8 +2,8 @@ use crate::assets::Icon;
 use crate::palette::{Keys, System};
 use crate::tokens::{self, Tokens};
 use gpui::{
-    AnyView, App, Div, ElementId, MouseButton, Role, SharedString, Stateful, Window, div,
-    prelude::*, px,
+    AnyView, App, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -23,9 +23,11 @@ pub(crate) fn named_button(
     tokens: Tokens,
 ) -> Stateful<Div> {
     frame(id, label, tokens)
-        .px(px(tokens::HEADER_INSET))
+        .px(px(tokens::BUTTON_INSET))
         .border_1()
-        .border_color(tokens.rule)
+        .border_color(tokens.strong())
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
         .child(text)
 }
 
