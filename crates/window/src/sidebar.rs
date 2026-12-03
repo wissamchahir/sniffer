@@ -296,6 +296,7 @@ fn item(
                 .flex_none()
                 .text_color(tokens.faint)
                 .font_family(tokens::MONO)
+                .text_size(px(tokens::COUNT_SIZE))
                 .child(text)
         }))
         .when_some(list, |item, arranged| {
