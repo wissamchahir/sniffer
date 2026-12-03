@@ -164,9 +164,10 @@ As in the prototype, an empty History or Devices page says so in a row of its ow
 Settings replaces the sidebar with Back, a search field and the categories General, Appearance, Layout, Table, Capture, Alerts, Hide rules, Privacy, Data and Shortcuts, in `crates/window/src/settings.rs`.
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
+A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.
 Layout shows or hides the sidebar, places the details to the right of the table or below it, and shows or hides the charts, and Reset layout returns all three to their defaults.
 The title bar's sidebar button and the shortcut change the same choice, and Settings always shows its own sidebar.
-Show sources in Table adds each fact's source under it in the details, and it starts off.
+Show sources in Table's Advanced settings adds each fact's source under it in the details, and it starts off.
 Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages and what Copy address copies, through `wording::address`.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.

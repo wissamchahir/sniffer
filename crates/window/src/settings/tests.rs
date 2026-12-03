@@ -123,7 +123,7 @@ fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
     assert!(!is_drawn(window, "Everyone"));
     click(window, "Capture");
     assert!(is_drawn(window, "Title Capture"));
-    assert!(is_drawn(window, "Setting Line target"));
+    assert!(is_drawn(window, "Setting Npcap version"));
     assert!(!is_drawn(window, "Setting Theme"));
     click(window, "Back");
     assert!(is_drawn(window, "Everyone"));
@@ -406,6 +406,7 @@ fn a_changed_setting_shows_a_reset_under_the_pointer_that_returns_its_default(
     click(window, "Reset Look up peers");
     assert!(is_drawn(window, "Look up peers On"));
     click(window, "Capture");
+    click(window, "Advanced settings");
     type_into(window, "Field Line target", "9.9.9.9");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -449,6 +450,32 @@ fn privacy_lists_each_lookup_that_sends_a_peer_address_with_when_it_runs(app: &m
 }
 
 #[gpui::test]
+fn rarely_used_settings_open_from_the_advanced_link_at_the_bottom_of_their_page(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Appearance");
+    assert!(!is_drawn(window, "Advanced settings"));
+    click(window, "Table");
+    assert!(is_drawn(window, "Setting Rows"));
+    assert!(!is_drawn(window, "Setting Show sources"));
+    click(window, "Advanced settings");
+    assert!(is_drawn(window, "Heading Advanced"));
+    assert!(is_drawn(window, "Setting Show sources"));
+    assert!(!is_drawn(window, "Advanced settings"));
+    click(window, "Layout");
+    click(window, "Table");
+    assert!(!is_drawn(window, "Setting Show sources"));
+    type_into(window, "Field Search settings", "provenance");
+    assert!(is_drawn(window, "Place Show sources Table > Advanced"));
+    click(window, "Setting Show sources");
+    assert!(is_drawn(window, "Title Table"));
+    assert!(is_drawn(window, "Highlighted Show sources"));
+}
+
+#[gpui::test]
 fn switches_save_the_lookups_place_columns_and_alerts(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
@@ -480,6 +507,7 @@ fn the_line_target_saves_an_address_and_refuses_anything_else(app: &mut TestAppC
     let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
     click(window, "Capture");
+    click(window, "Advanced settings");
     type_into(window, "Field Line target", "quad9");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -646,6 +674,7 @@ fn a_switch_ticks_its_box_when_it_turns_on(app: &mut TestAppContext) {
     let (_, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     click(window, "Settings");
     click(window, "Table");
+    click(window, "Advanced settings");
     assert!(is_drawn(window, "Mark Show sources Off"));
     assert!(!is_drawn(window, "Mark Show sources On"));
     click(window, "Show sources Off");

@@ -9,7 +9,7 @@ use crate::palette::Command;
 use crate::peers::{Column, Value};
 use crate::saved::{self, Group, ListsColumn};
 use crate::search::Query;
-use crate::settings::{Category, Key, Lookup};
+use crate::settings::{Category, Key, Level, Lookup};
 use crate::sidebar::Place;
 use crate::tokens::Accent;
 use crate::transfer::{Entries, Format, Outcome, Unread};
@@ -102,6 +102,8 @@ pub(crate) const BACK: &str = "Back";
 pub(crate) const SEARCH_SETTINGS: &str = "Search settings";
 pub(crate) const SEARCH_RESULTS: &str = "Search results";
 pub(crate) const NO_SETTINGS_MATCH: &str = "No settings match.";
+pub(crate) const ADVANCED: &str = "Advanced";
+pub(crate) const ADVANCED_SETTINGS: &str = "Advanced settings";
 pub(crate) const NO_RULES: &str =
     "There are no hide rules. To add one, right-click a peer and select Hide this address.";
 pub(crate) const THEME: &str = "Theme";
@@ -845,6 +847,14 @@ pub(crate) fn lookup_runs(lookup: Lookup, is_lookups_enabled: bool) -> &'static 
     match lookup {
         Lookup::Rdap | Lookup::ReverseDns => switch(is_lookups_enabled),
         Lookup::Ping => "When asked",
+    }
+}
+
+pub(crate) fn place(key: Key) -> String {
+    let category = category(key.category());
+    match key.level() {
+        Level::Basic => category.to_owned(),
+        Level::Advanced => format!("{category} > {ADVANCED}"),
     }
 }
 

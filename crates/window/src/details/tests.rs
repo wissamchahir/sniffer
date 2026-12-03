@@ -75,6 +75,7 @@ fn a_fact_shows_its_source_only_while_show_sources_is_on(app: &mut TestAppContex
     assert!(!is_drawn(window, source));
     click(window, "Settings");
     click(window, "Table");
+    click(window, "Advanced settings");
     click(window, "Show sources Off");
     assert!(is_drawn(window, "Show sources On"));
     click(window, "Back");

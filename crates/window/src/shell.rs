@@ -18,7 +18,7 @@ use crate::picker::{self, Pick};
 use crate::saved::{self, Row, Saved};
 use crate::search::Query;
 use crate::selection::{Click, Pane, Selection};
-use crate::settings::{self, Category, Change, Facts, Key, Spot};
+use crate::settings::{self, Category, Change, Facts, Key, Level, Spot};
 use crate::sidebar::{self, Place};
 use crate::sparkline::{Chart, Look, PeerChart, Sparkline};
 use crate::table::{self, Drag, Layout, Peer, Pins, Shown};
@@ -828,6 +828,12 @@ impl Shell {
     ) {
         self.choose_category(key.category(), window, context);
         self.spot.highlighted = Some(key);
+        self.spot.is_advanced_shown = key.level() == Level::Advanced;
+    }
+
+    pub(crate) fn show_advanced(&mut self, context: &mut Context<'_, Self>) {
+        self.spot.is_advanced_shown = true;
+        context.notify();
     }
 
     pub(crate) fn hover_setting(

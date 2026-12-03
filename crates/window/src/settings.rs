@@ -73,6 +73,13 @@ pub(crate) struct Spot {
     pub(crate) category: Category,
     pub(crate) highlighted: Option<Key>,
     pub(crate) hovered: Option<Key>,
+    pub(crate) is_advanced_shown: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level {
+    Basic,
+    Advanced,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +111,34 @@ pub(crate) enum Key {
 }
 
 impl Key {
+    pub(crate) fn level(self) -> Level {
+        match self {
+            Self::Sources | Self::LineTarget => Level::Advanced,
+            Self::Theme
+            | Self::Color
+            | Self::Sidebar
+            | Self::Details
+            | Self::Charts
+            | Self::ResetLayout
+            | Self::Rows
+            | Self::Columns
+            | Self::Addresses
+            | Self::Place(_)
+            | Self::Source
+            | Self::Lookups
+            | Self::Mirroring
+            | Self::Npcap
+            | Self::Access
+            | Self::Alert(_)
+            | Self::Rule(_)
+            | Self::Lookup(_)
+            | Self::Import
+            | Self::Export
+            | Self::ExportTable(_)
+            | Self::Shortcut(_) => Level::Basic,
+        }
+    }
+
     pub(crate) fn category(self) -> Category {
         match self {
             Self::Source | Self::Lookups | Self::Addresses => Category::General,
@@ -648,6 +683,11 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
         (true, true) => Some(wording::NO_SETTINGS_MATCH),
         (true, false) => Some(wording::NO_RULES),
     };
+    let (advanced, basic): (Vec<Entry>, Vec<Entry>) = rows
+        .into_iter()
+        .partition(|entry| !is_searching && entry.key.level() == Level::Advanced);
+    let has_advanced = !advanced.is_empty();
+    let first_advanced = u64::try_from(basic.len()).unwrap_or(u64::MAX);
     let title = if is_searching {
         wording::SEARCH_RESULTS
     } else {
@@ -685,9 +725,45 @@ pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(title),
                         )
-                        .children(rows.iter().zip(0_u64..).map(|(entry, order)| {
+                        .children(basic.iter().zip(0_u64..).map(|(entry, order)| {
                             row(entry, order, (shown, is_searching), tokens, context)
                         }))
+                        .children((has_advanced && !shown.spot.is_advanced_shown).then(|| {
+                            div()
+                                .id("advanced-settings")
+                                .debug_selector(|| wording::ADVANCED_SETTINGS.to_owned())
+                                .role(Role::Link)
+                                .aria_label(wording::ADVANCED_SETTINGS)
+                                .tab_index(0)
+                                .flex_none()
+                                .mt(px(PAGE_INSET / 2.0))
+                                .cursor_pointer()
+                                .text_color(tokens.accent)
+                                .hover(Styled::underline)
+                                .focus_visible(Styled::underline)
+                                .child(wording::ADVANCED_SETTINGS)
+                                .on_click(context.listener(|shell, _, _, shell_context| {
+                                    shell.show_advanced(shell_context);
+                                }))
+                        }))
+                        .children(shown.spot.is_advanced_shown.then(|| {
+                            div()
+                                .debug_selector(|| format!("Heading {}", wording::ADVANCED))
+                                .flex_none()
+                                .pt(px(PAGE_INSET))
+                                .pb(px(tokens::FACT_INSET))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(wording::ADVANCED)
+                        }))
+                        .children(
+                            advanced
+                                .iter()
+                                .filter(|_| shown.spot.is_advanced_shown)
+                                .zip(first_advanced..)
+                                .map(|(entry, order)| {
+                                    row(entry, order, (shown, is_searching), tokens, context)
+                                }),
+                        )
                         .children(nothing.map(|text| {
                             div()
                                 .debug_selector(|| text.to_owned())
@@ -709,7 +785,7 @@ fn row(
     let control = control(entry, order, shown, tokens, context);
     let key = entry.key;
     let is_highlighted = !is_searching && shown.spot.highlighted == Some(key);
-    let place = wording::category(key.category());
+    let place = wording::place(key);
     let place_selector = format!("Place {} {place}", entry.name);
     let words = div()
         .id(ElementId::NamedInteger("setting-words".into(), order))
