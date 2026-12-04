@@ -271,6 +271,9 @@ That holds for Command and [, Page Up and every other key, and Escape stops reco
 A row says when another command has the same key, and a key you set wins over a default key.
 The Settings search also finds a command by its key, as the window writes it or in GPUI's form such as `cmd-k`.
 The keymap is a window choice named `shortcut-` and the command's word, with `default`, `none` or the key's UTF-8 bytes in hexadecimal.
+A command saved as `default` takes the new key when a release moves its default key.
+No release has shipped, so no default key has moved, and a question to keep the old key can't be tested against a real move.
+The first release that moves a default key builds that question.
 The keys load through `KeyBinding::load` with key equivalents, and the window writes each key from the loaded binding, so a key that the keyboard layout moves shows where it moved.
 A change of keyboard layout loads the keys again.
 Outside a text field and with no menu or import open, the up and down arrows move the selection through the chosen view's rows.
@@ -386,7 +389,7 @@ On reading, a list that no longer exists leaves its group, and a group left with
 The sidebar marks each place that has an unseen alert whose sidebar mark switch is on with the same accent square as a list's unseen mark, so a list shows it for either reason.
 On Windows, the taskbar button shows the count of unseen alerts whose badge switch is on through `badge::show`, and above 99 it shows 99+, as Windows' own badges do.
 Each batch of alerts with a sound switch on plays the notification sound once at the Sound volume, through `sound::play` on Windows.
-The Mac build plays no sound and shows no Dock badge.
+The Mac build plays no sound and shows no Dock badge, because it's for development only and Sniffer ships on Windows.
 A notification that Windows refuses says why in a notice that stays.
 When you turned notifications off for Sniffer or for your account, that notice offers Open notification settings, which opens `ms-settings:notifications`.
 A capture that fails says why in a notice that stays, from `News.failure`, which the window sets once when the capture turns `Failed`.
