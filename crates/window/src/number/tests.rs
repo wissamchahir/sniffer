@@ -95,6 +95,29 @@ fn the_text_size_field_takes_typing_up_and_down_its_arrows_and_clamps_what_is_ty
 }
 
 #[gpui::test]
+fn up_or_down_steps_from_the_size_typed_before_return(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[peer])), 1);
+    open_table_settings(window);
+    click(window, FIELD);
+    press(window, "end backspace backspace");
+    window.simulate_input("20");
+    press(window, "up");
+    assert!(is_drawn(window, "Text size 21"));
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("21"));
+    press(window, "end backspace backspace");
+    window.simulate_input("big");
+    press(window, "down");
+    assert!(is_drawn(window, "Text size 20"));
+    press(window, "end backspace backspace");
+    window.simulate_input("10");
+    press(window, "down");
+    assert!(is_drawn(window, "Text size 10"));
+    assert_eq!(saved_text_size(&shell, window).as_deref(), Some("10"));
+}
+
+#[gpui::test]
 fn dragging_the_text_size_field_up_or_down_steps_it_a_line_at_a_time(app: &mut TestAppContext) {
     let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     let scratch = Scratch::new();

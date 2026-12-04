@@ -93,24 +93,18 @@ pub(crate) fn field(
                 shell.grab_number(number, f32::from(event.position.y), shell_context);
             }),
         )
-        .capture_action(context.listener({
-            let up = larger.clone();
-            move |shell, _: &MoveUp, window, shell_context| {
-                if let Some(change) = up.clone() {
-                    shell.change_setting(change, window, shell_context);
-                }
+        .capture_action(
+            context.listener(move |shell, _: &MoveUp, window, shell_context| {
+                shell.step_number(number, 1, window, shell_context);
                 shell_context.stop_propagation();
-            }
-        }))
-        .capture_action(context.listener({
-            let down = smaller.clone();
-            move |shell, _: &MoveDown, window, shell_context| {
-                if let Some(change) = down.clone() {
-                    shell.change_setting(change, window, shell_context);
-                }
+            }),
+        )
+        .capture_action(
+            context.listener(move |shell, _: &MoveDown, window, shell_context| {
+                shell.step_number(number, -1, window, shell_context);
                 shell_context.stop_propagation();
-            }
-        }))
+            }),
+        )
         .child(
             div().w(px(NUMBER_WIDTH)).child(
                 Input::new(shown.typed)

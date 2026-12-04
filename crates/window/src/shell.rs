@@ -2253,13 +2253,32 @@ impl Shell {
         }
         let steps = pull.steps_to(f32::from(event.position.y), f32::from(window.line_height()));
         self.pull = Some(pull);
-        let change = match pull.number {
-            Number::TextSize => Change::TextSize(self.choices.text.stepped(steps)),
-        };
         if steps != 0 {
-            self.change_setting(change, window, context);
+            self.step_number(pull.number, steps, window, context);
         }
         true
+    }
+
+    pub(crate) fn step_number(
+        &mut self,
+        number: Number,
+        steps: i64,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let stepped = match number {
+            Number::TextSize => {
+                let typed = self.text_size.read(context).value().to_string();
+                TextSize::typed(&typed)
+                    .unwrap_or(self.choices.text)
+                    .stepped(steps)
+            }
+        };
+        if stepped == self.choices.text {
+            self.show_text_size(window, context);
+        } else {
+            self.change_setting(Change::TextSize(stepped), window, context);
+        }
     }
 
     fn save_line_target(&mut self, context: &mut Context<'_, Self>) {
