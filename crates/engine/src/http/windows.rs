@@ -8,10 +8,9 @@ use std::ptr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_bindings::{
-    HINTERNET, INTERNET_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-    WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
-    WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
+    HINTERNET, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
+    WINHTTP_DECOMPRESSION_FLAG_DEFLATE, WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES,
+    WINHTTP_FLAG_SECURE, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
     WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_DISABLE_FEATURE,
     WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_URL,
@@ -35,7 +34,7 @@ unsafe impl Send for WinHttpHandle {}
 
 impl WinHttpHandle {
     fn new(handle: HINTERNET) -> Result<Self, Message> {
-        if handle.0.is_null() {
+        if handle.is_null() {
             return Err(described(sniffer_bindings::Error::from_thread()));
         }
         Ok(Self(handle))
@@ -112,12 +111,7 @@ impl HttpSession {
     fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, Message> {
         let host = wide(address.host().text());
         Ok(HttpConnection(WinHttpHandle::new(unsafe {
-            WinHttpConnect(
-                self.0.0,
-                PCWSTR(host.as_ptr()),
-                INTERNET_PORT(address.port()),
-                0,
-            )
+            WinHttpConnect(self.0.0, PCWSTR(host.as_ptr()), address.port(), 0)
         })?))
     }
 
@@ -180,10 +174,22 @@ impl ExchangeRequest {
             .encode_utf16()
             .collect();
         let request_headers = (!encoded_headers.is_empty()).then_some(encoded_headers.as_slice());
-        unsafe { WinHttpSendRequest(self.0.0, request_headers, None, 0, 0, 0) }
-            .ok()
-            .map_err(described)?;
-        unsafe { WinHttpReceiveResponse(self.0.0, ptr::null()) }
+        let headers_length =
+            request_headers.map_or(0, |units| u32::try_from(units.len()).unwrap_or(u32::MAX));
+        unsafe {
+            WinHttpSendRequest(
+                self.0.0,
+                request_headers.map(|units| PCWSTR(units.as_ptr())),
+                headers_length,
+                None,
+                0,
+                0,
+                0,
+            )
+        }
+        .ok()
+        .map_err(described)?;
+        unsafe { WinHttpReceiveResponse(self.0.0, ptr::null_mut()) }
             .ok()
             .map_err(described)
     }

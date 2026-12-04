@@ -84,7 +84,7 @@ fn resolve(deadlines: &Arc<Deadlines>, question: &Question, sink: Sink<DnsReply>
 fn answer(outcome: &DnsOutcome<'_>, question: &Question) -> DnsReply {
     match outcome {
         DnsOutcome::Answered(result) => {
-            let status = match result.queryStatus.0 {
+            let status = match result.queryStatus {
                 0 => Status::Answered,
                 code if code == DNS_INFO_NO_RECORDS || code == DNS_ERROR_RCODE_NAME_ERROR => {
                     Status::Missing
@@ -116,7 +116,7 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
                 unsafe { text(pointer_record.pNameHost, is_wide) }.map_or(Data::Other, Data::Name)
             }
             DNS_TYPE_A => Data::Address(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe {
-                record.Data.A.IpAddress.0
+                record.Data.A.IpAddress
             })))),
             DNS_TYPE_AAAA => {
                 let address_record = unsafe { record.Data.AAAA };
@@ -164,7 +164,7 @@ mod tests {
     use sniffer_bindings::{
         DNS_A_DATA, DNS_AAAA_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1,
         DNS_SOA_DATAA, DnsCharSetAnsi, DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
-        DnsSectionQuestion, IP4_ADDRESS, IP6_ADDRESS,
+        DnsSectionQuestion, IP6_ADDRESS,
     };
 
     use super::{WindowsSystem, answer, records};
@@ -202,7 +202,7 @@ mod tests {
             Flags: flags(DnsSectionAnswer, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
                 A: DNS_A_DATA {
-                    IpAddress: IP4_ADDRESS(u32::from_ne_bytes(address.octets())),
+                    IpAddress: u32::from_ne_bytes(address.octets()),
                 },
             },
             ..DNS_RECORDA::default()
@@ -462,7 +462,7 @@ mod tests {
                             Wire {
                                 seen: format!(
                                     "status {} bytes {} truncated {is_truncated} protocol {} header answers {answers} parsed records {parsed}",
-                                    result.queryStatus.0,
+                                    result.queryStatus,
                                     result.queryRawResponseSize,
                                     result.protocol
                                 ),

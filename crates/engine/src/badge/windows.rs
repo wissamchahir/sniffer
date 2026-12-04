@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::ptr;
 
 use sniffer_bindings::{
     BOOL, CLSCTX_INPROC_SERVER, CoCreateInstance, CreateBitmap, CreateIconIndirect, DeleteObject,
-    DestroyIcon, Error, HBITMAP, HGDIOBJ, HICON, HSTRING, HWND, ICONINFO, ITaskbarList3, PCWSTR,
+    DestroyIcon, Error, HBITMAP, HICON, HSTRING, HWND, ICONINFO, ITaskbarList3, PCWSTR,
     TaskbarList,
 };
 
@@ -30,16 +31,16 @@ struct Bitmap(HBITMAP);
 
 impl Drop for Bitmap {
     fn drop(&mut self) {
-        let _deleted = unsafe { DeleteObject(HGDIOBJ(self.0.0)) };
+        let _deleted = unsafe { DeleteObject(self.0.cast()) };
     }
 }
 
 pub fn show(window: *mut c_void, badge: Option<&Badge<'_>>) -> Result<(), Unshown> {
     let _kept = apartment::keep();
     let taskbar = taskbar().map_err(|error| Unshown::Taskbar(windows_message(&error)))?;
-    let hwnd = HWND(window);
+    let hwnd: HWND = window.cast();
     let shown = match badge {
-        None => unsafe { taskbar.SetOverlayIcon(hwnd, HICON::default(), PCWSTR::null()) },
+        None => unsafe { taskbar.SetOverlayIcon(hwnd, ptr::null_mut(), PCWSTR::null()) },
         Some(drawn) => {
             let icon = icon(drawn)?;
             let description = HSTRING::from(drawn.description);
@@ -57,7 +58,7 @@ fn taskbar() -> Result<ITaskbarList3, Error> {
             return Ok(taskbar.clone());
         }
         let taskbar: ITaskbarList3 =
-            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }?;
+            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER.cast_unsigned()) }?;
         unsafe { taskbar.HrInit() }.ok()?;
         *kept = Some(taskbar.clone());
         Ok(taskbar)
@@ -78,7 +79,7 @@ fn icon(badge: &Badge<'_>) -> Result<Icon, Unshown> {
     let side = i32::try_from(SIDE).unwrap_or(i32::MAX);
     let color = Bitmap(unsafe { CreateBitmap(side, side, 1, 32, Some(bgra.as_ptr().cast())) });
     let opaque = Bitmap(unsafe { CreateBitmap(side, side, 1, 1, Some(mask.as_ptr().cast())) });
-    if color.0.0.is_null() || opaque.0.0.is_null() {
+    if color.0.is_null() || opaque.0.is_null() {
         return Err(Unshown::Drawn(windows_message(&Error::from_thread())));
     }
     let info = ICONINFO {
@@ -88,8 +89,8 @@ fn icon(badge: &Badge<'_>) -> Result<Icon, Unshown> {
         hbmMask: opaque.0,
         hbmColor: color.0,
     };
-    let icon = unsafe { CreateIconIndirect(&raw const info) };
-    if icon.0.is_null() {
+    let icon = unsafe { CreateIconIndirect((&raw const info).cast_mut()) };
+    if icon.is_null() {
         Err(Unshown::Drawn(windows_message(&Error::from_thread())))
     } else {
         Ok(Icon(icon))

@@ -175,7 +175,6 @@ IcmpCloseHandle
 IcmpCreateFile
 IcmpSendEcho2Ex
 ICMP_ECHO_REPLY
-ICMP_ECHO_REPLY32
 IO_STATUS_BLOCK
 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 WINHTTP_ACCESS_TYPE_NAMED_PROXY
@@ -239,6 +238,7 @@ WlanFreeMemory
 WLAN_CONNECTION_ATTRIBUTES
 wlan_intf_opcode_current_connection
 ERROR_ACCESS_DENIED
+Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager::IsNoConnectionsTimeoutEnabled
 Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager::GetTetheringClients
 Windows.Networking.NetworkOperators.NetworkOperatorTetheringClient::MacAddress
 Windows.Networking.NetworkOperators.NetworkOperatorTetheringClient::HostNames
@@ -293,8 +293,9 @@ Windows.UI.Notifications.IToastNotificationFactory
 Windows.UI.Notifications.ToastNotification::NotificationMirroring
 Windows.UI.Notifications.ToastNotification::Content
 Windows.UI.Notifications.NotificationMirroring
+Windows.Data.Xml.Dom.XmlDocument::CreateInstance
 Windows.Data.Xml.Dom.XmlDocument::LoadXml
-Windows.Data.Xml.Dom.IXmlNodeSerializer::GetXml
+Windows.Data.Xml.Dom.XmlDocument::GetXml
 Windows.UI.Notifications.IToastNotificationManagerStatics2
 Windows.UI.Notifications.IToastNotificationManagerStatics4
 Windows.UI.Notifications.IToastNotificationManagerStatics5
@@ -332,5 +333,6 @@ DeleteObject
 ICONINFO
 RRF_RT_REG_EXPAND_SZ
 ITaskbarList
+Windows.UI.ViewManagement.UISettings::CreateInstance
 Windows.UI.ViewManagement.UISettings::TextScaleFactor
 Windows.UI.ViewManagement.UISettings::TextScaleFactorChanged

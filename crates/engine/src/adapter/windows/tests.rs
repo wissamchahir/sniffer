@@ -2,7 +2,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
-use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, NET_IFINDEX, SOCKADDR_INET};
+use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, SOCKADDR_INET};
 
 use super::{interfaces, internet_address, medium, succeeded};
 use crate::adapter::{AdapterId, Link, Medium};
@@ -113,7 +113,7 @@ fn reads_a_failed_route_lookup_as_a_failure() {
     let status = unsafe {
         GetBestRoute2(
             None,
-            NET_IFINDEX(0),
+            0,
             None,
             &raw const destination,
             0,

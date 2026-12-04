@@ -1,14 +1,13 @@
 use std::cell::RefCell;
 use std::iter;
+use std::ptr;
 use std::sync::OnceLock;
 
 use crate::apartment;
 use crate::message::Message;
 use sniffer_bindings::LSTATUS;
-use sniffer_bindings::{
-    ACCESS_MASK, Error, EventRevoker, HKEY, HKEY_CURRENT_USER, HSTRING, PCWSTR, w,
-};
 use sniffer_bindings::{ERROR_SUCCESS, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
+use sniffer_bindings::{Error, EventRevoker, HKEY_CURRENT_USER, HSTRING, PCWSTR, w};
 use sniffer_bindings::{
     NotificationMirroring, NotificationSetting, ToastNotification, ToastNotifier,
 };
@@ -100,7 +99,7 @@ fn blocker_of(setting: NotificationSetting) -> Option<Blocker> {
 }
 
 fn register() -> Result<(), Message> {
-    let mut key = HKEY::default();
+    let mut key = ptr::null_mut();
     let created = unsafe {
         RegCreateKeyExW(
             HKEY_CURRENT_USER,
@@ -108,7 +107,7 @@ fn register() -> Result<(), Message> {
             None,
             PCWSTR::null(),
             REG_OPTION_NON_VOLATILE.cast_unsigned(),
-            ACCESS_MASK(KEY_SET_VALUE.cast_unsigned()),
+            KEY_SET_VALUE.cast_unsigned(),
             None,
             &raw mut key,
             None,
@@ -120,16 +119,25 @@ fn register() -> Result<(), Message> {
         .chain(iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect();
-    let stored = unsafe { RegSetValueExW(key, DISPLAY_NAME, None, REG_SZ, Some(&name)) };
+    let stored = unsafe {
+        RegSetValueExW(
+            key,
+            DISPLAY_NAME,
+            None,
+            REG_SZ,
+            Some(name.as_ptr()),
+            u32::try_from(name.len()).unwrap_or(u32::MAX),
+        )
+    };
     let _ignored = unsafe { RegCloseKey(key) };
     registry_status(stored)
 }
 
 fn registry_status(status: LSTATUS) -> Result<(), Message> {
-    if status.0 == ERROR_SUCCESS {
+    if status == ERROR_SUCCESS {
         Ok(())
     } else {
-        Err(Message::Code(status.0))
+        Err(Message::Code(status))
     }
 }
 
@@ -143,11 +151,12 @@ fn failed(step: Step, error: &Error) -> Refusal {
 #[cfg(test)]
 mod tests {
     use std::iter;
+    use std::ptr;
 
     use sniffer_bindings::{
-        ACCESS_MASK, HKEY, HKEY_CURRENT_USER, HSTRING, KEY_SET_VALUE, NotificationMirroring,
-        NotificationSetting, PCWSTR, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegGetValueW, RegSetValueExW, ToastNotificationManager,
+        HKEY_CURRENT_USER, HSTRING, KEY_SET_VALUE, NotificationMirroring, NotificationSetting,
+        PCWSTR, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+        RegGetValueW, RegSetValueExW, ToastNotificationManager,
     };
 
     use super::{
@@ -156,7 +165,7 @@ mod tests {
     use crate::toast::{Audio, Blocker, Notice, Refusal, Step};
 
     fn store_display_name(name: &str) {
-        let mut key = HKEY::default();
+        let mut key = ptr::null_mut();
         let created = unsafe {
             RegCreateKeyExW(
                 HKEY_CURRENT_USER,
@@ -164,21 +173,30 @@ mod tests {
                 None,
                 PCWSTR::null(),
                 REG_OPTION_NON_VOLATILE.cast_unsigned(),
-                ACCESS_MASK(KEY_SET_VALUE.cast_unsigned()),
+                KEY_SET_VALUE.cast_unsigned(),
                 None,
                 &raw mut key,
                 None,
             )
         };
-        assert_eq!(created.0, 0_i32);
+        assert_eq!(created, 0_i32);
         let units: Vec<u8> = name
             .encode_utf16()
             .chain(iter::once(0))
             .flat_map(u16::to_le_bytes)
             .collect();
-        let stored = unsafe { RegSetValueExW(key, DISPLAY_NAME, None, REG_SZ, Some(&units)) };
+        let stored = unsafe {
+            RegSetValueExW(
+                key,
+                DISPLAY_NAME,
+                None,
+                REG_SZ,
+                Some(units.as_ptr()),
+                u32::try_from(units.len()).unwrap_or(u32::MAX),
+            )
+        };
         let _ignored = unsafe { RegCloseKey(key) };
-        assert_eq!(stored.0, 0_i32);
+        assert_eq!(stored, 0_i32);
     }
 
     #[test]
@@ -218,7 +236,7 @@ mod tests {
                 Some(&raw mut size),
             )
         };
-        assert_eq!(status.0, 0_i32);
+        assert_eq!(status, 0_i32);
         let units = usize::try_from(size).expect("a size") / size_of::<u16>();
         let name = String::from_utf16_lossy(buffer.get(..units.saturating_sub(1)).expect("a name"));
         assert_eq!(name, APP_NAME);

@@ -8,9 +8,7 @@ use std::thread::LocalKey;
 use std::time::Duration;
 
 use sniffer_bindings::as_u16;
-use sniffer_bindings::{
-    ADDRESS_FAMILY, HANDLE, INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, IPAddr, SOCKADDR_IN6,
-};
+use sniffer_bindings::{HANDLE, INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, SOCKADDR_IN6};
 use sniffer_bindings::{
     ICMPV6_ECHO_REPLY_LH, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
     IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_OPTION_INFORMATION, IP_REQ_TIMED_OUT,
@@ -64,9 +62,12 @@ impl RequestOptions {
         }
     }
 
-    fn pointer(options: Option<&Self>) -> Option<*const IP_OPTION_INFORMATION> {
-        options
-            .map(|present_options| ptr::from_ref(present_options).cast::<IP_OPTION_INFORMATION>())
+    fn pointer(options: Option<&Self>) -> Option<*mut IP_OPTION_INFORMATION> {
+        options.map(|present_options| {
+            ptr::from_ref(present_options)
+                .cast_mut()
+                .cast::<IP_OPTION_INFORMATION>()
+        })
     }
 }
 
@@ -163,7 +164,7 @@ fn milliseconds(timeout: Duration) -> u32 {
 }
 
 fn opened(created: HANDLE) -> Option<HANDLE> {
-    (created != INVALID_HANDLE_VALUE && !created.0.is_null()).then_some(created)
+    (created != INVALID_HANDLE_VALUE && !created.is_null()).then_some(created)
 }
 
 fn last_error() -> u32 {
@@ -189,9 +190,9 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
             None,
             None,
             None,
-            IPAddr(0),
-            IPAddr(u32::from_ne_bytes(address.octets())),
-            request.as_ptr().cast::<c_void>(),
+            0,
+            u32::from_ne_bytes(address.octets()),
+            request.as_ptr().cast_mut().cast::<c_void>(),
             REQUEST_SIZE,
             RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
@@ -205,7 +206,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         replies,
         error,
         status: reply.reply.Status,
-        from: IpAddr::V4(Ipv4Addr::from(reply.reply.Address.0.to_ne_bytes())),
+        from: IpAddr::V4(Ipv4Addr::from(reply.reply.Address.to_ne_bytes())),
         round_trip: Duration::from_millis(u64::from(reply.reply.RoundTripTime)),
         timeout,
     }
@@ -217,11 +218,11 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
     let mut reply = EchoBuffer::<ICMPV6_ECHO_REPLY_LH>::default();
     let options = hop_limit.map(RequestOptions::limiting);
     let source = SOCKADDR_IN6 {
-        sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
+        sin6_family: as_u16::AF_INET6,
         ..SOCKADDR_IN6::default()
     };
     let mut destination = SOCKADDR_IN6 {
-        sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
+        sin6_family: as_u16::AF_INET6,
         ..SOCKADDR_IN6::default()
     };
     destination.sin6_addr.u.Byte = address.octets();
@@ -236,7 +237,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
             None,
             &raw const source,
             &raw const destination,
-            request.as_ptr().cast::<c_void>(),
+            request.as_ptr().cast_mut().cast::<c_void>(),
             REQUEST_SIZE,
             RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
@@ -268,9 +269,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use sniffer_bindings::{
-        HANDLE, INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, IP_DEST_HOST_UNREACHABLE,
-        IP_DEST_NET_UNREACHABLE, IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE,
-        IP_REQ_TIMED_OUT, IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT,
+        INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
+        IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_REQ_TIMED_OUT, IP_SUCCESS,
+        IP_TTL_EXPIRED_TRANSIT,
     };
 
     use super::{EchoHandle, Heard, WindowsPinger, ipv6_from, opened};
@@ -552,8 +553,8 @@ mod tests {
     #[test]
     fn refuses_a_handle_windows_marks_as_failed() {
         assert_eq!(opened(INVALID_HANDLE_VALUE), None);
-        assert_eq!(opened(HANDLE(ptr::null_mut())), None);
-        let open = HANDLE(ptr::dangling_mut());
+        assert_eq!(opened(ptr::null_mut()), None);
+        let open = ptr::dangling_mut();
         assert_eq!(opened(open), Some(open));
     }
 }

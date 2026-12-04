@@ -68,7 +68,7 @@ fn is_rename_unsupported(error: &io::Error) -> bool {
 fn set_information(
     handle: HANDLE,
     class: FILE_INFO_BY_HANDLE_CLASS,
-    information: *const c_void,
+    information: *mut c_void,
     size: u32,
 ) -> io::Result<()> {
     if unsafe { SetFileInformationByHandle(handle, class, information, size) }.as_bool() {
@@ -88,9 +88,9 @@ pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
     };
     let size = length(size_of::<FILE_DISPOSITION_INFO_EX>())?;
     set_information(
-        HANDLE(entry.as_raw_handle()),
+        entry.as_raw_handle(),
         FileDispositionInfoEx,
-        (&raw const disposition).cast::<c_void>(),
+        (&raw const disposition).cast_mut().cast::<c_void>(),
         size,
     )
 }
@@ -120,9 +120,9 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let name_target = unsafe { &raw mut (*information).FileName }.cast::<u16>();
     unsafe { ptr::copy_nonoverlapping(name.as_ptr(), name_target, name.len()) };
     let renamed = set_information(
-        HANDLE(partial.as_raw_handle()),
+        partial.as_raw_handle(),
         FileRenameInfoEx,
-        information.cast_const().cast::<c_void>(),
+        information.cast::<c_void>(),
         buffer_size,
     );
     drop(old_copy);

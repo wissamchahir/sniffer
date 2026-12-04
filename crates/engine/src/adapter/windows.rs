@@ -4,13 +4,13 @@ mod tests;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use std::{ptr, slice};
 
-use sniffer_bindings::{ADDRESS_FAMILY, GUID, NO_ERROR, NTSTATUS, SOCKADDR_INET, as_u16};
 use sniffer_bindings::{
     FreeMibTable, GetIfTable2, GetIpInterfaceTable, IfOperStatusUp, MIB_IF_ROW2, MIB_IF_TABLE2,
     MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, NDIS_PHYSICAL_MEDIUM, NdisPhysicalMedium802_3,
     NdisPhysicalMediumNative802_11, NdisPhysicalMediumWirelessLan,
 };
-use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, NET_IFINDEX};
+use sniffer_bindings::{GUID, NO_ERROR, NTSTATUS, SOCKADDR_INET, as_u16};
+use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2};
 
 use super::model::{AdapterId, Link, Medium};
 
@@ -22,7 +22,7 @@ struct Table<Row>(*mut Row);
 impl<Row> Drop for Table<Row> {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe { FreeMibTable(self.0.cast_const().cast()) };
+            unsafe { FreeMibTable(self.0.cast()) };
         }
     }
 }
@@ -41,7 +41,7 @@ pub fn internet_address() -> Option<IpAddr> {
     let found = unsafe {
         GetBestRoute2(
             None,
-            NET_IFINDEX(0),
+            0,
             None,
             &raw const destination,
             0,
@@ -62,17 +62,16 @@ pub(super) fn interfaces() -> Vec<Interface> {
         return Vec::new();
     }
     let mut ip_interfaces = Table::<MIB_IPINTERFACE_TABLE>(ptr::null_mut());
-    let forwarding: Vec<u64> = if succeeded(unsafe {
-        GetIpInterfaceTable(ADDRESS_FAMILY(as_u16::AF_INET), &raw mut ip_interfaces.0)
-    }) {
-        ip_rows(&ip_interfaces)
-            .iter()
-            .filter(|row| row.ForwardingEnabled)
-            .map(|row| unsafe { row.InterfaceLuid.Value })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let forwarding: Vec<u64> =
+        if succeeded(unsafe { GetIpInterfaceTable(as_u16::AF_INET, &raw mut ip_interfaces.0) }) {
+            ip_rows(&ip_interfaces)
+                .iter()
+                .filter(|row| row.ForwardingEnabled != 0)
+                .map(|row| unsafe { row.InterfaceLuid.Value })
+                .collect()
+        } else {
+            Vec::new()
+        };
     interface_rows(&interfaces)
         .iter()
         .map(|row| {

@@ -10,7 +10,7 @@ pub(crate) fn checked_in() -> PathBuf {
 pub(crate) fn generate(output: &Path) -> io::Result<()> {
     windows_bindgen::Bindgen::new()
         .filter_file(Path::new(env!("CARGO_MANIFEST_DIR")).join("filters.txt"))
-        .flat()
+        .full()
         .output(output)
         .write();
     let generated = fs::read_to_string(output)?;

@@ -53,8 +53,8 @@ fn notification_sound() -> Result<Option<PathBuf>, Message> {
             Some(&raw mut size),
         )
     };
-    if status.0 != 0_i32 {
-        return Err(Message::Code(status.0));
+    if status != 0_i32 {
+        return Err(Message::Code(status));
     }
     let units = usize::try_from(size)
         .unwrap_or_default()
