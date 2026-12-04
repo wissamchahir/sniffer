@@ -26,6 +26,8 @@ const FORWARD_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Navigate forward Alt+Right"
 };
 
+const PALETTE_FIELD: &str = "Field Search commands, settings, pages, lists and peers";
+
 fn open(app: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     open_on(app, engine_on(TestCapture::opened()))
 }
@@ -706,4 +708,54 @@ fn the_palette_switches_to_comfortable_rows_and_back(app: &mut TestAppContext) {
     );
     run(window, "Set Rows to Compact");
     assert!((row_height(window) - compact).abs() < 0.5);
+}
+
+fn palette_opens(window: &mut VisualTestContext) -> bool {
+    window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
+    window.run_until_parked();
+    let is_open = is_drawn(window, PALETTE_FIELD);
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    is_open
+}
+
+#[gpui::test]
+fn the_palette_opens_after_the_columns_chooser_closes_each_way(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    for close in ["escape", "Columns", "Address of 8.8.8.8: 8.8.8.8"] {
+        click(window, "Columns");
+        click(window, "Move Label left");
+        assert!(is_drawn(window, "Column Address On"), "{close}");
+        if close == "escape" {
+            window.simulate_keystrokes(close);
+            window.run_until_parked();
+        } else {
+            click(window, close);
+        }
+        assert!(!is_drawn(window, "Column Address On"), "{close} closes it");
+        assert!(palette_opens(window), "after {close}");
+    }
+}
+
+#[gpui::test]
+fn the_palette_opens_after_the_filter_popover_closes_each_way(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    for close in ["escape", "Filter", "Address of 8.8.8.8: 8.8.8.8"] {
+        click(window, "Filter");
+        click(window, "Filter IP version");
+        assert!(is_drawn(window, "IP version IPv4 1 Off"), "{close}");
+        if close == "escape" {
+            window.simulate_keystrokes(close);
+            window.run_until_parked();
+        } else {
+            click(window, close);
+        }
+        assert!(
+            !is_drawn(window, "IP version IPv4 1 Off"),
+            "{close} closes it"
+        );
+        assert!(palette_opens(window), "after {close}");
+    }
 }
