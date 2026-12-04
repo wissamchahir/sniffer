@@ -371,6 +371,9 @@ The title bar's status names dropped packets and packets left behind when there 
 
 ### Narrow windows
 
+The window can shrink to 500 by 500 pixels, so it fits the Snap layout zones of the most common screen sizes.
+[Support snap layouts for desktop apps on Windows 11](https://learn.microsoft.com/windows/apps/desktop/modernize/ui/apply-snap-layout-menu) asks for a minimum width of at most 500 effective pixels.
+[ApplicationView.SetPreferredMinSize](https://learn.microsoft.com/uwp/api/windows.ui.viewmanagement.applicationview.setpreferredminsize) gives 500 by 500 as the largest minimum Windows allows, and no Microsoft page gives a Snap height.
 As the window narrows, `fit::Arrangement::within` makes one part at a time give way, and the table never gives way.
 The widths are Microsoft's breakpoints from [Screen sizes and breakpoints](https://learn.microsoft.com/windows/apps/design/layout/screen-sizes-and-breakpoints-for-responsive-design), and the steps follow [NavigationView's adaptive behavior](https://learn.microsoft.com/windows/apps/develop/ui/controls/navigationview#adaptive-behavior):
 

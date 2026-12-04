@@ -89,7 +89,10 @@ fn open(app: &mut App, engine: Engine) -> Result<WindowHandle<Root>> {
         }),
         window_bounds: Some(window_bounds),
         display_id,
-        window_min_size: Some(size(px(1080.0), px(680.0))),
+        window_min_size: Some(size(
+            px(tokens::SMALLEST_WINDOW_WIDTH),
+            px(tokens::SMALLEST_WINDOW_HEIGHT),
+        )),
         ..TitleBar::window_options()
     };
     let handle = app.open_window(options, |window, application| {
