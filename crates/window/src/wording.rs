@@ -1,7 +1,7 @@
 use crate::charts::Metric;
 use crate::choices::{
     Addresses, Animation, Bar, Charts, Details, FontRole, Position, Resize, Rows, Sidebar,
-    SidebarSide, SidebarText, Theme, Toward,
+    SidebarSide, SidebarSize, SidebarText, Theme, Toward,
 };
 use crate::columns::Pin;
 use crate::details::{Evidence, Fact, Section};
@@ -168,7 +168,7 @@ pub(crate) const STRONGER_RULES_DOES: &str = "Draws the lines between panels, ro
 pub(crate) const SIDEBAR_SIDE: &str = "Sidebar position";
 pub(crate) const SIDEBAR_SIDE_DOES: &str = "Sets the side of the window that shows the sidebar.";
 pub(crate) const SIDEBAR_TEXT: &str = "Sidebar text size";
-pub(crate) const SIDEBAR_TEXT_DOES: &str = "Sets the size of the sidebar\u{2019}s text, in points, with its rows and gaps scaling to match.";
+pub(crate) const SIDEBAR_TEXT_DOES: &str = "Sets the size of the sidebar\u{2019}s text in points, or follows the text size in Windows with System, and its rows and gaps scale to match.";
 pub(crate) const WIDER_SCROLLBARS: &str = "Wider scrollbars";
 pub(crate) const WIDER_SCROLLBARS_DOES: &str =
     "Doubles the thickness of the table\u{2019}s scrollbar so it\u{2019}s easier to grab.";
@@ -1243,6 +1243,8 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::SidebarSide => &["left", "right", "flip", "swap", "navigation"],
         Key::SidebarText => &[
             "font size",
+            "system",
+            "windows",
             "bigger",
             "smaller",
             "navigation",
@@ -1491,9 +1493,10 @@ pub(crate) fn sidebar_side(side: SidebarSide) -> &'static str {
 
 pub(crate) fn sidebar_text(text: SidebarText) -> &'static str {
     match text {
-        SidebarText::Small => "13",
-        SidebarText::Medium => "14",
-        SidebarText::Large => "15",
+        SidebarText::System => "System",
+        SidebarText::Picked(SidebarSize::Small) => "13",
+        SidebarText::Picked(SidebarSize::Medium) => "14",
+        SidebarText::Picked(SidebarSize::Large) => "15",
     }
 }
 

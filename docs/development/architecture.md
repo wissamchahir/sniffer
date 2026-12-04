@@ -315,6 +315,9 @@ Windows reads Ctrl+Alt as AltGr on some keyboards, so the Windows key leaves out
 While the title bar is away on the Mac, `set_native_titlebar_visibility` hides the window buttons too.
 Interface also holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the table's scroll thumb from 5 to 10 pixels.
 Interface holds Sidebar position, which puts the sidebar on the left or the right with its edge facing the table, and Sidebar text size, which sets the sidebar's text to 13, 14 or 15 points and scales its rows and gaps to match, rounded to whole pixels.
+Sidebar text size starts at System, which follows the text size in Settings > Accessibility > Text size through `effects::TextScaleWatch`.
+System scales the 13-point default by Windows' factor, as Microsoft Learn's Text scaling page asks custom frameworks to, and draws the nearest of 13, 14 and 15.
+A picked size stays when Windows' text size changes, and Reset goes back to System.
 About shows the version from Cargo and the license of flag-icons, Inter and JetBrains Mono, read from the files beside them in `crates/window/assets/`.
 Privacy lists RDAP, reverse DNS and ping, the only calls that send a peer's address anywhere, with when each runs and what it sends, and RDAP and reverse DNS read On or Off with Look up peers.
 A setting whose `Key::level` is `Level::Advanced`, Show sources and the line target, shows only after its page's Advanced settings link, which stays open until another category opens, and a search names its place as Table > Advanced.

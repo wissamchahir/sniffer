@@ -4,7 +4,9 @@ use crate::sidebar::Group;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
 use gpui::Anchor;
-use sniffer_engine::effects::Motion;
+#[cfg(all(windows, not(test)))]
+use sniffer_engine::effects;
+use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +28,7 @@ const SHIPPED: &str = "shipped";
 const HEX: u32 = 16;
 const ICONS: &str = "icons";
 const SIDEBAR_WIDTH: &str = "sidebar-width";
+const SYSTEM: &str = "system";
 
 pub(crate) trait Choice: Copy + PartialEq + Default + VariantArray + 'static {
     const NAME: &'static str;
@@ -75,7 +78,7 @@ impl Choice for Theme {
 
     fn word(self) -> &'static str {
         match self {
-            Self::System => "system",
+            Self::System => SYSTEM,
             Self::Light => "light",
             Self::Dark => "dark",
         }
@@ -501,14 +504,23 @@ impl Choice for SidebarSide {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
-pub(crate) enum SidebarText {
+pub(crate) enum SidebarSize {
     #[default]
     Small,
     Medium,
     Large,
 }
 
-impl SidebarText {
+impl SidebarSize {
+    fn following(system: TextScale) -> Self {
+        let wanted = system.scaled(u16::from(Self::Small.points()));
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .min_by_key(|size| u16::from(size.points()).abs_diff(wanted))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn points(self) -> u8 {
         match self {
             Self::Small => 13,
@@ -526,14 +538,40 @@ impl SidebarText {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SidebarText {
+    #[default]
+    System,
+    Picked(SidebarSize),
+}
+
+impl SidebarText {
+    pub(crate) fn size(self, system: TextScale) -> SidebarSize {
+        match self {
+            Self::System => SidebarSize::following(system),
+            Self::Picked(size) => size,
+        }
+    }
+}
+
+impl VariantArray for SidebarText {
+    const VARIANTS: &'static [Self] = &[
+        Self::System,
+        Self::Picked(SidebarSize::Small),
+        Self::Picked(SidebarSize::Medium),
+        Self::Picked(SidebarSize::Large),
+    ];
+}
+
 impl Choice for SidebarText {
     const NAME: &'static str = "sidebar-text-size";
 
     fn word(self) -> &'static str {
         match self {
-            Self::Small => "13",
-            Self::Medium => "14",
-            Self::Large => "15",
+            Self::System => SYSTEM,
+            Self::Picked(SidebarSize::Small) => "13",
+            Self::Picked(SidebarSize::Medium) => "14",
+            Self::Picked(SidebarSize::Large) => "15",
         }
     }
 }
@@ -572,7 +610,7 @@ impl SidebarWidth {
         }
     }
 
-    pub(crate) fn pixels(self, text: SidebarText) -> f32 {
+    pub(crate) fn pixels(self, text: SidebarSize) -> f32 {
         match self {
             Self::Icons => text.sized(tokens::SIDEBAR_ICONS_WIDTH),
             Self::Names(width) => f32::from(width),
@@ -1043,6 +1081,19 @@ fn sidebar_pixels(width: f32) -> u16 {
     width
         .clamp(tokens::SIDEBAR_NARROWEST, tokens::SIDEBAR_WIDEST)
         .round() as u16
+}
+
+#[cfg(all(windows, not(test)))]
+pub(crate) fn system_text() -> (TextScale, Option<TextScaleWatch>) {
+    (
+        effects::text_scale().unwrap_or(TextScale::NORMAL),
+        TextScaleWatch::start().ok(),
+    )
+}
+
+#[cfg(any(not(windows), test))]
+pub(crate) fn system_text() -> (TextScale, Option<TextScaleWatch>) {
+    (TextScale::NORMAL, None)
 }
 
 fn colorway_name(appearance: Appearance) -> String {

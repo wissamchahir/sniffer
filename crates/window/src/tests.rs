@@ -150,6 +150,15 @@ pub(crate) fn listed(peer: IpAddr, name: &str) -> Edit {
     }
 }
 
+pub(crate) fn hover(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    window.simulate_mouse_move(middle, None, Modifiers::none());
+    window.run_until_parked();
+}
+
 pub(crate) fn click(window: &mut VisualTestContext, text: &'static str) {
     let middle = window
         .debug_bounds(text)

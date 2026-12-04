@@ -4,8 +4,8 @@ use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
     self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Reopen,
-    Resize, Rules, Sidebar, SidebarSide, SidebarWidth, TextSize, Toward, WheelText, column_saved,
-    section_saved,
+    Resize, Rules, Sidebar, SidebarSide, SidebarSize, SidebarWidth, TextSize, Toward, WheelText,
+    column_saved, section_saved,
 };
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
@@ -51,7 +51,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::devices::Neighbourhood;
-use sniffer_engine::effects::{self, Motion};
+use sniffer_engine::effects::{self, Motion, TextScale, TextScaleWatch};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -133,6 +133,8 @@ pub(crate) struct Shell {
     engine: Engine,
     system: Appearance,
     motion: Motion,
+    text_scale: TextScale,
+    text_watch: Option<TextScaleWatch>,
     installed_fonts: BTreeSet<String>,
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
@@ -248,6 +250,11 @@ impl Shell {
                                 }
                             }
                             opened.show_badge(opened_window);
+                            if let Some(scale) =
+                                opened.text_watch.as_mut().and_then(TextScaleWatch::changed)
+                            {
+                                opened.follow_system_text(scale, shell_context);
+                            }
                             if has_changed || !news.alerts.is_empty() {
                                 shell_context.notify();
                             }
@@ -419,10 +426,13 @@ impl Shell {
         context.observe_self(Self::keep).detach();
         let opening = (choices.first_run == FirstRun::Unseen && engine.notebook().is_ok())
             .then_some(first_run::Step::Welcome);
+        let (text_scale, text_watch) = choices::system_text();
         let mut shell = Self {
             engine,
             system: Appearance::of(window.appearance()),
             motion: effects::motion().unwrap_or(Motion::Animated),
+            text_scale,
+            text_watch,
             installed_fonts: window
                 .text_system()
                 .all_font_names()
@@ -3657,7 +3667,7 @@ impl Shell {
                 SidebarSide::Right => -moved,
             };
             self.choices.sidebar_width =
-                SidebarWidth::dragged_to(from_width.pixels(self.choices.sidebar_text) + toward);
+                SidebarWidth::dragged_to(from_width.pixels(self.sidebar_size()) + toward);
         } else {
             self.let_go_of_sidebar(context);
         }
@@ -3800,7 +3810,7 @@ impl Shell {
         if self.place == Place::Settings {
             tokens::SIDEBAR_WIDTH
         } else if self.has_sidebar() {
-            self.arranged().sidebar.pixels(self.choices.sidebar_text)
+            self.arranged().sidebar.pixels(self.sidebar_size())
         } else {
             tokens::GAP
         }
@@ -4130,6 +4140,15 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn follow_system_text(&mut self, scale: TextScale, context: &mut Context<'_, Self>) {
+        self.text_scale = scale;
+        context.notify();
+    }
+
+    fn sidebar_size(&self) -> SidebarSize {
+        self.choices.sidebar_text.size(self.text_scale)
+    }
+
     fn family(&self, role: FontRole) -> &str {
         self.choices
             .fonts
@@ -4265,7 +4284,7 @@ impl Shell {
         let Some(mut slide) = self.slide(context) else {
             return drawn.into_any_element();
         };
-        let width = self.arranged().sidebar.pixels(self.choices.sidebar_text);
+        let width = self.arranged().sidebar.pixels(self.sidebar_size());
         let Some((at, count)) = self
             .sidebar_opened
             .filter(|(at, _)| at.elapsed() < slide.duration)
@@ -4744,7 +4763,7 @@ impl Render for Shell {
                         can_resize: self.room().is_large(),
                         renaming: self.renaming.as_ref(),
                         side: self.choices.sidebar_side,
-                        text: self.choices.sidebar_text,
+                        text: self.sidebar_size(),
                         scroll: &self.sidebar_scroll,
                         scrollbars: self.choices.scrollbars,
                         slide,
@@ -4763,7 +4782,7 @@ impl Render for Shell {
                         tokens,
                         tokens::sized_icon_side(
                             window.scale_factor(),
-                            self.choices.sidebar_text.factor(),
+                            self.sidebar_size().factor(),
                         ),
                     ),
                     window,

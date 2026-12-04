@@ -1,6 +1,6 @@
 use super::{Command, Keys, Offered, PageNumber, Scope, Step, System, commands, rows_height};
 use crate::choices::{
-    Addresses, Bar, Charts, Details, OwnAddresses, Sidebar, SidebarSide, SidebarText,
+    Addresses, Bar, Charts, Details, OwnAddresses, Sidebar, SidebarSide, SidebarSize, SidebarText,
 };
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
@@ -180,8 +180,8 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
             }),
             Command::Setting(settings::Next {
                 key: settings::Key::SidebarText,
-                name: "Set Sidebar text size to 14".to_owned(),
-                change: settings::Change::SidebarText(SidebarText::Medium),
+                name: "Set Sidebar text size to 13".to_owned(),
+                change: settings::Change::SidebarText(SidebarText::Picked(SidebarSize::Small)),
             })
         ]
     );
@@ -305,7 +305,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
             "Increase text size",
             "Decrease text size",
             "Reset text size",
-            "Set Sidebar text size to 14",
+            "Set Sidebar text size to 13",
             "Turn off Text size by wheel"
         ],
         "groups with an equal best result keep the order they're listed in"

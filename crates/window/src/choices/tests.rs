@@ -1,8 +1,8 @@
 use super::{
     Addresses, Animation, Bar, Charts, Choice as _, Choices, Colorways, Details, Developer,
     FirstRun, FontRole, Fonts, Order, OwnAddresses, Position, Reopen, Resize, Rows, Rules,
-    Scrollbars, Sidebar, SidebarSide, SidebarText, SidebarWidth, SourceLines, TextSize, Theme,
-    Toward, WheelText, Widths, column_saved, hidden_at_first,
+    Scrollbars, Sidebar, SidebarSide, SidebarSize, SidebarText, SidebarWidth, SourceLines,
+    TextSize, Theme, Toward, WheelText, Widths, column_saved, hidden_at_first,
 };
 use crate::details::Section;
 use crate::peers::Column;
@@ -47,7 +47,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
         sidebar: Sidebar::Shown,
         sidebar_width: SidebarWidth::Names(224),
         sidebar_side: SidebarSide::Left,
-        sidebar_text: SidebarText::Small,
+        sidebar_text: SidebarText::System,
         details: Details::Right,
         charts: Charts::Shown,
         sources: SourceLines::Hidden,
@@ -108,7 +108,7 @@ fn reads_each_saved_choice_and_the_default_for_a_missing_or_unknown_one() {
             sidebar: Sidebar::Hidden,
             sidebar_width: SidebarWidth::Icons,
             sidebar_side: SidebarSide::Right,
-            sidebar_text: SidebarText::Large,
+            sidebar_text: SidebarText::Picked(SidebarSize::Large),
             details: Details::Below,
             charts: Charts::Hidden,
             sources: SourceLines::Shown,
@@ -398,7 +398,7 @@ fn a_sidebar_width_keeps_names_down_to_the_narrowest_and_snaps_to_icons_below_ha
     assert_eq!(SidebarWidth::dragged_to(110.0), SidebarWidth::Names(160));
     assert_eq!(SidebarWidth::dragged_to(101.0), SidebarWidth::Icons);
     assert_eq!(SidebarWidth::dragged_to(-20.0), SidebarWidth::Icons);
-    assert_eq!(SidebarWidth::Icons.pixels(SidebarText::Small), 44.0);
+    assert_eq!(SidebarWidth::Icons.pixels(SidebarSize::Small), 44.0);
     assert_eq!(
         Choices::read(&saved(&[("sidebar-width", "90")])).sidebar_width,
         SidebarWidth::Icons

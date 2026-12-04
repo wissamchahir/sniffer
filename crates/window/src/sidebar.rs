@@ -1,7 +1,7 @@
 mod scroll;
 
 use crate::assets::Icon;
-use crate::choices::{Scrollbars, Sidebar, SidebarSide, SidebarText, SidebarWidth};
+use crate::choices::{Scrollbars, Sidebar, SidebarSide, SidebarSize, SidebarWidth};
 use crate::hover::{self, Measure};
 use crate::keymap::Keys;
 use crate::lists::Dragged;
@@ -251,7 +251,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) can_resize: bool,
     pub(crate) renaming: Option<&'shell Renaming>,
     pub(crate) side: SidebarSide,
-    pub(crate) text: SidebarText,
+    pub(crate) text: SidebarSize,
     pub(crate) scroll: &'shell Scroll,
     pub(crate) scrollbars: Scrollbars,
     pub(crate) slide: Option<Slide>,
@@ -404,7 +404,7 @@ pub(crate) fn sidebar(
         })
 }
 
-fn sliding(rows: Vec<AnyElement>, slide: &Slide, is_folded: bool, text: SidebarText) -> AnyElement {
+fn sliding(rows: Vec<AnyElement>, slide: &Slide, is_folded: bool, text: SidebarSize) -> AnyElement {
     let full: f32 = rows.iter().map(|_| text.sized(tokens::ITEM_HEIGHT)).sum();
     let group = slide.folding.group;
     div()
@@ -451,7 +451,7 @@ fn edge(side: SidebarSide, context: &Context<'_, Shell>) -> Stateful<Div> {
 fn heading(
     group: Group,
     (is_folded, is_hovered): (bool, bool),
-    (tokens, icon_side, text): (Tokens, f32, SidebarText),
+    (tokens, icon_side, text): (Tokens, f32, SidebarSize),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     let title = group.name();
@@ -523,7 +523,7 @@ fn lists_anchor(lists_area: &Area) -> impl IntoElement {
 }
 
 fn new_list(
-    (tokens, icon_side, text): (Tokens, f32, SidebarText),
+    (tokens, icon_side, text): (Tokens, f32, SidebarSize),
     context: &Context<'_, Shell>,
 ) -> Stateful<Div> {
     parts::icon_button(wording::NEW_LIST, Icon::Plus, icon_side, tokens)

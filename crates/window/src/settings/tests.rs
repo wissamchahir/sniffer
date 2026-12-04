@@ -5,8 +5,8 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{
-    activate, capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, is_ringed,
-    listed, open_on, refresh, ring_of, save, tab_to,
+    activate, capturing, click, engine, engine_keeping, hearing, hover, is_drawn, is_painted,
+    is_ringed, listed, open_on, refresh, ring_of, save, tab_to,
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
@@ -36,15 +36,6 @@ fn type_into(window: &mut VisualTestContext, field: &'static str, text: &str) {
 
 fn press(window: &mut VisualTestContext, keys: Keys) {
     window.simulate_keystrokes(keys.binding(System::CURRENT));
-    window.run_until_parked();
-}
-
-fn hover(window: &mut VisualTestContext, text: &'static str) {
-    let middle = window
-        .debug_bounds(text)
-        .unwrap_or_else(|| panic!("{text} is drawn"))
-        .center();
-    window.simulate_mouse_move(middle, None, Modifiers::none());
     window.run_until_parked();
 }
 

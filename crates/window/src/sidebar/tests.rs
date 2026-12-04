@@ -3,12 +3,13 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{
-    click, drag_edge, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save,
+    click, drag_edge, engine_keeping, hover, is_drawn, listed, open_on, refresh, right_click, save,
 };
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext, point, px,
 };
+use sniffer_engine::effects::TextScale;
 use sniffer_engine::storage::{Edit, ListName, Mark};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::time::Duration;
@@ -340,6 +341,13 @@ fn height_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
     )
 }
 
+fn follow_text_size(shell: &Entity<Shell>, window: &mut VisualTestContext, percent: u16) {
+    shell.update(window, |view, view_context| {
+        view.follow_system_text(TextScale::of_percent(percent), view_context);
+    });
+    window.run_until_parked();
+}
+
 fn leave_settings(window: &mut VisualTestContext) {
     click(window, "Back");
 }
@@ -381,7 +389,11 @@ fn the_sidebar_text_size_runs_from_13_to_15_and_scales_the_rows(app: &mut TestAp
     assert_eq!(height_of(window, "Joined"), 28.0);
     click(window, "Settings");
     click(window, "Interface");
-    for size in ["Sidebar text size 13", "Sidebar text size 14"] {
+    for size in [
+        "Sidebar text size System",
+        "Sidebar text size 13",
+        "Sidebar text size 14",
+    ] {
         assert!(is_drawn(window, size), "{size} is offered");
     }
     click(window, "Sidebar text size 15");
@@ -390,9 +402,63 @@ fn the_sidebar_text_size_runs_from_13_to_15_and_scales_the_rows(app: &mut TestAp
     window.simulate_keystrokes(Keys::Palette.binding(System::CURRENT));
     window.simulate_input("sidebar text size");
     window.run_until_parked();
-    assert!(is_drawn(window, "Command Set Sidebar text size to 13"));
+    assert!(is_drawn(window, "Command Set Sidebar text size to System"));
     window.simulate_keystrokes("enter");
     window.run_until_parked();
+    assert_eq!(height_of(window, "Joined"), 28.0);
+}
+
+#[gpui::test]
+fn system_sidebar_text_follows_a_changed_windows_text_size(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert_eq!(height_of(window, "Joined"), 28.0);
+    follow_text_size(&shell, window, 108);
+    assert_eq!(height_of(window, "Joined"), 30.0);
+    follow_text_size(&shell, window, 150);
+    assert_eq!(height_of(window, "Joined"), 32.0);
+    follow_text_size(&shell, window, 103);
+    assert_eq!(height_of(window, "Joined"), 28.0);
+}
+
+#[gpui::test]
+fn a_picked_sidebar_text_size_stays_when_windows_text_size_changes(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Interface");
+    click(window, "Sidebar text size 14");
+    leave_settings(window);
+    assert_eq!(height_of(window, "Joined"), 30.0);
+    follow_text_size(&shell, window, 225);
+    assert_eq!(height_of(window, "Joined"), 30.0);
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (reopened_shell, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    follow_text_size(&reopened_shell, reopened, 100);
+    assert_eq!(height_of(reopened, "Joined"), 30.0);
+}
+
+#[gpui::test]
+fn reset_puts_the_sidebar_text_size_back_to_following_windows(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    follow_text_size(&shell, window, 150);
+    click(window, "Settings");
+    click(window, "Interface");
+    hover(window, "Setting Sidebar text size");
+    assert!(
+        !is_drawn(window, "Reset Sidebar text size"),
+        "System is the first choice"
+    );
+    click(window, "Sidebar text size 13");
+    leave_settings(window);
+    assert_eq!(height_of(window, "Joined"), 28.0);
+    click(window, "Settings");
+    hover(window, "Setting Sidebar text size");
+    click(window, "Reset Sidebar text size");
+    leave_settings(window);
+    assert_eq!(height_of(window, "Joined"), 32.0);
+    follow_text_size(&shell, window, 100);
     assert_eq!(height_of(window, "Joined"), 28.0);
 }
 
