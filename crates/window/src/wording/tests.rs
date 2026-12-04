@@ -2,10 +2,12 @@ use super::{
     address, arp_warning, hide_anyway, hostname, import_failure, notice, notice_refused,
     rule_target, status_hint, unhidden,
 };
-use crate::choices::Addresses;
+use crate::choices::{Addresses, Developer, FontRole};
+use crate::keymap::{Keys, Listed, Source};
 use crate::menu::Hiding;
 use crate::peers::Status;
-use sniffer_engine::alerts::{Alert, AlertKind};
+use crate::settings::{Facts, Key, entries};
+use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::HideError;
@@ -20,8 +22,15 @@ use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
+use strum::VariantArray as _;
 
 const FONT_FAMILIES: [&str; 1] = ["JetBrains Mono"];
+
+const SETTING_VERBS: [&str; 21] = [
+    "Adds", "Asks", "Captures", "Changes", "Counts", "Covers", "Doubles", "Draws", "Has", "Marks",
+    "Notifies", "Opens", "Places", "Plays", "Returns", "Saves", "Sends", "Sets", "Shows", "Stays",
+    "Uses",
+];
 
 #[test]
 fn every_sentence_the_window_shows_comes_from_wording() {
@@ -364,5 +373,84 @@ fn the_hide_question_names_how_many_selected_addresses_are_game_servers() {
             &HideError::Unsaved(Problem::Stopped)
         ),
         "Sniffer didn't hide the 3 selected addresses. Sniffer's storage stopped, so your notebook is closed."
+    );
+}
+
+fn every_settings_state() -> Vec<Facts> {
+    let plain = Facts::default();
+    let mut every_on = Facts::default();
+    every_on.choices.addresses = Addresses::Hidden;
+    every_on.choices.developer = Developer::On;
+    every_on.alerts = AlertKind::VARIANTS
+        .iter()
+        .fold(AlertSettings::default(), |alerts, &kind| {
+            alerts.with(kind, true)
+        });
+    every_on.is_motion_reduced = true;
+    every_on
+        .choices
+        .fonts
+        .set(FontRole::Interface, Some("No Such Font".to_owned()));
+    every_on.missing_fonts = vec![FontRole::Interface];
+    every_on.shortcuts = [
+        (Source::Default, vec![]),
+        (Source::Changed, vec!["Navigate back".to_owned()]),
+        (Source::Removed, vec![]),
+    ]
+    .into_iter()
+    .map(|(source, sharing)| Listed {
+        keys: Keys::Palette,
+        name: "Command palette".to_owned(),
+        written: None,
+        finding: String::new(),
+        source,
+        sharing,
+    })
+    .collect();
+    vec![plain, every_on]
+}
+
+#[test]
+fn every_setting_says_what_it_does_in_one_sentence_that_starts_with_a_verb() {
+    let broken: Vec<String> = every_settings_state()
+        .iter()
+        .flat_map(entries)
+        .filter(|entry| {
+            !matches!(
+                entry.key,
+                Key::Npcap | Key::Access | Key::Version | Key::Rule(_) | Key::Credit(_)
+            )
+        })
+        .filter(|entry| {
+            let text = entry.text.as_str();
+            let first = text.split(' ').next().unwrap_or_default();
+            let is_one_sentence = text
+                .strip_suffix('.')
+                .is_some_and(|sentence| !sentence.contains(". "))
+                && text.matches(['!', '?', ';']).count() == 0;
+            !(is_one_sentence && SETTING_VERBS.contains(&first))
+        })
+        .map(|entry| format!("{}: \"{}\"", entry.name, entry.text))
+        .collect();
+    assert!(
+        broken.is_empty(),
+        "{} settings break the one-sentence rule:\n{}",
+        broken.len(),
+        broken.join("\n")
+    );
+}
+
+#[test]
+fn a_shared_shortcut_says_both_facts_in_one_sentence() {
+    assert_eq!(
+        super::shortcut_does(
+            Source::Changed,
+            &["Navigate back".to_owned(), "Find".to_owned()]
+        ),
+        "Uses the key you set, and shares it with Navigate back, Find."
+    );
+    assert_eq!(
+        super::shortcut_does(Source::Default, &[]),
+        "Uses its default key."
     );
 }

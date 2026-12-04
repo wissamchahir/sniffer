@@ -236,7 +236,7 @@ fn a_recorded_key_takes_over_a_command_stays_after_a_restart_and_warns_of_a_shar
     assert!(is_drawn(window, PALETTE_CHANGED));
     assert!(is_drawn(
         window,
-        "Uses the key you set. Shares its key with Navigate back."
+        "Uses the key you set, and shares it with Navigate back."
     ));
     window.simulate_keystrokes("escape");
     window.run_until_parked();

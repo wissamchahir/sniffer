@@ -134,7 +134,7 @@ fn settings_open_on_general_and_go_back_to_the_peers(app: &mut TestAppContext) {
     assert!(is_drawn(window, "Title Appearance"));
     assert!(is_drawn(
         window,
-        "Sets a light or dark theme. System matches the system\u{2019}s theme."
+        "Sets a light or dark theme, or follows the system\u{2019}s theme with System."
     ));
     assert!(is_drawn(window, "Light colorway Ultramarine"));
     assert!(is_drawn(window, "Dark colorway Ultramarine"));
@@ -563,7 +563,7 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
     click(window, "Interface");
     assert!(is_drawn(
         window,
-        "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in."
+        "Sets how the sidebar slides open, and Off also stops notices from sliding in."
     ));
     click(window, "Animation Off");
     assert!(is_reduced(window));
@@ -582,7 +582,7 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
     assert!(is_reduced(window));
     assert!(is_drawn(
         window,
-        "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects."
+        "Stays off while Animation effects is off in Windows Settings > Accessibility > Visual effects."
     ));
     assert!(is_drawn(window, "Animation Off"));
     assert!(!is_drawn(window, "Animation Snappy"));
@@ -621,7 +621,7 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
     click(window, "Appearance");
     assert!(is_drawn(
         window,
-        "Sets the font of the window\u{2019}s text. Inter ships with Sniffer."
+        "Sets the font of the window\u{2019}s text."
     ));
     click(window, "Interface font");
     assert!(is_drawn(window, "Row Inter"));
@@ -671,7 +671,7 @@ fn a_font_comes_from_the_installed_fonts_and_a_missing_one_falls_back_with_a_not
     let (last_shell, last) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
     assert!(is_drawn(
         last,
-        "No Such Font isn\u{2019}t installed, so the window uses JetBrains Mono until it is."
+        "Uses JetBrains Mono until No Such Font is installed."
     ));
     assert_eq!(
         families(last),
@@ -711,7 +711,7 @@ fn the_title_bar_shows_always_on_hover_or_only_when_revealed_and_stays(app: &mut
     click(window, "Interface");
     assert!(is_drawn(
         window,
-        "Sets when the title bar shows. Show on hover floats it in when the pointer reaches the top of the window. Hidden shows it only for Reveal title bar."
+        "Sets when the title bar shows, and Hidden shows it only for Reveal title bar."
     ));
     click(window, "Title bar Show on hover");
     leave_top(window);
@@ -798,17 +798,17 @@ fn privacy_lists_each_lookup_that_sends_a_peer_address_with_when_it_runs(app: &m
     assert!(is_drawn(window, "RDAP On"));
     assert!(is_drawn(
         window,
-        "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address over HTTPS to the registry that IANA lists for it."
+        "Sends each new public peer\u{2019}s address once over HTTPS to the registry that IANA lists for it, while Look up peers is on."
     ));
     assert!(is_drawn(window, "Reverse DNS On"));
     assert!(is_drawn(
         window,
-        "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address to the DNS server that Windows uses."
+        "Sends each new public peer\u{2019}s address once to the DNS server that Windows uses, while Look up peers is on."
     ));
     assert!(is_drawn(window, "Ping When asked"));
     assert!(is_drawn(
         window,
-        "Runs only when you run sniffer ping or sniffer traceroute. It sends ICMP echoes to the address you give."
+        "Sends ICMP echoes to the address you give, only when you run sniffer ping or sniffer traceroute."
     ));
     click(window, "General");
     click(window, "Look up peers On");
@@ -863,7 +863,7 @@ fn risky_settings_show_only_while_developer_mode_is_on(app: &mut TestAppContext)
     assert!(is_drawn(window, "Setting Port mirroring"));
     assert!(is_drawn(
         window,
-        "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts. It shows while Developer mode is on."
+        "Captures the devices that a network switch mirrors to the adapter once the next capture starts, and shows only while Developer mode is on."
     ));
     click(window, "Port mirroring Off");
     assert!(is_drawn(window, "Port mirroring On"));

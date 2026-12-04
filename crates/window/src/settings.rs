@@ -803,11 +803,7 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
         )
     }));
     all.extend(facts.shortcuts.iter().map(|listed| {
-        let text = [wording::source(listed.source).to_owned()]
-            .into_iter()
-            .chain((!listed.sharing.is_empty()).then(|| wording::sharing(&listed.sharing)))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = wording::shortcut_does(listed.source, &listed.sharing);
         entry(
             Key::Shortcut(listed.keys),
             &listed.name,

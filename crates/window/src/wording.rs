@@ -148,8 +148,9 @@ pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
 pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
-pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open. Snappy is quick, and Natural eases in. Off also stops notices from sliding in.";
-pub(crate) const ANIMATION_REDUCED: &str = "Animation is off because Animation effects is off in Windows Settings > Accessibility > Visual effects.";
+pub(crate) const ANIMATION_DOES: &str =
+    "Sets how the sidebar slides open, and Off also stops notices from sliding in.";
+pub(crate) const ANIMATION_REDUCED: &str = "Stays off while Animation effects is off in Windows Settings > Accessibility > Visual effects.";
 pub(crate) const POSITION: &str = "Notice position";
 pub(crate) const POSITION_DOES: &str = "Places notices at the top or bottom of the window, on the left, in the center or on the right.";
 pub(crate) const VOLUME: &str = "Sound volume";
@@ -157,7 +158,8 @@ pub(crate) const VOLUME_DOES: &str =
     "Sets how loud alert sounds play, up to the level of your Windows notification sound.";
 
 pub(crate) const TITLE_BAR: &str = "Title bar";
-pub(crate) const TITLE_BAR_DOES: &str = "Sets when the title bar shows. Show on hover floats it in when the pointer reaches the top of the window. Hidden shows it only for Reveal title bar.";
+pub(crate) const TITLE_BAR_DOES: &str =
+    "Sets when the title bar shows, and Hidden shows it only for Reveal title bar.";
 pub(crate) const REVEAL_TITLE_BAR: &str = "Reveal title bar";
 pub(crate) const MENU_REVEAL_TITLE_BAR: &str = "Reveal Title Bar";
 pub(crate) const TITLE_BAR_STRIP: &str = "Title bar strip";
@@ -173,7 +175,7 @@ pub(crate) const WIDER_SCROLLBARS_DOES: &str =
 pub(crate) const VERSION: &str = "Version";
 pub(crate) const THEME: &str = "Theme";
 pub(crate) const THEME_DOES: &str =
-    "Sets a light or dark theme. System matches the system\u{2019}s theme.";
+    "Sets a light or dark theme, or follows the system\u{2019}s theme with System.";
 pub(crate) const SIDEBAR: &str = "Sidebar";
 pub(crate) const SIDEBAR_DOES: &str = "Shows the sessions, saved lists and pages beside the table.";
 pub(crate) const HIDE_SIDEBAR: &str = "Hide sidebar";
@@ -194,9 +196,9 @@ pub(crate) const RESET_LAYOUT_DOES: &str =
 pub(crate) const SHOW_SOURCES: &str = "Show sources";
 pub(crate) const SHOW_SOURCES_DOES: &str = "Shows where each value in the details came from.";
 pub(crate) const HIDE_ADDRESSES: &str = "Hide addresses";
-pub(crate) const HIDE_ADDRESSES_DOES: &str = "Covers every peer address and hostname on screen and in exported tables, such as while you share your screen. Copy address still copies the real address.";
+pub(crate) const HIDE_ADDRESSES_DOES: &str = "Covers every peer address and hostname on screen and in exported tables, while Copy address still copies the real address.";
 pub(crate) const HIDE_OWN_ADDRESSES: &str = "Hide my own addresses too";
-pub(crate) const HIDE_OWN_ADDRESSES_DOES: &str = "Also covers the addresses of your adapters and devices on the Devices page and in the adapter picker.";
+pub(crate) const HIDE_OWN_ADDRESSES_DOES: &str = "Covers the addresses of your adapters and devices too, on the Devices page and in the adapter picker.";
 const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
 const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
@@ -210,18 +212,18 @@ pub(crate) const WHEEL_TEXT_DOES: &str = if cfg!(target_os = "macos") {
     "Changes the text size of the tables when you scroll with Ctrl held."
 };
 pub(crate) const LOOK_UP_PEERS: &str = "Look up peers";
-pub(crate) const LOOK_UP_PEERS_DOES: &str = "Asks RDAP and reverse DNS about each public address. A change applies the next time Sniffer starts.";
+pub(crate) const LOOK_UP_PEERS_DOES: &str = "Asks RDAP and reverse DNS about each public address, and a change applies the next time Sniffer starts.";
 pub(crate) const MIRRORING: &str = "Port mirroring";
-pub(crate) const MIRRORING_DOES: &str = "Captures the devices that a network switch mirrors to the adapter. A change applies when the next capture starts. It shows while Developer mode is on.";
+pub(crate) const MIRRORING_DOES: &str = "Captures the devices that a network switch mirrors to the adapter once the next capture starts, and shows only while Developer mode is on.";
 pub(crate) const DEVELOPER_MODE: &str = "Developer mode";
 pub(crate) const DEVELOPER_MODE_DOES: &str =
     "Shows the settings that can break a capture, such as Port mirroring.";
 pub(crate) const LINE_TARGET: &str = "Line target";
-pub(crate) const LINE_TARGET_DOES: &str = "Sets the address that Sniffer pings to measure your line. A change applies the next time Sniffer starts.";
+pub(crate) const LINE_TARGET_DOES: &str = "Sets the address that Sniffer pings to measure your line, and a change applies the next time Sniffer starts.";
 pub(crate) const IMPORT_DOES: &str =
-    "Adds the labels, notes and lists in a file to yours. Importing never removes an entry.";
+    "Adds the labels, notes and lists in a file to yours without removing an entry.";
 pub(crate) const EXPORT_TITLE: &str = "Export saved people";
-pub(crate) const EXPORT_DOES: &str = "Saves your labels, notes and lists, with their addresses, to a JSON file. Hide rules, alerts and settings aren\u{2019}t included.";
+pub(crate) const EXPORT_DOES: &str = "Saves your labels, notes and lists with their addresses to a JSON file, without hide rules, alerts or settings.";
 pub(crate) const DELETE_RULE: &str = "Delete";
 
 pub(crate) const DEVICE: &str = "Device";
@@ -1157,13 +1159,13 @@ pub(crate) fn lookup(lookup: Lookup) -> &'static str {
 pub(crate) fn lookup_does(lookup: Lookup) -> &'static str {
     match lookup {
         Lookup::Rdap => {
-            "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address over HTTPS to the registry that IANA lists for it."
+            "Sends each new public peer\u{2019}s address once over HTTPS to the registry that IANA lists for it, while Look up peers is on."
         }
         Lookup::ReverseDns => {
-            "Runs once for each new public peer while Look up peers is on. It sends the peer\u{2019}s address to the DNS server that Windows uses."
+            "Sends each new public peer\u{2019}s address once to the DNS server that Windows uses, while Look up peers is on."
         }
         Lookup::Ping => {
-            "Runs only when you run sniffer ping or sniffer traceroute. It sends ICMP echoes to the address you give."
+            "Sends ICMP echoes to the address you give, only when you run sniffer ping or sniffer traceroute."
         }
     }
 }
@@ -1195,8 +1197,22 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
-        Key::Font(FontRole::Interface) => &["typeface", "family", "text", "ui font", "inter"],
-        Key::Font(FontRole::Figures) => &["typeface", "monospace", "mono", "numbers", "jetbrains"],
+        Key::Font(FontRole::Interface) => &[
+            "typeface",
+            "family",
+            "text",
+            "ui font",
+            "inter",
+            "ships with sniffer",
+        ],
+        Key::Font(FontRole::Figures) => &[
+            "typeface",
+            "monospace",
+            "mono",
+            "numbers",
+            "jetbrains",
+            "ships with sniffer",
+        ],
         Key::Animation => &[
             "motion",
             "transitions",
@@ -1213,6 +1229,7 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto-hide",
             "reveal",
             "distraction free",
+            "pointer",
         ],
         Key::Rules => &[
             "contrast",
@@ -1254,7 +1271,15 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         Key::WheelText => &["zoom", "scroll", "font size", "magnify", "pinch"],
         Key::Columns => &["fields", "reorder", "width", "show columns", "hide columns"],
         Key::Sources => &["provenance", "origin", "attribution", "where from"],
-        Key::Addresses => &["ip", "mask", "blur", "privacy", "streaming", "screen share"],
+        Key::Addresses => &[
+            "ip",
+            "mask",
+            "blur",
+            "privacy",
+            "streaming",
+            "screen share",
+            "share your screen",
+        ],
         Key::OwnAddresses => &["local", "lan", "my ip", "this pc", "console", "adapter"],
         Key::Place(PlaceColumn::City) => &["location", "geolocation", "town", "db-ip"],
         Key::Place(PlaceColumn::Region) => &["location", "state", "province", "db-ip"],
@@ -1389,17 +1414,15 @@ pub(crate) fn font(role: FontRole) -> &'static str {
 
 pub(crate) fn font_does(role: FontRole) -> &'static str {
     match role {
-        FontRole::Interface => {
-            "Sets the font of the window\u{2019}s text. Inter ships with Sniffer."
-        }
+        FontRole::Interface => "Sets the font of the window\u{2019}s text.",
         FontRole::Figures => {
-            "Sets the font of addresses, counts and other figures. JetBrains Mono ships with Sniffer, and monospaced fonts come first."
+            "Sets the font of addresses, counts and other figures, with monospaced fonts listed first."
         }
     }
 }
 
 pub(crate) fn font_missing(family: &str, shipped: &str) -> String {
-    format!("{family} isn\u{2019}t installed, so the window uses {shipped} until it is.")
+    format!("Uses {shipped} until {family} is installed.")
 }
 
 pub(crate) fn choose_setting(name: &str) -> String {
@@ -1519,13 +1542,13 @@ pub(crate) fn place_column(column: PlaceColumn) -> &'static str {
 pub(crate) fn place_column_does(column: PlaceColumn) -> &'static str {
     match column {
         PlaceColumn::City => {
-            "Shows each peer\u{2019}s city. Sniffer downloads DB-IP City Lite the next time it starts."
+            "Shows each peer\u{2019}s city from DB-IP City Lite, which Sniffer downloads the next time it starts."
         }
         PlaceColumn::Region => {
-            "Shows each peer\u{2019}s region where its city is unknown. Sniffer downloads DB-IP City Lite the next time it starts."
+            "Shows each peer\u{2019}s region where its city is unknown, from DB-IP City Lite, which Sniffer downloads the next time it starts."
         }
         PlaceColumn::Zone => {
-            "Shows each peer\u{2019}s time zone in sniffer watch. Sniffer downloads DB-IP City Lite the next time it starts."
+            "Shows each peer\u{2019}s time zone in sniffer watch from DB-IP City Lite, which Sniffer downloads the next time it starts."
         }
     }
 }
@@ -1565,7 +1588,7 @@ pub(crate) fn delivery_does(kind: AlertKind, delivery: Delivery) -> String {
             alert_place(kind)
         ),
         Delivery::System => format!(
-            "Sends a Windows notification while Sniffer is in the background. Selecting the notification opens {}.",
+            "Sends a Windows notification while Sniffer is in the background, and selecting it opens {}.",
             alert_target(kind)
         ),
         Delivery::Badge => {
@@ -2006,8 +2029,16 @@ pub(crate) fn source(source: Source) -> &'static str {
     }
 }
 
-pub(crate) fn sharing(names: &[String]) -> String {
-    format!("Shares its key with {}.", names.join(", "))
+pub(crate) fn shortcut_does(source: Source, sharing: &[String]) -> String {
+    let uses = self::source(source);
+    if sharing.is_empty() {
+        return uses.to_owned();
+    }
+    format!(
+        "{}, and shares it with {}.",
+        uses.trim_end_matches('.'),
+        sharing.join(", ")
+    )
 }
 
 pub(crate) fn changing_shortcut(name: &str) -> String {
