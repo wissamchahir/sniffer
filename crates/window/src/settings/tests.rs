@@ -563,7 +563,7 @@ fn animation_slides_the_sidebar_open_unless_off_or_the_system_reduces_motion(
     click(window, "Interface");
     assert!(is_drawn(
         window,
-        "Sets how the sidebar slides open, and Off also stops notices from sliding in."
+        "Sets how the sidebar slides open and its groups fold, and Off also stops notices from sliding in."
     ));
     click(window, "Animation Off");
     assert!(is_reduced(window));

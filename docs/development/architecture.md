@@ -28,6 +28,7 @@ The sidebar counts the peers in each Session view and the people in each Saved v
 Selecting a group heading folds or opens its rows, and the heading shows its Collapse or Expand button, and New list on Saved, only while the pointer is on it.
 The sidebar shows a scrollbar only while its rows overflow, and the thumb takes the width of the Wider scrollbars setting.
 An edge of the sidebar fades over one row's height while rows are hidden past it, and a row the window opens scrolls into view one row clear of the fade.
+Folding or opening a group slides its rows over the length the Animation setting gives, so rows at the bottom of a scrolled sidebar move down smoothly, and with Animation Off they change at once.
 Dragging the sidebar's edge sets its width between 160 and 400 pixels, and below halfway to the 44-pixel icon width the sidebar shows every row as its icon alone, without headings.
 `choices::SidebarWidth` holds `Icons` or `Names` with whole pixels, so no width between the two can be stored.
 A row whose name is cut off, and every row while the sidebar shows icons, shows the full name in a tooltip.

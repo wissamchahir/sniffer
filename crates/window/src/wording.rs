@@ -149,8 +149,7 @@ pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
 pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
-pub(crate) const ANIMATION_DOES: &str =
-    "Sets how the sidebar slides open, and Off also stops notices from sliding in.";
+pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open and its groups fold, and Off also stops notices from sliding in.";
 pub(crate) const ANIMATION_REDUCED: &str = "Stays off while Animation effects is off in Windows Settings > Accessibility > Visual effects.";
 pub(crate) const POSITION: &str = "Notice position";
 pub(crate) const POSITION_DOES: &str = "Places notices at the top or bottom of the window, on the left, in the center or on the right.";

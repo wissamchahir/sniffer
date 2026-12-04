@@ -15,9 +15,9 @@ use crate::shell::{Area, Shell};
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, canvas, div, prelude::*,
-    px,
+    Animation, AnimationExt as _, AnyElement, ClickEvent, Context, Div, ElementId, Entity,
+    FontWeight, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful,
+    Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 pub(crate) use scroll::Scroll;
@@ -231,6 +231,17 @@ impl Group {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Folding {
+    pub(crate) group: Group,
+    pub(crate) count: u64,
+}
+
+pub(crate) struct Slide {
+    pub(crate) folding: Folding,
+    pub(crate) animation: Animation,
+}
+
 pub(crate) struct Shown<'shell> {
     pub(crate) chosen: &'shell Place,
     pub(crate) lists_area: &'shell Area,
@@ -243,6 +254,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) text: SidebarText,
     pub(crate) scroll: &'shell Scroll,
     pub(crate) scrollbars: Scrollbars,
+    pub(crate) slide: Option<Slide>,
 }
 
 pub(crate) fn sidebar(
@@ -351,7 +363,17 @@ pub(crate) fn sidebar(
             .flex_none()
             .when(group != Group::Session, |later| later.mt(px(tokens::GAP)))
             .child(drawn)
-            .when(!is_folded, |open| open.children(rows))
+            .map(|column| {
+                match shown
+                    .slide
+                    .as_ref()
+                    .filter(|slide| slide.folding.group == group)
+                {
+                    Some(slide) => column.child(sliding(rows, slide, is_folded, shown.text)),
+                    None if is_folded => column,
+                    None => column.children(rows),
+                }
+            })
     });
     div()
         .flex()
@@ -380,6 +402,27 @@ pub(crate) fn sidebar(
         .when(shown.can_resize, |resizable| {
             resizable.child(edge(shown.side, context))
         })
+}
+
+fn sliding(rows: Vec<AnyElement>, slide: &Slide, is_folded: bool, text: SidebarText) -> AnyElement {
+    let full: f32 = rows.iter().map(|_| text.sized(tokens::ITEM_HEIGHT)).sum();
+    let group = slide.folding.group;
+    div()
+        .debug_selector(|| format!("sliding {}", group.word()))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .overflow_hidden()
+        .children(rows)
+        .with_animation(
+            ElementId::NamedInteger(group.word().into(), slide.folding.count),
+            slide.animation.clone(),
+            move |column, progress| {
+                let open = if is_folded { 1.0 - progress } else { progress };
+                column.h(px(full * open))
+            },
+        )
+        .into_any_element()
 }
 
 fn edge(side: SidebarSide, context: &Context<'_, Shell>) -> Stateful<Div> {

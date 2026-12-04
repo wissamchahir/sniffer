@@ -67,11 +67,13 @@ fn a_heading_shows_its_buttons_on_hover_and_its_fold_stays_after_a_restart(
     assert!(is_drawn(window, "Collapse Session"));
     assert!(!is_drawn(window, "New list"), "only Saved offers New list");
     click(window, "Collapse Session");
+    settle_slide(window);
     assert!(!is_drawn(window, "Joined"));
     assert!(is_drawn(window, "Expand Session"));
     point_at(window, "Browse");
     assert!(!is_drawn(window, "Expand Session"));
     click(window, "Browse");
+    settle_slide(window);
     assert!(!is_drawn(window, "History"));
     assert!(is_drawn(window, "Settings"), "Settings stays pinned below");
     point_at(window, "Saved");
@@ -87,6 +89,11 @@ fn a_heading_shows_its_buttons_on_hover_and_its_fold_stays_after_a_restart(
     assert!(is_drawn(reopened, "All saved"));
     click(reopened, "Session");
     assert!(is_drawn(reopened, "Joined"));
+}
+
+fn settle_slide(window: &VisualTestContext) {
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
 }
 
 fn width_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
@@ -443,6 +450,18 @@ fn next_frame(window: &mut VisualTestContext) {
     window.run_until_parked();
 }
 
+fn drag_thumb(window: &mut VisualTestContext, by: f32) {
+    let thumb = window
+        .debug_bounds("Scroll the sidebar")
+        .expect("the thumb is drawn")
+        .center();
+    let lower = point(thumb.x, px(f32::from(thumb.y) + by));
+    window.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(lower, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(lower, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+}
+
 fn top_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
     f32::from(
         window
@@ -460,15 +479,7 @@ fn the_sidebar_shows_a_scrollbar_only_when_its_rows_overflow(app: &mut TestAppCo
     make_lists(&shell, window, 40);
     assert!(is_drawn(window, "Scroll the sidebar"));
     let joined = top_of(window, "Joined");
-    let thumb = window
-        .debug_bounds("Scroll the sidebar")
-        .expect("the thumb is drawn")
-        .center();
-    let lower = point(thumb.x, px(f32::from(thumb.y) + 100.0));
-    window.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
-    window.simulate_mouse_move(lower, MouseButton::Left, Modifiers::none());
-    window.simulate_mouse_up(lower, MouseButton::Left, Modifiers::none());
-    window.run_until_parked();
+    drag_thumb(window, 100.0);
     assert!(
         top_of(window, "Joined") < joined,
         "dragging the thumb scrolls the rows"
@@ -530,4 +541,54 @@ fn a_row_the_sidebar_scrolls_to_stops_a_row_clear_of_the_faded_edge(app: &mut Te
         before,
         "a row already clear stays put"
     );
+}
+
+fn choose_animation(window: &mut VisualTestContext, choice: &'static str) {
+    click(window, "Settings");
+    click(window, "Interface");
+    click(window, choice);
+    leave_settings(window);
+}
+
+#[gpui::test]
+fn folding_a_group_near_the_bottom_slides_its_rows_away_unless_animation_is_off(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    make_lists(&shell, window, 40);
+    for (choice, is_sliding) in [
+        ("Animation Snappy", true),
+        ("Animation Natural", true),
+        ("Animation Off", false),
+    ] {
+        choose_animation(window, choice);
+        choose(&shell, window, "List 40");
+        drag_thumb(window, 40.0);
+        let area_bottom = top_of(window, "Settings");
+        assert_eq!(
+            bottom_of(window, "Devices"),
+            area_bottom,
+            "scrolled to the end"
+        );
+        let last_list = top_of(window, "List 40");
+        click(window, "Browse");
+        assert_eq!(is_drawn(window, "sliding browse"), is_sliding, "{choice}");
+        assert_eq!(is_drawn(window, "History"), is_sliding, "{choice}");
+        settle_slide(window);
+        next_frame(window);
+        assert!(!is_drawn(window, "sliding browse"), "{choice}");
+        assert!(!is_drawn(window, "History"), "{choice}");
+        assert_eq!(
+            bottom_of(window, "Browse") + 4.0,
+            area_bottom,
+            "{choice} keeps the rows at the bottom"
+        );
+        assert_eq!(top_of(window, "List 40"), last_list + 56.0, "{choice}");
+        click(window, "Browse");
+        assert_eq!(is_drawn(window, "sliding browse"), is_sliding, "{choice}");
+        settle_slide(window);
+        assert!(!is_drawn(window, "sliding browse"), "{choice}");
+        assert!(is_drawn(window, "History"), "{choice}");
+    }
 }

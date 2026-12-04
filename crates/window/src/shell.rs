@@ -137,6 +137,7 @@ pub(crate) struct Shell {
     sidebar_opened: Option<(Instant, u64)>,
     sidebar_drag: Option<(f32, SidebarWidth)>,
     sidebar_scroll: sidebar::Scroll,
+    sidebar_folding: Option<sidebar::Folding>,
     pull: Option<Pull>,
     place: Place,
     before_settings: Place,
@@ -429,6 +430,7 @@ impl Shell {
             sidebar_opened: None,
             sidebar_drag: None,
             sidebar_scroll: sidebar::Scroll::new(),
+            sidebar_folding: None,
             pull: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
@@ -2446,6 +2448,29 @@ impl Shell {
         if let Some(value) = choices::group_saved(group, is_folded) {
             self.submit(Edit::from(value), context);
         }
+        if let Some(slide) = self.slide(context) {
+            let count = self
+                .sidebar_folding
+                .map_or(0, |folding| folding.count.wrapping_add(1));
+            self.sidebar_folding = Some(sidebar::Folding { group, count });
+            context
+                .spawn(async move |shell, application| {
+                    application
+                        .background_executor()
+                        .timer(slide.duration)
+                        .await;
+                    let _ended = shell.update(application, |opened, shell_context| {
+                        if opened
+                            .sidebar_folding
+                            .is_some_and(|folding| folding.count == count)
+                        {
+                            opened.sidebar_folding = None;
+                            shell_context.notify();
+                        }
+                    });
+                })
+                .detach();
+        }
         context.notify();
     }
 
@@ -4182,20 +4207,28 @@ impl Shell {
         self.choices.animation.under(self.motion)
     }
 
-    fn opening(&self, drawn: Div, context: &Context<'_, Self>) -> AnyElement {
+    fn slide(&self, context: &App) -> Option<gpui::Animation> {
         let motion = context.theme().motion_tokens();
         let (duration, easing) = match self.animation() {
             Animation::Snappy => (motion.duration_fast, motion.easing_enter.clone()),
             Animation::Natural => (motion.duration_slow, motion.easing_move.clone()),
-            Animation::Off => return drawn.into_any_element(),
+            Animation::Off => return None,
+        };
+        Some(gpui::Animation::new(duration).with_easing(move |progress| easing.sample(progress)))
+    }
+
+    fn opening(&self, drawn: Div, context: &Context<'_, Self>) -> AnyElement {
+        let Some(mut slide) = self.slide(context) else {
+            return drawn.into_any_element();
         };
         let width = self.arranged().sidebar.pixels(self.choices.sidebar_text);
         let Some((at, count)) = self
             .sidebar_opened
-            .filter(|(at, _)| at.elapsed() < duration)
+            .filter(|(at, _)| at.elapsed() < slide.duration)
         else {
             return drawn.into_any_element();
         };
+        slide.duration = slide.duration.saturating_sub(at.elapsed());
         div()
             .debug_selector(|| "sidebar-opening".to_owned())
             .flex_none()
@@ -4204,8 +4237,7 @@ impl Shell {
             .child(drawn)
             .with_animation(
                 ElementId::NamedInteger("sidebar-opening".into(), count),
-                gpui::Animation::new(duration.saturating_sub(at.elapsed()))
-                    .with_easing(move |progress| easing.sample(progress)),
+                slide,
                 move |panel, progress| panel.w(px(width * progress)),
             )
             .into_any_element()
@@ -4639,6 +4671,10 @@ impl Render for Shell {
                         .children(details),
                 )
             });
+        let slide = self
+            .sidebar_folding
+            .zip(self.slide(context))
+            .map(|(folding, animation)| sidebar::Slide { folding, animation });
         let sidebar = if !self.has_sidebar() {
             None
         } else if is_settings {
@@ -4667,6 +4703,7 @@ impl Render for Shell {
                         text: self.choices.sidebar_text,
                         scroll: &self.sidebar_scroll,
                         scrollbars: self.choices.scrollbars,
+                        slide,
                     },
                     (
                         self.engine.notebook().ok(),
