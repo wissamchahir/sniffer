@@ -231,6 +231,7 @@ While a peer is selected, every entry of its row menu is a command with the entr
 While a list is on screen, Delete list deletes it, and asks first in the Delete question when people are on it.
 It also offers the opposite of each layout choice and of Hide addresses, such as Hide sidebar while the sidebar shows.
 Every other setting is a command from `settings::commands`: a switch reads Turn on or Turn off with its name and flips, a choice reads Set with its name and the next value and steps to it, and Reset layout resets.
+Each hide rule is a switch there too, and turning one on goes through the same Game server network question as Hide this address.
 Every word typed must be in a command's name, or in the synonyms of a setting's command, and Enter runs the chosen command.
 While something is typed, `palette::Fit` ranks each match as exact, the start of the name, the start of a word in it, inside it, or spread over several of its texts.
 The commands, settings, pages and lists form groups, and each group comes in the order of its best match, so the highlighted first row is the best match.
@@ -238,6 +239,7 @@ Once something is typed, the palette also lists the peers whose address, label o
 That group ranks by its best match like the others, and comes last when the matches tie.
 These are the session's peers and the saved people who aren't in it, from `Shell::people`.
 A peer row shows the label, or the address when there's none, with the address below a label, covered while Hide addresses is on.
+A peer row also shows its country's flag before the label, for the saved people who aren't in the session too, and shows nothing there when the country has no flag.
 Its right side shows where the peer is: Here now, Joined, Left, No direct link, Service or relay, or Not here.
 Enter on a peer row selects the peer on the page you are on when that page holds the peer.
 Otherwise it selects the peer on the first session page that holds it, or on All saved when the peer isn't in the session.
