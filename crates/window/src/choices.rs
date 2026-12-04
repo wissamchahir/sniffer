@@ -181,17 +181,33 @@ impl TextSize {
             .iter()
             .find(|(name, _)| name.text() == TEXT_SIZE)
             .and_then(|(_, value)| value.text().parse::<u8>().ok())
-            .map_or_else(Self::default, Self::clamped)
+            .map_or_else(Self::default, |size| Self::within(i64::from(size)))
     }
 
-    fn clamped(size: u8) -> Self {
-        Self(size.clamp(tokens::SMALLEST_TABLE_TEXT, tokens::LARGEST_TABLE_TEXT))
+    pub(crate) fn typed(text: &str) -> Option<Self> {
+        text.trim().parse::<i64>().ok().map(Self::within)
+    }
+
+    pub(crate) fn stepped(self, steps: i64) -> Self {
+        Self::within(i64::from(self.0).saturating_add(steps))
+    }
+
+    fn within(size: i64) -> Self {
+        let bounded = size.clamp(
+            i64::from(tokens::SMALLEST_TABLE_TEXT),
+            i64::from(tokens::LARGEST_TABLE_TEXT),
+        );
+        u8::try_from(bounded).map_or_else(|_| Self::default(), Self)
+    }
+
+    pub(crate) fn number(self) -> u8 {
+        self.0
     }
 
     pub(crate) fn after(self, resize: Resize) -> Self {
         match resize {
-            Resize::Increase => Self::clamped(self.0.saturating_add(1)),
-            Resize::Decrease => Self::clamped(self.0.saturating_sub(1)),
+            Resize::Increase => self.stepped(1),
+            Resize::Decrease => self.stepped(-1),
             Resize::Reset => Self::default(),
         }
     }

@@ -201,6 +201,8 @@ const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u
 const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
+pub(crate) const TEXT_SIZE: &str = "Text size";
+pub(crate) const TEXT_SIZE_DOES: &str = "Sets the size of the text in the tables.";
 pub(crate) const WHEEL_TEXT: &str = "Text size by wheel";
 pub(crate) const WHEEL_TEXT_DOES: &str = if cfg!(target_os = "macos") {
     "Changes the text size of the tables when you scroll with Command held."
@@ -1047,6 +1049,14 @@ pub(crate) fn turn(name: &str, is_on: bool) -> String {
     }
 }
 
+pub(crate) fn increase(name: &str) -> String {
+    format!("Increase {name}")
+}
+
+pub(crate) fn decrease(name: &str) -> String {
+    format!("Decrease {name}")
+}
+
 pub(crate) fn set_to(name: &str, value: &str) -> String {
     format!("Set {name} to {value}")
 }
@@ -1230,6 +1240,14 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
         ],
         Key::ResetLayout => &["restore", "defaults", "default layout"],
         Key::Rows => &["density", "compact", "comfortable", "row height", "spacing"],
+        Key::TextSize => &[
+            "font size",
+            "zoom",
+            "bigger",
+            "smaller",
+            "scale",
+            "accessibility",
+        ],
         Key::WheelText => &["zoom", "scroll", "font size", "magnify", "pinch"],
         Key::Columns => &["fields", "reorder", "width", "show columns", "hide columns"],
         Key::Sources => &["provenance", "origin", "attribution", "where from"],

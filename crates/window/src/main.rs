@@ -21,6 +21,7 @@ mod keymap;
 mod lists;
 mod menu;
 mod notices;
+mod number;
 mod pages;
 mod palette;
 mod panel;

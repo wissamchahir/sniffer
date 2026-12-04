@@ -342,6 +342,22 @@ fn the_text_size_reads_back_within_10_to_29_and_steps_by_one() {
 }
 
 #[test]
+fn a_typed_text_size_is_clamped_to_10_to_29_and_a_step_stops_at_either_end() {
+    let typed = |text: &str| TextSize::typed(text).map(TextSize::number);
+    assert_eq!(typed(" 17 "), Some(17));
+    assert_eq!(typed("99"), Some(29));
+    assert_eq!(typed("300"), Some(29));
+    assert_eq!(typed("-4"), Some(10));
+    assert_eq!(typed("1"), Some(10));
+    assert_eq!(typed("large"), None);
+    assert_eq!(typed(""), None);
+    assert_eq!(TextSize::default().stepped(3).number(), 16);
+    assert_eq!(TextSize::default().stepped(-2).number(), 11);
+    assert_eq!(TextSize::default().stepped(100).number(), 29);
+    assert_eq!(TextSize::default().stepped(i64::MIN).number(), 10);
+}
+
+#[test]
 fn nudging_swaps_a_column_with_its_neighbour_and_stops_at_either_end() {
     let mut order = Order::default();
     let first = order.columns().to_vec();

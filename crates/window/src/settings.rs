@@ -6,6 +6,7 @@ use crate::choices::{
 };
 use crate::empty::{self, Empty};
 use crate::keymap::{Choice, Keys, Listed, RECORDING_CONTEXT, Source};
+use crate::number::{self, Number, Steps};
 use crate::palette::Command;
 use crate::parts;
 use crate::shell::Shell;
@@ -143,6 +144,7 @@ pub(crate) enum Key {
     Reopen,
     ResetLayout,
     Rows,
+    TextSize,
     WheelText,
     Columns,
     Sources,
@@ -190,6 +192,7 @@ impl Key {
             | Self::Reopen
             | Self::ResetLayout
             | Self::Rows
+            | Self::TextSize
             | Self::WheelText
             | Self::Columns
             | Self::Addresses
@@ -230,9 +233,12 @@ impl Key {
             Self::Sidebar | Self::Details | Self::Charts | Self::Reopen | Self::ResetLayout => {
                 Category::Layout
             }
-            Self::Rows | Self::WheelText | Self::Columns | Self::Sources | Self::Place(_) => {
-                Category::Table
-            }
+            Self::Rows
+            | Self::TextSize
+            | Self::WheelText
+            | Self::Columns
+            | Self::Sources
+            | Self::Place(_) => Category::Table,
             Self::Npcap | Self::Access | Self::LineTarget => Category::Capture,
             Self::Position | Self::Alert(_) | Self::Delivery(..) | Self::Volume => {
                 Category::Notifications
@@ -325,6 +331,7 @@ pub(crate) enum Change {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     Segments(Vec<(SharedString, bool, Change)>),
+    Number(Number, Steps),
     Themes(Colorways, Vec<(Theme, bool)>),
     Swatches(Appearance, Vec<(Accent, bool)>),
     Position(Position),
@@ -367,8 +374,10 @@ pub(crate) struct Shown<'shell> {
     pub(crate) query: &'shell str,
     pub(crate) facts: &'shell Facts,
     pub(crate) line_target: &'shell Entity<InputState>,
+    pub(crate) text_size: &'shell Entity<InputState>,
     pub(crate) recorder: &'shell FocusHandle,
     pub(crate) icon_side: f32,
+    pub(crate) small_icon_side: f32,
 }
 
 pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
@@ -647,6 +656,18 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             segments(&rows),
         ),
         entry(
+            Key::TextSize,
+            wording::TEXT_SIZE,
+            wording::TEXT_SIZE_DOES,
+            Control::Number(
+                Number::TextSize,
+                Steps {
+                    larger: step(choices.text, 1),
+                    smaller: step(choices.text, -1),
+                },
+            ),
+        ),
+        entry(
             Key::WheelText,
             wording::WHEEL_TEXT,
             wording::WHEEL_TEXT_DOES,
@@ -870,6 +891,7 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                     (entry.name.to_string(), Change::ResetLayout)
                 }
                 Control::Button(..)
+                | Control::Number(..)
                 | Control::LineTarget
                 | Control::Rule(_)
                 | Control::Value(_)
@@ -883,6 +905,11 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
             })
         })
         .collect()
+}
+
+fn step(text: TextSize, steps: i64) -> Option<Change> {
+    let stepped = text.stepped(steps);
+    (stepped != text).then_some(Change::TextSize(stepped))
 }
 
 fn following<Item, Chosen>(choices: &[Item], is_chosen: Chosen) -> Option<Item>
@@ -930,6 +957,7 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::Charts => differs(choices.charts != first.charts, Change::Charts(first.charts)),
         Key::Reopen => differs(choices.reopen != first.reopen, Change::Reopen(first.reopen)),
         Key::Rows => differs(choices.rows != first.rows, Change::Rows(first.rows)),
+        Key::TextSize => differs(choices.text != first.text, Change::TextSize(first.text)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
         Key::Font(role) => differs(choices.fonts.of(role).is_some(), Change::Font(role, None)),
         Key::Animation => differs(
@@ -1405,6 +1433,18 @@ fn control(
                     }),
             )
             .into_any_element(),
+        Control::Number(number, steps) => number::field(
+            &number::Shown {
+                number: *number,
+                name: &name,
+                typed: match number {
+                    Number::TextSize => shown.text_size,
+                },
+                steps,
+            },
+            (tokens, shown.small_icon_side),
+            context,
+        ),
         Control::Themes(colorways, themes) => div()
             .flex()
             .flex_none()

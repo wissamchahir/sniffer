@@ -243,6 +243,10 @@ Increase, Decrease and Reset text size, on Command or Ctrl with =, - and 0, size
 10 pixels is the smallest macOS text style, and 29 is 225 percent of the 13-pixel default, the largest text size Windows offers.
 Command or Ctrl with the wheel over a table does the same, a notch or a trackpad's travel of one line height a step, unless Text size by wheel in Settings > Table is off.
 The text size is a window choice that stays after a restart, and a column width you dragged stays as it is.
+Settings > Table holds Text size, the first number field, drawn by `crates/window/src/number.rs` so later number settings reuse it.
+The field takes a typed number on Return or when it loses focus, Up and Down, its two arrows, and a drag up or down of one line height a step, the same step as the wheel.
+A typed number outside 10 to 29 becomes the nearest bound, anything that isn't a number puts the current size back, and the arrow at a bound does nothing.
+The field, the keys and the wheel all change the same `text-size` choice, so they always show the same size.
 Navigate back and Navigate forward, on Option and Command with [ and ] or Alt with Left and Right, step through the pages, lists, selected peers and filters you looked at, in `crates/window/src/trail.rs`.
 The window keeps the last 50 places each way, the session history Chrome keeps, and the palette offers each only while there is a place to go.
 The shortcuts are the prototype's: Command or Ctrl with Shift and P for the palette, with comma for Settings, with F for Find, with Shift and F for Filter, with E to start or stop, with Shift and E to pause or resume, with C to copy the address, with Shift and a period to dismiss the newest notice, and with a slash to show or hide the sidebar, as in Rex.

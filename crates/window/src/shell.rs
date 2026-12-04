@@ -4,7 +4,7 @@ use crate::bar::{self, Reveal};
 use crate::charts::{self, Areas, Hover, Metric, Sources};
 use crate::choices::{
     self, Animation, Bar, Charts, Choice as _, Choices, Details, FirstRun, FontRole, Reopen,
-    Resize, Rules, Sidebar, SidebarSide, SidebarWidth, Toward, WheelText, column_saved,
+    Resize, Rules, Sidebar, SidebarSide, SidebarWidth, TextSize, Toward, WheelText, column_saved,
     section_saved,
 };
 use crate::columns::{self, Pin};
@@ -17,6 +17,7 @@ use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Listing, Menu, Room, Stop};
 use crate::notices::{self, Opens, Reach, Unseen};
+use crate::number::{Number, Pull};
 use crate::pages::{self, History, Remembered};
 use crate::palette::{
     self, Command, Item, Offered, One, Palette, Prompt, Scope, Step, System, Text,
@@ -136,11 +137,13 @@ pub(crate) struct Shell {
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
     sidebar_drag: Option<(f32, SidebarWidth)>,
+    pull: Option<Pull>,
     place: Place,
     before_settings: Place,
     spot: Spot,
     settings_search: Entity<InputState>,
     line_target: Entity<InputState>,
+    text_size: Entity<InputState>,
     command_search: Entity<InputState>,
     command_scroll: ScrollHandle,
     menu_scroll: ScrollHandle,
@@ -392,6 +395,20 @@ impl Shell {
             )
             .detach();
         let choices = Choices::read(&saved);
+        let text_size = context.new(|input| {
+            InputState::new(window, input).default_value(choices.text.number().to_string())
+        });
+        context
+            .subscribe_in(
+                &text_size,
+                window,
+                |shell, _, event: &InputEvent, event_window, shell_context| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        shell.save_text_size(event_window, shell_context);
+                    }
+                },
+            )
+            .detach();
         keymap::bind(context, Keymap::read(&saved));
         let kept = Resume::read(&saved, engine.lists(), &choices.hidden);
         context.observe_self(Self::keep).detach();
@@ -410,6 +427,7 @@ impl Shell {
             choices,
             sidebar_opened: None,
             sidebar_drag: None,
+            pull: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
             spot: Spot {
@@ -418,6 +436,7 @@ impl Shell {
             },
             settings_search,
             line_target,
+            text_size,
             command_search,
             command_scroll: ScrollHandle::new(),
             menu_scroll: ScrollHandle::new(),
@@ -1927,6 +1946,7 @@ impl Shell {
             }
             Change::TextSize(text) => {
                 self.choices.text = text;
+                self.show_text_size(window, context);
                 text.saved()
             }
             Change::Wheel(wheel) => {
@@ -2096,6 +2116,54 @@ impl Shell {
             self.message = Some(wording::unhidden(target, self.choices.addresses, &error).into());
         }
         context.notify();
+    }
+
+    fn save_text_size(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let typed = self.text_size.read(context).value().to_string();
+        match TextSize::typed(&typed) {
+            Some(text) if text != self.choices.text => {
+                self.change_setting(Change::TextSize(text), window, context);
+            }
+            Some(_) | None => self.show_text_size(window, context),
+        }
+    }
+
+    fn show_text_size(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let shown = self.choices.text.number().to_string();
+        self.text_size.update(context, |input, input_context| {
+            if input.value() != shown.as_str() {
+                input.set_value(shown, window, input_context);
+            }
+        });
+    }
+
+    pub(crate) fn grab_number(&mut self, number: Number, y: f32, context: &mut Context<'_, Self>) {
+        self.pull = Some(Pull::from(number, y));
+        context.notify();
+    }
+
+    fn pull_number(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(mut pull) = self.pull else {
+            return false;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.pull = None;
+            return true;
+        }
+        let steps = pull.steps_to(f32::from(event.position.y), f32::from(window.line_height()));
+        self.pull = Some(pull);
+        let change = match pull.number {
+            Number::TextSize => Change::TextSize(self.choices.text.stepped(steps)),
+        };
+        if steps != 0 {
+            self.change_setting(change, window, context);
+        }
+        true
     }
 
     fn save_line_target(&mut self, context: &mut Context<'_, Self>) {
@@ -3461,10 +3529,10 @@ impl Shell {
     pub(crate) fn drag_table(
         &mut self,
         event: &MouseMoveEvent,
-        window: &Window,
+        window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        if self.drag_sidebar(event, context) {
+        if self.pull_number(event, window, context) || self.drag_sidebar(event, context) {
             return;
         }
         let layout = self.layout(window);
@@ -3482,6 +3550,7 @@ impl Shell {
     }
 
     fn end_drag(&mut self, context: &mut Context<'_, Self>) {
+        self.pull = None;
         self.let_go_of_sidebar(context);
         let ended = self.pins.drag.take();
         self.finish_drag(ended, context);
@@ -4403,8 +4472,10 @@ impl Render for Shell {
             query: &query,
             facts: &facts,
             line_target: &self.line_target,
+            text_size: &self.text_size,
             recorder: &self.recorder,
             icon_side,
+            small_icon_side: tokens::small_icon_side(window.scale_factor()),
         };
         let main_panel = div()
             .flex()
