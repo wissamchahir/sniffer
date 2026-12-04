@@ -126,7 +126,7 @@ impl Scroll {
             |_, (), _, _| {},
         )
         .absolute()
-        .size_full()
+        .inset(px(-tokens::RULE_WIDTH))
     }
 
     pub(crate) fn let_go(&mut self) -> bool {

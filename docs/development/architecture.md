@@ -284,7 +284,7 @@ Outside a text field and with no layer open, Tab and Shift and Tab move the keyb
 While first run shows, the focus stays inside first run's page and wraps at its ends.
 The keyboard focus draws one mark, a border in the text color from `Tokens::focus_ring`.
 A control without a border of its own keeps a clear one at rest through `parts::ringed`, so the mark moves nothing.
-A chosen segment, category or switch keeps its fill, and a chosen theme, accent or device keeps its accent border, so the focus mark never looks like a choice.
+A chosen segment, category, sidebar row or switch keeps its fill, and a chosen theme, accent or device keeps its accent border, so the focus mark never looks like a choice.
 Return or Space acts on the focused control, as GPUI clicks a focused element, and first run's Return and Space go on to the next page only when no control has the focus.
 A typed letter or digit moves the focus to the next entry whose name starts with it and wraps at the end, as the [Menu and Menubar Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) of the ARIA Authoring Practices Guide describes.
 Opening a menu takes the keyboard from a text field, and closing it gives the keyboard back to the field or the table that had it.

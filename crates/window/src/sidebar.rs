@@ -611,137 +611,144 @@ fn item(
     };
     let refusal = renamed.and_then(|renaming| renaming.refusal.clone());
     let is_renamed = renamed.is_some();
-    let row = div()
-        .id(ElementId::NamedInteger("place".into(), order))
-        .debug_selector(|| selector)
-        .role(Role::Button)
-        .aria_label(name.clone())
-        .aria_selected(is_chosen)
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(size.sized(tokens::GAP)))
-        .h(px(size.sized(tokens::ITEM_HEIGHT)))
-        .mx(px(size.sized(tokens::GAP)))
-        .px(px(size.sized(tokens::GAP)))
-        .cursor_pointer()
-        .when(is_chosen, |chosen_item| chosen_item.bg(tokens.selected))
-        .when(!is_chosen, |other| {
-            other.hover(move |style| style.bg(tokens.hover))
-        })
-        .focus_visible(move |style| style.bg(tokens.selected))
-        .when(is_icons, |icon_only| icon_only.px_0().justify_center())
-        .when(is_chosen && place != Place::Settings, |anchored| {
-            anchored.child(shown.scroll.anchor(size.sized(tokens::ITEM_HEIGHT)))
-        })
-        .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
-        .when(!is_icons, |named| match renamed {
-            Some(renaming) => named.child(
-                div()
-                    .debug_selector(|| format!("Field {}", wording::LIST_NAME))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        Input::new(&renaming.field)
-                            .aria_label(wording::LIST_NAME)
-                            .appearance(false),
-                    ),
-            ),
-            None => named.child(div().flex_1().min_w_0().truncate().child(name.clone())),
-        })
-        .when(held.is_muted && !is_icons, |item| {
-            let muted_selector = format!("Muted {name}");
-            item.child(
-                Icon::BellOff
-                    .draw(tokens.faint, icon_side)
-                    .debug_selector(|| muted_selector),
-            )
-        })
-        .when(held.is_unseen, |item| {
-            let unseen_selector = format!("Unseen {name}");
-            item.child(
-                div()
-                    .debug_selector(|| unseen_selector)
-                    .flex_none()
-                    .when(is_icons, |corner| corner.absolute().top_0().right_0())
-                    .size(px(tokens::UNSEEN_MARK))
-                    .bg(tokens.accent),
-            )
-        })
-        .when(is_cut, |cut| {
-            cut.tooltip(hover::full_text(name.to_string()))
-        })
-        .children(counted.map(|(text, count_selector)| {
+    let row = parts::ringed(
+        div()
+            .id(ElementId::NamedInteger("place".into(), order))
+            .debug_selector(|| selector)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .aria_selected(is_chosen)
+            .tab_index(0),
+        tokens,
+    )
+    .flex()
+    .flex_none()
+    .items_center()
+    .gap(px(size.sized(tokens::GAP)))
+    .h(px(size.sized(tokens::ITEM_HEIGHT)))
+    .mx(px(size.sized(tokens::GAP)))
+    .px(px(size.sized(tokens::GAP)))
+    .cursor_pointer()
+    .when(is_chosen, |chosen_item| chosen_item.bg(tokens.selected))
+    .when(!is_chosen, |other| {
+        other.hover(move |style| style.bg(tokens.hover))
+    })
+    .when(is_icons, |icon_only| icon_only.px_0().justify_center())
+    .when(is_chosen && place != Place::Settings, |anchored| {
+        anchored.child(shown.scroll.anchor(size.sized(tokens::ITEM_HEIGHT)))
+    })
+    .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
+    .when(!is_icons, |named| match renamed {
+        Some(renaming) => named.child(
             div()
-                .debug_selector(|| count_selector)
+                .debug_selector(|| format!("Field {}", wording::LIST_NAME))
+                .flex_1()
+                .min_w_0()
+                .child(
+                    Input::new(&renaming.field)
+                        .aria_label(wording::LIST_NAME)
+                        .appearance(false),
+                ),
+        ),
+        None => named.child(div().flex_1().min_w_0().truncate().child(name.clone())),
+    })
+    .when(held.is_muted && !is_icons, |item| {
+        let muted_selector = format!("Muted {name}");
+        item.child(
+            Icon::BellOff
+                .draw(tokens.faint, icon_side)
+                .debug_selector(|| muted_selector),
+        )
+    })
+    .when(held.is_unseen, |item| {
+        let unseen_selector = format!("Unseen {name}");
+        item.child(
+            div()
+                .debug_selector(|| unseen_selector)
                 .flex_none()
-                .text_color(tokens.faint)
-                .font_family(tokens.mono)
-                .text_size(px(size.sized(tokens::COUNT_SIZE)))
-                .child(text)
-        }))
-        .on_mouse_down(MouseButton::Right, {
-            let pointed = place.clone();
-            let arranged = list.clone();
-            context.listener(
-                move |shell, event: &MouseDownEvent, menu_window, shell_context| match &arranged {
-                    Some(pointed_list) => {
-                        shell.open_arrange(
-                            pointed_list.clone(),
-                            event.position,
-                            menu_window,
-                            shell_context,
-                        );
-                    }
-                    None => {
-                        shell.open_place_menu(
-                            pointed.clone(),
-                            event.position,
-                            menu_window,
-                            shell_context,
-                        );
-                    }
-                },
-            )
-        })
-        .when_some(list.filter(|_| !is_renamed), |item, target| {
-            let onto = target.clone();
-            let lifted = MovedList(target.clone());
-            item.drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
-                .drag_over::<MovedList>(move |style, _, _, _| style.bg(tokens.selected))
-                .on_drop(
-                    context.listener(move |shell, dragged: &Dragged, _, shell_context| {
-                        shell.drop_on_list(target.clone(), dragged, shell_context);
-                    }),
-                )
-                .on_drop(
-                    context.listener(move |shell, moved: &MovedList, _, shell_context| {
-                        shell.move_list_onto(moved.list(), &onto, shell_context);
-                    }),
-                )
-                .on_drag(lifted, move |moved: &MovedList, _, _, application| {
-                    application.new(|_| Moving {
-                        name: SharedString::from(moved.list().text().to_owned()),
-                        tokens,
-                    })
+                .when(is_icons, |corner| {
+                    corner
+                        .absolute()
+                        .top(px(-tokens::RULE_WIDTH))
+                        .right(px(-tokens::RULE_WIDTH))
                 })
-        })
-        .when(!is_renamed, |item| {
-            item.on_click(context.listener(
-                move |shell, event: &ClickEvent, click_window, shell_context| match (
-                    &place,
-                    event.click_count(),
-                ) {
-                    (Place::List(text), 2) => {
-                        if let Ok(renamed_list) = ListName::parse(text) {
-                            shell.rename_in_place(renamed_list, click_window, shell_context);
-                        }
+                .size(px(tokens::UNSEEN_MARK))
+                .bg(tokens.accent),
+        )
+    })
+    .when(is_cut, |cut| {
+        cut.tooltip(hover::full_text(name.to_string()))
+    })
+    .children(counted.map(|(text, count_selector)| {
+        div()
+            .debug_selector(|| count_selector)
+            .flex_none()
+            .text_color(tokens.faint)
+            .font_family(tokens.mono)
+            .text_size(px(size.sized(tokens::COUNT_SIZE)))
+            .child(text)
+    }))
+    .on_mouse_down(MouseButton::Right, {
+        let pointed = place.clone();
+        let arranged = list.clone();
+        context.listener(
+            move |shell, event: &MouseDownEvent, menu_window, shell_context| match &arranged {
+                Some(pointed_list) => {
+                    shell.open_arrange(
+                        pointed_list.clone(),
+                        event.position,
+                        menu_window,
+                        shell_context,
+                    );
+                }
+                None => {
+                    shell.open_place_menu(
+                        pointed.clone(),
+                        event.position,
+                        menu_window,
+                        shell_context,
+                    );
+                }
+            },
+        )
+    })
+    .when_some(list.filter(|_| !is_renamed), |item, target| {
+        let onto = target.clone();
+        let lifted = MovedList(target.clone());
+        item.drag_over::<Dragged>(move |style, _, _, _| style.bg(tokens.selected))
+            .drag_over::<MovedList>(move |style, _, _, _| style.bg(tokens.selected))
+            .on_drop(
+                context.listener(move |shell, dragged: &Dragged, _, shell_context| {
+                    shell.drop_on_list(target.clone(), dragged, shell_context);
+                }),
+            )
+            .on_drop(
+                context.listener(move |shell, moved: &MovedList, _, shell_context| {
+                    shell.move_list_onto(moved.list(), &onto, shell_context);
+                }),
+            )
+            .on_drag(lifted, move |moved: &MovedList, _, _, application| {
+                application.new(|_| Moving {
+                    name: SharedString::from(moved.list().text().to_owned()),
+                    tokens,
+                })
+            })
+    })
+    .when(!is_renamed, |item| {
+        item.on_click(context.listener(
+            move |shell, event: &ClickEvent, click_window, shell_context| match (
+                &place,
+                event.click_count(),
+            ) {
+                (Place::List(text), 2) => {
+                    if let Ok(renamed_list) = ListName::parse(text) {
+                        shell.rename_in_place(renamed_list, click_window, shell_context);
                     }
-                    _ => shell.choose(place.clone(), shell_context),
-                },
-            ))
-        });
+                }
+                _ => shell.choose(place.clone(), shell_context),
+            },
+        ))
+    });
     match refusal {
         Some(text) => {
             let refused = format!("Refused {text}");
