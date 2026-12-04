@@ -2081,17 +2081,11 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
 }
 
 #[test]
-fn peer_names_the_built_in_country_of_two_players_with_no_city_file() {
+fn peer_names_the_built_in_country_of_two_home_lines_with_no_city_file() {
     let scratch = Scratch::new();
     for (peer, line) in [
-        (
-            "165.120.0.1",
-            "Country: GB, from DB-IP dbip-country-lite, ",
-        ),
-        (
-            "90.94.0.1",
-            "Country: ES, from DB-IP dbip-country-lite, ",
-        ),
+        ("165.120.0.1", "Country: GB, from DB-IP dbip-country-lite, "),
+        ("90.94.0.1", "Country: ES, from DB-IP dbip-country-lite, "),
     ] {
         let printed = run(&scratch, &["peer", "--peer", peer]);
         assert_eq!(printed.code, 0, "{}", printed.errors);

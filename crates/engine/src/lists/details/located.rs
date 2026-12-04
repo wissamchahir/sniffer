@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_built_in_country_right_for_two_players_the_old_file_got_wrong() {
+    fn reads_the_built_in_country_right_in_the_two_home_line_ranges_the_old_file_got_wrong() {
         let lists = Lists::default();
         let built_in = Source::list(catalogue_entry("dbip-country-lite"), built_at());
         for (address, code) in [("165.120.0.1", "GB"), ("90.94.0.1", "ES")] {
