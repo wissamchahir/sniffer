@@ -15,7 +15,9 @@ impl Hasher for WindowsHasher {
             BCryptHash(
                 BCRYPT_SHA256_ALG_HANDLE,
                 None,
-                bytes,
+                0,
+                bytes.as_ptr().cast_mut(),
+                u32::try_from(bytes.len()).unwrap_or(u32::MAX),
                 digest.as_mut_ptr(),
                 DIGEST_LENGTH,
             )

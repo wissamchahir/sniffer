@@ -53,7 +53,7 @@ impl Icu {
     fn load(name: PCWSTR) -> Option<Self> {
         let module =
             unsafe { LoadLibraryExW(name, None, LOAD_LIBRARY_SEARCH_SYSTEM32.cast_unsigned()) };
-        (!module.0.is_null()).then_some(())?;
+        (!module.is_null()).then_some(())?;
         let resolved = unsafe { Self::resolve(module) };
         if resolved.is_none() {
             let _ignored = unsafe { FreeLibrary(module) };

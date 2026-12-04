@@ -48,7 +48,7 @@ struct Attributes(*mut WLAN_CONNECTION_ATTRIBUTES);
 
 impl Drop for Attributes {
     fn drop(&mut self) {
-        unsafe { WlanFreeMemory(self.0.cast_const().cast()) };
+        unsafe { WlanFreeMemory(self.0.cast()) };
     }
 }
 
@@ -115,7 +115,7 @@ fn signal_of_failure(status: u32) -> Signal {
 
 fn quality_of(interface: &GUID) -> Signal {
     let mut negotiated = 0;
-    let mut handle = HANDLE::default();
+    let mut handle = ptr::null_mut();
     let opened = unsafe {
         WlanOpenHandle(
             WLAN_CLIENT_VERSION,
@@ -147,7 +147,7 @@ fn quality_of(interface: &GUID) -> Signal {
     let attributes = Attributes(data.cast());
     match unsafe { attributes.0.as_ref() } {
         Some(connection) => Signal::Percent(percent_of(
-            connection.wlanAssociationAttributes.wlanSignalQuality.0,
+            connection.wlanAssociationAttributes.wlanSignalQuality,
         )),
         None => Signal::Absent,
     }

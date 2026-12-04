@@ -69,7 +69,7 @@ pub(crate) fn sample(
                 process,
             )
         };
-        if opened.0.is_null() {
+        if opened.is_null() {
             continue;
         }
         let handle = Owned(opened);

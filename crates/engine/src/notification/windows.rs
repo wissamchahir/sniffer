@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use sniffer_bindings::PWSTR;
 use sniffer_bindings::as_u16;
-use sniffer_bindings::{ADDRESS_FAMILY, NL_NETWORK_CONNECTIVITY_HINT, NO_ERROR, NTSTATUS};
 use sniffer_bindings::{
     CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
     NotifyNetworkConnectivityHintChange, NotifyUnicastIpAddressChange,
@@ -23,6 +22,7 @@ use sniffer_bindings::{
     DnsQueryRawResultFree,
 };
 use sniffer_bindings::{DNS_REQUEST_PENDING, HANDLE};
+use sniffer_bindings::{NL_NETWORK_CONNECTIVITY_HINT, NO_ERROR, NTSTATUS};
 
 use crate::lock::Recovered as _;
 use crate::service::{Cause, cause_of};
@@ -46,7 +46,7 @@ impl<Callback: Send + Sync + 'static> CallbackRegistration<Callback> {
         register: impl FnOnce(*const Callback, &mut HANDLE) -> NTSTATUS,
     ) -> Option<Self> {
         let callback_pointer = Box::into_raw(Box::new(callback));
-        let mut handle = HANDLE::default();
+        let mut handle = ptr::null_mut();
         if register(callback_pointer.cast_const(), &mut handle).0 != NO_ERROR {
             drop(unsafe { Box::from_raw(callback_pointer) });
             return None;
@@ -121,10 +121,10 @@ impl AddressChanges {
         let registration =
             CallbackRegistration::start(callback, |registered_callback, handle| unsafe {
                 NotifyUnicastIpAddressChange(
-                    ADDRESS_FAMILY(as_u16::AF_INET),
+                    as_u16::AF_INET,
                     Some(address_changed),
-                    Some(registered_callback.cast()),
-                    true,
+                    Some(registered_callback.cast_mut().cast()),
+                    u8::from(true),
                     handle,
                 )
             })?;
@@ -157,8 +157,8 @@ impl ConnectivityChanges {
             CallbackRegistration::start(callback, |registered_callback, handle| unsafe {
                 NotifyNetworkConnectivityHintChange(
                     Some(connectivity_changed),
-                    Some(registered_callback.cast()),
-                    true,
+                    Some(registered_callback.cast_mut().cast()),
+                    u8::from(true),
                     handle,
                 )
             })?;
@@ -303,15 +303,15 @@ impl DnsQuery {
 }
 
 unsafe extern "system" fn address_changed(
-    context: *const c_void,
-    _row: *const MIB_UNICASTIPADDRESS_ROW,
+    context: *mut c_void,
+    _row: *mut MIB_UNICASTIPADDRESS_ROW,
     _change: MIB_NOTIFICATION_TYPE,
 ) {
     unsafe { CallbackRegistration::<AddressCallback>::deliver(context, |callback| callback()) };
 }
 
 unsafe extern "system" fn connectivity_changed(
-    context: *const c_void,
+    context: *mut c_void,
     hint: NL_NETWORK_CONNECTIVITY_HINT,
 ) {
     unsafe {
@@ -347,9 +347,9 @@ pub(crate) fn query(
         ..DNS_QUERY_RAW_REQUEST::default()
     };
     let status = unsafe { DnsQueryRaw(&raw const request, &raw mut *cancel) };
-    if status.0 != DNS_REQUEST_PENDING {
+    if status != DNS_REQUEST_PENDING {
         drop(unsafe { Arc::from_raw(context) });
-        query.stop(DnsOutcome::Refused(status.0));
+        query.stop(DnsOutcome::Refused(status));
         return;
     }
     *query.cancel.lock().recovered() = Some(cancel);
@@ -386,9 +386,9 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use sniffer_bindings::ADDRESS_FAMILY;
+    use sniffer_bindings::PWSTR;
     use sniffer_bindings::as_u16;
-    use sniffer_bindings::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+    use sniffer_bindings::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
     use sniffer_bindings::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
@@ -420,13 +420,16 @@ mod tests {
                 thread_id,
             )
         };
-        if thread.0.is_null() {
+        if thread.is_null() {
             return None;
         }
-        let description = unsafe { GetThreadDescription(thread) }.ok();
-        let text = description.and_then(|thread_description| {
+        let mut thread_description = PWSTR::null();
+        let description = unsafe { GetThreadDescription(thread, &raw mut thread_description) }
+            .ok()
+            .ok();
+        let text = description.and_then(|()| {
             let text = unsafe { thread_description.to_string() }.ok();
-            unsafe { LocalFree(HANDLE(thread_description.0.cast())) };
+            unsafe { LocalFree(thread_description.0.cast()) };
             text
         });
         let _ignored = unsafe { CloseHandle(thread) };
@@ -485,8 +488,8 @@ mod tests {
     }
 
     unsafe extern "system" fn never_called(
-        _callback: *const c_void,
-        _row: *const MIB_UNICASTIPADDRESS_ROW,
+        _callback: *mut c_void,
+        _row: *mut MIB_UNICASTIPADDRESS_ROW,
         _change: MIB_NOTIFICATION_TYPE,
     ) {
     }
@@ -496,10 +499,10 @@ mod tests {
         let (sender, receiver) = mpsc::channel::<()>();
         let registration = CallbackRegistration::start(sender, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
-                ADDRESS_FAMILY(as_u16::AF_APPLETALK),
+                as_u16::AF_APPLETALK,
                 Some(never_called),
-                Some(callback.cast()),
-                true,
+                Some(callback.cast_mut().cast()),
+                u8::from(true),
                 handle,
             )
         });
@@ -515,11 +518,11 @@ mod tests {
             panic!("an address change that panics");
         });
         let registration: CallbackRegistration<AddressCallback> = CallbackRegistration {
-            handle: HANDLE::default(),
+            handle: ptr::null_mut(),
             callback: Box::into_raw(Box::new(callback)),
         };
         unsafe {
-            address_changed(registration.callback.cast(), ptr::null(), 0);
+            address_changed(registration.callback.cast(), ptr::null_mut(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
         let _ignored = ManuallyDrop::new(registration);
@@ -562,7 +565,7 @@ mod tests {
         );
         assert_eq!(change_heard.recv_timeout(PATIENCE), Ok(()));
         unsafe {
-            address_changed(watch._registration.callback.cast(), ptr::null(), 0);
+            address_changed(watch._registration.callback.cast(), ptr::null_mut(), 0);
         }
         let second = failed
             .recv_timeout(PATIENCE)
