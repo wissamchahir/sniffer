@@ -184,8 +184,11 @@ For a peer in the open capture, the menu also shows only its country or only its
 For a shown peer with a network, it also hides that network through `Sniffer::hide` with `Target::Network`.
 In a Session view, Copy row copies the cells of each selected row in the table's order, one row a line with a tab between cells.
 It leaves out Traffic and the columns the table has no room for.
-Hide this address adds a hide rule for the address through `Sniffer::hide`.
-When `Sniffer::hide` refuses a rule because it covers a Game server network, the window names the networks and asks first, as `sniffer types --confirm` does, and Hide anyway sends the same rule again as its own confirmation.
+Hide this address adds a hide rule for each selected address that isn't hidden yet, in one call to `Sniffer::hide`.
+Before it hides, the window asks `Sniffer::warnings` which rules would cover a Game server network.
+When any would, the window names the networks and asks first, as `sniffer types --confirm` does.
+With several rows selected, the question says how many of the selected addresses are in those networks.
+Hide anyway sends the same rules again with each warned rule as its own confirmation.
 A Session view's header holds Filter, which filters the rows by country, network, IP type, IP version, port, list and seen before, in `crates/window/src/filters.rs`.
 Each field lists the values the view's peers have, with how many peers have each, before search and the other filters.
 Values chosen in one field match any of them, and different fields must all match.

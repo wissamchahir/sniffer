@@ -970,7 +970,7 @@ fn hide_rules_turn_off_on_again_and_delete(app: &mut TestAppContext) {
     shell.update(window, |view, _| {
         assert!(
             view.engine_mut()
-                .hide(Target::Address(FRIEND.into()), &[])
+                .hide(vec![Target::Address(FRIEND.into())], &[])
                 .is_ok()
         );
     });

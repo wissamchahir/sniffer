@@ -315,7 +315,7 @@ fn a_measured_view_says_what_it_misses(app: &mut TestAppContext) {
     shell.update(window, |view, _| {
         assert!(
             view.engine_mut()
-                .hide(Target::Address(FRIEND.into()), &[])
+                .hide(vec![Target::Address(FRIEND.into())], &[])
                 .is_ok()
         );
     });

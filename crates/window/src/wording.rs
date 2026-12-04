@@ -10,7 +10,7 @@ use crate::filters::Field;
 use crate::first_run::{self, Check, Mark};
 use crate::keymap::{Keys, Source};
 use crate::lists::{Arrange, Attend};
-use crate::menu::Choice;
+use crate::menu::{Choice, Hiding};
 use crate::notices::Answer;
 use crate::palette::{Command, Presence, System};
 use crate::peers::{Column, Status, Value};
@@ -31,7 +31,7 @@ use sniffer_engine::folders::FolderError;
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
-use sniffer_engine::lists::ip_types::{CompanyNetwork, IpType};
+use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::NetworkName;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
@@ -675,11 +675,8 @@ fn hidden_target(target: &Target, addresses: Addresses) -> String {
     }
 }
 
-pub(crate) fn hide_anyway(
-    target: &Target,
-    networks: &[CompanyNetwork],
-    addresses: Addresses,
-) -> String {
+pub(crate) fn hide_anyway(hiding: &Hiding, addresses: Addresses) -> String {
+    let networks = hiding.networks();
     let named: Vec<String> = networks
         .iter()
         .map(|company_network| {
@@ -705,22 +702,28 @@ pub(crate) fn hide_anyway(
     } else {
         "a Game server network"
     };
-    let opening = match target {
-        Target::Address(shown) => format!("{} is in", address(*shown, addresses)),
-        Target::Block(_)
-        | Target::Network(_)
-        | Target::Organization(_)
-        | Target::Type(_)
-        | Target::Country(_)
-        | Target::Port { .. } => format!("{} covers", rule_target(target, addresses)),
+    let opening = match (hiding.targets(), hiding.warnings().len()) {
+        ([Target::Address(shown)], _) => format!("{} is in", address(*shown, addresses)),
+        ([target], _) => format!("{} covers", rule_target(target, addresses)),
+        (targets, warned) if warned == targets.len() => {
+            format!("The {warned} selected addresses are in")
+        }
+        (targets, 1) => format!("1 of the {} selected addresses is in", targets.len()),
+        (targets, warned) => format!(
+            "{warned} of the {} selected addresses are in",
+            targets.len()
+        ),
     };
     format!(
         "{opening} {joined}, {kind}. Game relays live there, and a player behind a relay shows only as that relay."
     )
 }
 
-pub(crate) fn unhidden(target: &Target, addresses: Addresses, error: &HideError) -> String {
-    let shown = hidden_target(target, addresses);
+pub(crate) fn unhidden(targets: &[Target], addresses: Addresses, error: &HideError) -> String {
+    let shown = match targets {
+        [target] => hidden_target(target, addresses),
+        _ => format!("the {} selected addresses", targets.len()),
+    };
     match error {
         HideError::Refused(Refusal::Unconfirmed { .. }) => {
             format!("Sniffer didn't hide {shown}, because it covers a Game server network.")

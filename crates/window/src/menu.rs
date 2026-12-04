@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, Context, Div, Edges, ElementId, FocusHandle, IntoElement, Keystroke, MouseButton,
     Pixels, Point, Role, ScrollHandle, Stateful, Window, anchored, deferred, div, prelude::*, px,
 };
-use sniffer_engine::hiding::Target;
+use sniffer_engine::hiding::{Target, Warning};
 use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::location::AsNumber;
 use sniffer_engine::storage::{ListColor, ListName};
@@ -35,6 +35,43 @@ pub(crate) enum Choice {
     ShowOnly(Field, String),
     Hide,
     HideNetwork(AsNumber),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Hiding {
+    targets: Vec<Target>,
+    warnings: Vec<Warning>,
+}
+
+impl Hiding {
+    pub(crate) fn asked(targets: Vec<Target>, warnings: Vec<Warning>) -> Option<Self> {
+        (!warnings.is_empty()).then_some(Self { targets, warnings })
+    }
+
+    pub(crate) fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+
+    pub(crate) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    pub(crate) fn confirmations(&self) -> Vec<Target> {
+        self.warnings
+            .iter()
+            .map(|warning| warning.target.clone())
+            .collect()
+    }
+
+    pub(crate) fn networks(&self) -> Vec<CompanyNetwork> {
+        let mut networks: Vec<CompanyNetwork> = Vec::new();
+        for network in self.warnings.iter().flat_map(|warning| &warning.networks) {
+            if !networks.contains(network) {
+                networks.push(network.clone());
+            }
+        }
+        networks
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -382,13 +419,13 @@ fn swatch(
 }
 
 pub(crate) fn hide_layer(
-    (target, networks, position): (&Target, &[CompanyNetwork], Point<Pixels>),
+    (hiding, position): (&Hiding, Point<Pixels>),
     (tokens, addresses): (Tokens, Addresses),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
-    let question = wording::hide_anyway(target, networks, addresses);
+    let question = wording::hide_anyway(hiding, addresses);
     let selector = question.clone();
-    let chosen = target.clone();
+    let chosen = hiding.clone();
     let body = div()
         .w(px(QUESTION_WIDTH))
         .flex()

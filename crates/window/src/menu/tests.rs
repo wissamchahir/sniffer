@@ -23,6 +23,8 @@ const RESOLVER: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const AWAY: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
 const QUAD: &str = "Address of 9.9.9.9: 9.9.9.9";
+const CLOUDFLARE: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
+const ONES: &str = "Address of 1.1.1.1: 1.1.1.1";
 const COPY_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Copy address \u{2318}C"
 } else {
@@ -176,6 +178,68 @@ fn hide_in_the_menu_moves_the_peer_to_hidden(app: &mut TestAppContext) {
         !is_drawn(window, "Menu Hide this address"),
         "a hidden peer has no Hide"
     );
+}
+
+fn select_too(window: &mut VisualTestContext, text: &'static str) {
+    let middle = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"))
+        .center();
+    let secondary = window.update(|_, application| Modifiers::secondary_key(application));
+    window.simulate_click(middle, secondary);
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn hide_in_the_menu_hides_every_selected_row(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[RESOLVER, AWAY, CLOUDFLARE])),
+        3,
+    );
+    assert!(is_drawn(window, "Count 3"));
+    click(window, ROW);
+    select_too(window, QUAD);
+    select_too(window, ONES);
+    right_click(window, QUAD);
+    click(window, "Menu Hide this address");
+    assert!(!is_drawn(window, ROW));
+    assert!(!is_drawn(window, QUAD));
+    assert!(!is_drawn(window, ONES));
+    assert!(is_drawn(window, "Hidden 3"));
+    click(window, "Hidden 3");
+    assert!(is_drawn(window, ROW));
+    assert!(is_drawn(window, QUAD));
+    assert!(is_drawn(window, ONES));
+}
+
+#[gpui::test]
+fn hiding_selected_rows_names_how_many_are_game_servers_and_hides_all_when_confirmed(
+    app: &mut TestAppContext,
+) {
+    let relay = IpAddr::V4(Ipv4Addr::new(155, 133, 224, 10));
+    let relay_row = "Address of 155.133.224.10: 155.133.224.10";
+    let question = "1 of the 3 selected addresses is in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay.";
+    let scratch = Scratch::new();
+    let (_, window) = capturing(
+        app,
+        engine_keeping(&scratch, hearing(&[RESOLVER, AWAY, relay])),
+        3,
+    );
+    click(window, ROW);
+    select_too(window, QUAD);
+    select_too(window, relay_row);
+    right_click(window, ROW);
+    click(window, "Menu Hide this address");
+    assert!(is_drawn(window, question));
+    assert!(
+        is_drawn(window, "Count 3"),
+        "nothing hides before the answer"
+    );
+    click(window, "Hide anyway");
+    assert!(!is_drawn(window, question));
+    assert!(is_drawn(window, "Hidden 3"));
 }
 
 #[gpui::test]

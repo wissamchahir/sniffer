@@ -15,7 +15,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
-use crate::menu::{self, Choice, Effect, Listing, Menu, Room, Stop};
+use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
 use crate::notices::{self, Opens, Reach, Unseen};
 use crate::number::{Number, Pull};
 use crate::pages::{self, History, Remembered};
@@ -50,8 +50,7 @@ use gpui_component::{ActiveTheme as _, WindowExt as _};
 use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::effects::{self, Motion};
-use sniffer_engine::hiding::{HideError, Refusal, Target};
-use sniffer_engine::lists::ip_types::CompanyNetwork;
+use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
@@ -66,7 +65,6 @@ use std::mem;
 use std::net::IpAddr;
 use std::ops::Range;
 use std::rc::Rc;
-use std::slice;
 use std::time::{Instant, SystemTime};
 use strum::VariantArray as _;
 
@@ -109,7 +107,7 @@ pub(crate) enum Overlay {
     Arrange(ListName, Point<Pixels>),
     Place(Place, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
-    Hide(Target, Vec<CompanyNetwork>, Point<Pixels>),
+    Hide(Hiding, Point<Pixels>),
     Fact(Fact, Point<Pixels>),
 }
 
@@ -2032,7 +2030,7 @@ impl Shell {
                 Some(SettingValue::Mirroring(mirroring))
             }
             Change::RuleOn(target) => {
-                self.hide(&target, window.mouse_position());
+                self.hide(&[target], window.mouse_position());
                 None
             }
             Change::RuleOff(id) => {
@@ -2094,26 +2092,24 @@ impl Shell {
         }
     }
 
-    fn hide(&mut self, target: &Target, position: Point<Pixels>) {
-        match self.engine.hide(target.clone(), &[]) {
-            Ok(_) => {}
-            Err(HideError::Refused(Refusal::Unconfirmed {
-                target: refused,
-                networks,
-            })) => {
-                self.overlay = Some(Overlay::Hide(refused, networks, position));
-            }
-            Err(error) => {
-                self.message =
-                    Some(wording::unhidden(target, self.choices.addresses, &error).into());
-            }
+    fn hide(&mut self, targets: &[Target], position: Point<Pixels>) {
+        let warnings = self
+            .engine
+            .sniffer()
+            .map_or_else(Vec::new, |sniffer| sniffer.warnings(targets));
+        if let Some(hiding) = Hiding::asked(targets.to_vec(), warnings) {
+            self.overlay = Some(Overlay::Hide(hiding, position));
+        } else if let Err(error) = self.engine.hide(targets.to_vec(), &[]) {
+            self.message = Some(wording::unhidden(targets, self.choices.addresses, &error).into());
         }
     }
 
-    pub(crate) fn hide_anyway(&mut self, target: &Target, context: &mut Context<'_, Self>) {
+    pub(crate) fn hide_anyway(&mut self, hiding: &Hiding, context: &mut Context<'_, Self>) {
         self.overlay = None;
-        if let Err(error) = self.engine.hide(target.clone(), slice::from_ref(target)) {
-            self.message = Some(wording::unhidden(target, self.choices.addresses, &error).into());
+        let targets = hiding.targets().to_vec();
+        if let Err(error) = self.engine.hide(targets, &hiding.confirmations()) {
+            self.message =
+                Some(wording::unhidden(hiding.targets(), self.choices.addresses, &error).into());
         }
         context.notify();
     }
@@ -3148,6 +3144,23 @@ impl Shell {
             .collect()
     }
 
+    fn shown_peers_chosen(&self, address: IpAddr) -> Vec<IpAddr> {
+        let chosen = self
+            .selected
+            .as_ref()
+            .filter(|selection| selection.contains(address))
+            .map_or_else(|| BTreeSet::from([address]), Selection::peers);
+        let hidden: BTreeSet<IpAddr> = self.engine.view().map_or_else(BTreeSet::new, |view| {
+            view.sightings
+                .rows
+                .iter()
+                .filter(|sighting| sighting.is_hidden())
+                .map(|sighting| sighting.address)
+                .collect()
+        });
+        chosen.difference(&hidden).copied().collect()
+    }
+
     pub(crate) fn choose_from_menu(
         &mut self,
         Menu { address, position }: Menu,
@@ -3175,8 +3188,15 @@ impl Shell {
                 }
                 self.filters.show_only(*field, value.clone());
             }
-            Choice::Hide => self.hide(&Target::Address(address), position),
-            Choice::HideNetwork(network) => self.hide(&Target::Network(*network), position),
+            Choice::Hide => {
+                let targets: Vec<Target> = self
+                    .shown_peers_chosen(address)
+                    .into_iter()
+                    .map(Target::Address)
+                    .collect();
+                self.hide(&targets, position);
+            }
+            Choice::HideNetwork(network) => self.hide(&[Target::Network(*network)], position),
         }
         context.notify();
     }
@@ -4650,8 +4670,8 @@ impl Render for Shell {
                 | Overlay::Heading(..) => {
                     menu::layer(listing.as_ref()?, room, (tokens, icon_side), context)
                 }
-                Overlay::Hide(target, networks, position) => menu::hide_layer(
-                    (target, networks, *position),
+                Overlay::Hide(hiding, position) => menu::hide_layer(
+                    (hiding, *position),
                     (tokens, self.choices.addresses),
                     context,
                 ),

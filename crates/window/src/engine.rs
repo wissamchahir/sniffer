@@ -408,13 +408,13 @@ impl Engine {
 
     pub(crate) fn hide(
         &mut self,
-        target: Target,
+        targets: Vec<Target>,
         confirmations: &[Target],
     ) -> Result<Vec<Outcome>, HideError> {
         let Self::Running(running) = self else {
             return Err(HideError::Unsaved(Problem::Stopped));
         };
-        let hidden = running.sniffer.hide(vec![target], confirmations);
+        let hidden = running.sniffer.hide(targets, confirmations);
         running.look();
         hidden
     }
