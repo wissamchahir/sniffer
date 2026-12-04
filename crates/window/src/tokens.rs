@@ -258,10 +258,19 @@ impl Tokens {
                 appearance,
             },
         };
+        let surfaces = tokens.surfaces();
         Self {
-            accent_text: readable(tokens.accent, tokens.background),
+            text: readable(tokens.text, &surfaces),
+            muted: readable(tokens.muted, &surfaces),
+            faint: readable(tokens.faint, &surfaces),
+            accent_text: readable(tokens.accent, &surfaces),
+            on_solid: readable(tokens.on_solid, &[tokens.solid]),
             ..tokens
         }
+    }
+
+    fn surfaces(self) -> [Hsla; 4] {
+        [self.background, self.panel, self.hover, self.selected]
     }
 
     pub(crate) fn with_fonts(self, sans: &str, mono: &str) -> Self {
@@ -393,8 +402,13 @@ fn interned(family: &str) -> &'static str {
     kept
 }
 
-pub(crate) fn readable(color: Hsla, background: Hsla) -> Hsla {
-    if contrast(color, background) >= READABLE {
+pub(crate) fn readable(color: Hsla, surfaces: &[Hsla]) -> Hsla {
+    let is_readable = |shade: Hsla| {
+        surfaces
+            .iter()
+            .all(|surface| contrast(shade, *surface) >= READABLE)
+    };
+    if is_readable(color) {
         return color;
     }
     let (lightness, chroma, hue) = lightness_chroma_hue(color);
@@ -405,15 +419,20 @@ pub(crate) fn readable(color: Hsla, background: Hsla) -> Hsla {
         })
         .filter(|shade| (0.0..=1.0).contains(shade))
         .map(|shade| oklch(shade, chroma, hue))
-        .find(|shade| contrast(*shade, background) >= READABLE)
+        .find(|shade| is_readable(*shade))
         .unwrap_or_else(|| {
             [gray(0.0), gray(1.0)]
                 .into_iter()
-                .max_by(|one, two| {
-                    contrast(*one, background).total_cmp(&contrast(*two, background))
-                })
+                .max_by(|one, two| weakest(*one, surfaces).total_cmp(&weakest(*two, surfaces)))
                 .unwrap_or(color)
         })
+}
+
+fn weakest(color: Hsla, surfaces: &[Hsla]) -> f32 {
+    surfaces
+        .iter()
+        .map(|surface| contrast(color, *surface))
+        .fold(f32::INFINITY, f32::min)
 }
 
 pub(crate) fn contrast(first: Hsla, second: Hsla) -> f32 {

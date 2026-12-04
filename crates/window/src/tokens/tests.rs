@@ -1,5 +1,6 @@
 use super::{
-    Accent, Appearance, Tokens, contrast, gray, lightness_chroma_hue, oklch, readable, rgb,
+    Accent, Appearance, READABLE, Tokens, contrast, gray, lightness_chroma_hue, oklch, readable,
+    rgb,
 };
 use gpui::WindowAppearance;
 use sniffer_engine::storage::ListColor;
@@ -26,19 +27,10 @@ fn a_dark_system_appearance_gives_the_dark_tokens() {
 }
 
 #[test]
-fn text_and_icons_stay_readable_in_every_theme_and_accent() {
+fn icons_stay_readable_in_every_theme_and_accent() {
     for appearance in [Appearance::Light, Appearance::Dark] {
         for accent in Accent::VARIANTS {
             let tokens = Tokens::of(appearance, *accent);
-            let words = [
-                ("text", tokens.text),
-                ("muted", tokens.muted),
-                ("faint", tokens.faint),
-            ];
-            for (name, color) in words {
-                let ratio = contrast(color, tokens.panel);
-                assert!(ratio >= 4.5, "{name} in {appearance:?} is {ratio}:1");
-            }
             let marks = [
                 ("accent", tokens.accent),
                 ("unlinked", tokens.unlinked),
@@ -63,20 +55,6 @@ fn text_and_icons_stay_readable_in_every_theme_and_accent() {
 }
 
 #[test]
-fn text_on_the_solid_color_stays_readable_in_every_theme_and_accent() {
-    for appearance in [Appearance::Light, Appearance::Dark] {
-        for accent in Accent::VARIANTS {
-            let tokens = Tokens::of(appearance, *accent);
-            let ratio = contrast(tokens.on_solid, tokens.solid);
-            assert!(
-                ratio >= 4.5,
-                "text on {accent:?} in {appearance:?} is {ratio}:1"
-            );
-        }
-    }
-}
-
-#[test]
 fn each_list_color_draws_its_own_list_token() {
     for appearance in [Appearance::Light, Appearance::Dark] {
         let tokens = Tokens::of(appearance, Accent::default());
@@ -92,10 +70,10 @@ fn each_list_color_draws_its_own_list_token() {
 fn readable_text_keeps_its_color_and_unreadable_text_moves_to_the_nearest_readable_shade() {
     let white = gray(1.0);
     let readable_blue = oklch(0.48, 0.2, 266.0);
-    assert_eq!(readable(readable_blue, white), readable_blue);
+    assert_eq!(readable(readable_blue, &[white]), readable_blue);
     let pale_green = oklch(0.86, 0.1, 128.0);
     assert!(contrast(pale_green, white) < 4.5);
-    let moved = readable(pale_green, white);
+    let moved = readable(pale_green, &[white]);
     assert!(contrast(moved, white) >= 4.5, "the shade is readable");
     let (lightness, _, hue) = lightness_chroma_hue(moved);
     let (_, _, first_hue) = lightness_chroma_hue(pale_green);
@@ -109,7 +87,7 @@ fn readable_text_keeps_its_color_and_unreadable_text_moves_to_the_nearest_readab
     );
     let dark = gray(0.15);
     let deep_blue = oklch(0.3, 0.15, 266.0);
-    let raised = readable(deep_blue, dark);
+    let raised = readable(deep_blue, &[dark]);
     assert!(contrast(raised, dark) >= 4.5);
     assert!(
         lightness_chroma_hue(raised).0 > 0.3,
@@ -118,17 +96,64 @@ fn readable_text_keeps_its_color_and_unreadable_text_moves_to_the_nearest_readab
 }
 
 #[test]
-fn accent_text_is_readable_on_the_background_in_every_theme_and_accent() {
-    for appearance in [Appearance::Light, Appearance::Dark] {
+fn every_text_color_is_readable_on_every_surface_it_sits_on_in_every_theme_and_accent() {
+    for appearance in Appearance::VARIANTS {
         for accent in Accent::VARIANTS {
-            let tokens = Tokens::of(appearance, *accent);
-            let ratio = contrast(tokens.accent_text, tokens.background);
-            assert!(
-                ratio >= 4.5,
-                "{accent:?} text in {appearance:?} is {ratio}:1"
-            );
+            let tokens = Tokens::of(*appearance, *accent);
+            let on_surfaces = [
+                ("text", tokens.text),
+                ("muted", tokens.muted),
+                ("faint", tokens.faint),
+                ("accent text", tokens.accent_text),
+            ]
+            .into_iter()
+            .flat_map(|(name, color)| {
+                [
+                    ("background", tokens.background),
+                    ("panel", tokens.panel),
+                    ("hover", tokens.hover),
+                    ("selected", tokens.selected),
+                ]
+                .map(|(under, surface)| (name, color, under, surface))
+            });
+            let on_solid = [("text on solid", tokens.on_solid, "solid", tokens.solid)];
+            for (name, color, under, surface) in on_surfaces.chain(on_solid) {
+                let ratio = contrast(color, surface);
+                assert!(
+                    ratio >= READABLE,
+                    "{name} on {under} with {accent:?} in {appearance:?} is {ratio}:1"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn a_shade_moves_until_it_reads_on_every_surface_it_sits_on() {
+    let (white, gray_surface) = (gray(1.0), gray(0.9));
+    let mid_gray = gray(0.6);
+    let on_white = readable(mid_gray, &[white]);
+    assert!(contrast(on_white, white) >= READABLE);
+    assert!(
+        contrast(on_white, gray_surface) < READABLE,
+        "white alone moves it less"
+    );
+    let on_both = readable(mid_gray, &[white, gray_surface]);
+    assert!(contrast(on_both, white) >= READABLE);
+    assert!(contrast(on_both, gray_surface) >= READABLE);
+    assert!(lightness_chroma_hue(on_both).0 < lightness_chroma_hue(on_white).0);
+}
+
+#[test]
+fn a_color_with_no_readable_shade_turns_to_whichever_of_black_and_white_reads_best() {
+    let surfaces = [gray(0.6), gray(0.0)];
+    let red = oklch(0.6, 0.2, 25.0);
+    let moved = readable(red, &surfaces);
+    assert_eq!(moved, gray(1.0));
+    assert!(
+        contrast(moved, gray(0.6)) < READABLE,
+        "no shade reaches the rule"
+    );
 }
 
 #[test]
