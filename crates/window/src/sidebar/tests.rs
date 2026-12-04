@@ -6,7 +6,8 @@ use crate::tests::{
     click, drag_edge, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save,
 };
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use sniffer_engine::storage::{Edit, ListName, Mark};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
@@ -422,4 +423,68 @@ fn an_icon_only_list_keeps_its_unseen_mark_at_its_corner_without_the_bell(
         .debug_bounds("Unseen Crew")
         .expect("the unseen mark is drawn");
     assert_eq!(mark.top_right(), row.top_right());
+}
+
+fn make_lists(shell: &Entity<Shell>, window: &mut VisualTestContext, count: usize) {
+    save(
+        shell,
+        window,
+        (1..=count)
+            .map(|number| {
+                Edit::MakeList(ListName::parse(&format!("List {number}")).expect("a list name"))
+            })
+            .collect(),
+    );
+    refresh(shell, window);
+}
+
+fn next_frame(window: &mut VisualTestContext) {
+    window.update(gpui::Window::simulate_next_frame);
+    window.run_until_parked();
+}
+
+fn top_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .top(),
+    )
+}
+
+#[gpui::test]
+fn the_sidebar_shows_a_scrollbar_only_when_its_rows_overflow(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(!is_drawn(window, "Scroll the sidebar"), "every row fits");
+    make_lists(&shell, window, 40);
+    assert!(is_drawn(window, "Scroll the sidebar"));
+    let joined = top_of(window, "Joined");
+    let thumb = window
+        .debug_bounds("Scroll the sidebar")
+        .expect("the thumb is drawn")
+        .center();
+    let lower = point(thumb.x, px(f32::from(thumb.y) + 100.0));
+    window.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(lower, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(lower, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    assert!(
+        top_of(window, "Joined") < joined,
+        "dragging the thumb scrolls the rows"
+    );
+    save(
+        &shell,
+        window,
+        (2_usize..=40)
+            .map(|number| {
+                Edit::DeleteList(ListName::parse(&format!("List {number}")).expect("a list name"))
+            })
+            .collect(),
+    );
+    next_frame(window);
+    assert!(
+        !is_drawn(window, "Scroll the sidebar"),
+        "the rows fit again"
+    );
 }

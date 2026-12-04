@@ -1,5 +1,7 @@
+mod scroll;
+
 use crate::assets::Icon;
-use crate::choices::{Sidebar, SidebarSide, SidebarText, SidebarWidth};
+use crate::choices::{Scrollbars, Sidebar, SidebarSide, SidebarText, SidebarWidth};
 use crate::hover::{self, Measure};
 use crate::keymap::Keys;
 use crate::lists::Dragged;
@@ -18,6 +20,7 @@ use gpui::{
     px,
 };
 use gpui_component::input::{Input, InputState};
+pub(crate) use scroll::Scroll;
 use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{Attention, ListColor, ListName, NotebookFile, SavedList};
@@ -238,6 +241,8 @@ pub(crate) struct Shown<'shell> {
     pub(crate) renaming: Option<&'shell Renaming>,
     pub(crate) side: SidebarSide,
     pub(crate) text: SidebarText,
+    pub(crate) scroll: &'shell Scroll,
+    pub(crate) scrollbars: Scrollbars,
 }
 
 pub(crate) fn sidebar(
@@ -358,14 +363,9 @@ pub(crate) fn sidebar(
         .h_full()
         .pb(px(tokens::GAP))
         .child(
-            div()
-                .id("sidebar-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(groups),
+            shown
+                .scroll
+                .area(groups, (shown.side, shown.scrollbars, tokens), context),
         )
         .child(item(
             (Place::Settings, u64::MAX),

@@ -34,6 +34,7 @@ pub(crate) const SIDEBAR_NARROWEST: f32 = 160.0;
 pub(crate) const SIDEBAR_WIDEST: f32 = 400.0;
 pub(crate) const SIDEBAR_ICONS_WIDTH: f32 = ITEM_HEIGHT + 2.0 * GAP;
 pub(crate) const SIDEBAR_EDGE: f32 = 6.0;
+pub(crate) const SHORTEST_THUMB: f32 = 32.0;
 pub(crate) const ITEM_HEIGHT: f32 = 28.0;
 pub(crate) const SWITCH_WIDTH: f32 = 72.0;
 pub(crate) const BUTTON_INSET: f32 = 10.0;

@@ -72,6 +72,7 @@ pub(crate) const HISTORY: &str = "History";
 pub(crate) const DEVICES: &str = "Devices";
 pub(crate) const SETTINGS: &str = "Settings";
 pub(crate) const SCROLL_COLUMNS: &str = "Scroll the columns";
+pub(crate) const SCROLL_SIDEBAR: &str = "Scroll the sidebar";
 pub(crate) const NEVER: &str = "Never";
 pub(crate) const NOT_IN_THE_CAPTURE: &str = "This address isn't in the current capture.";
 pub(crate) const LABEL: &str = "Label";

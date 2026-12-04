@@ -136,6 +136,7 @@ pub(crate) struct Shell {
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
     sidebar_drag: Option<(f32, SidebarWidth)>,
+    sidebar_scroll: sidebar::Scroll,
     pull: Option<Pull>,
     place: Place,
     before_settings: Place,
@@ -427,6 +428,7 @@ impl Shell {
             choices,
             sidebar_opened: None,
             sidebar_drag: None,
+            sidebar_scroll: sidebar::Scroll::new(),
             pull: None,
             place: Place::Everyone,
             before_settings: Place::Everyone,
@@ -3553,6 +3555,27 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn grab_sidebar_thumb(&mut self, y: f32, context: &mut Context<'_, Self>) {
+        self.sidebar_scroll.grab(y);
+        context.notify();
+    }
+
+    fn drag_sidebar_thumb(
+        &mut self,
+        event: &MouseMoveEvent,
+        context: &mut Context<'_, Self>,
+    ) -> bool {
+        let is_held = if event.pressed_button == Some(MouseButton::Left) {
+            self.sidebar_scroll.drag(f32::from(event.position.y))
+        } else {
+            self.sidebar_scroll.let_go()
+        };
+        if is_held {
+            context.notify();
+        }
+        is_held
+    }
+
     fn drag_sidebar(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) -> bool {
         let Some((from_x, from_width)) = self.sidebar_drag else {
             return false;
@@ -3587,7 +3610,10 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        if self.pull_number(event, window, context) || self.drag_sidebar(event, context) {
+        if self.pull_number(event, window, context)
+            || self.drag_sidebar(event, context)
+            || self.drag_sidebar_thumb(event, context)
+        {
             return;
         }
         let layout = self.layout(window);
@@ -3607,6 +3633,7 @@ impl Shell {
     fn end_drag(&mut self, context: &mut Context<'_, Self>) {
         self.pull = None;
         self.let_go_of_sidebar(context);
+        self.sidebar_scroll.let_go();
         let ended = self.pins.drag.take();
         self.finish_drag(ended, context);
         context.notify();
@@ -4637,6 +4664,8 @@ impl Render for Shell {
                         renaming: self.renaming.as_ref(),
                         side: self.choices.sidebar_side,
                         text: self.choices.sidebar_text,
+                        scroll: &self.sidebar_scroll,
+                        scrollbars: self.choices.scrollbars,
                     },
                     (
                         self.engine.notebook().ok(),

@@ -40,7 +40,6 @@ const DIVIDER_HIT: f32 = 11.0;
 const EDGE_HIT: f32 = 7.0;
 const DIVIDER_HANDLE: f32 = 20.0;
 const THUMB_HEIGHT: f32 = 5.0;
-const SHORTEST_THUMB: f32 = 32.0;
 const NARROW_TRAFFIC_ROOM: f32 = 1_000.0;
 const STRIP_ROOM: f32 = 700.0;
 const STRIP_BOTTOM: f32 = 1.0;
@@ -232,7 +231,7 @@ impl Layout {
 
     fn thumb_length(&self) -> f32 {
         let room = self.view();
-        (room * room / wide(&self.middle).max(1.0)).max(SHORTEST_THUMB)
+        (room * room / wide(&self.middle).max(1.0)).max(tokens::SHORTEST_THUMB)
     }
 
     fn pin_edges(&self) -> Vec<f32> {
