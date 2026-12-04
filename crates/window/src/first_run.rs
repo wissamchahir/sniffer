@@ -202,7 +202,7 @@ fn steps(current: Step, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
             let name = wording::step(step);
             let is_current = step == current;
             let selector = wording::step_selector(name, is_current);
-            div()
+            let drawn = div()
                 .id(ElementId::NamedInteger("first-run-step".into(), order))
                 .debug_selector(|| selector)
                 .role(Role::Tab)
@@ -218,11 +218,11 @@ fn steps(current: Step, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
                 })
                 .when(is_current, |chosen| chosen.font_weight(FontWeight::MEDIUM))
                 .hover(move |style| style.text_color(tokens.text))
-                .focus_visible(move |style| style.bg(tokens.selected))
                 .child(name)
                 .on_click(context.listener(move |shell, _, _, shell_context| {
                     shell.go_to_step(step, shell_context);
-                }))
+                }));
+            parts::ringed(drawn, tokens)
         }))
 }
 
@@ -398,7 +398,7 @@ fn solid(name: &'static str, hint: &'static str, tokens: Tokens) -> Stateful<Div
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(|style| style.opacity(tokens::SOLID_HOVER_OPACITY))
-        .focus_visible(move |style| style.border_color(tokens.text))
+        .focus_visible(move |style| tokens.focus_ring(style))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .child(name)
         .child(

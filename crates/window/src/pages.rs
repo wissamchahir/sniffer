@@ -265,7 +265,7 @@ pub(crate) fn devices(
                         .border_color(if is_on { tokens.accent } else { inks.strong })
                         .cursor_pointer()
                         .hover(move |style| style.bg(tokens.hover))
-                        .focus_visible(move |style| style.bg(tokens.selected))
+                        .focus_visible(move |style| tokens.focus_ring(style))
                         .child(action)
                         .on_click(context.listener(move |shell, _, _, shell_context| {
                             shell.pick(Pick::Device(device), shell_context);

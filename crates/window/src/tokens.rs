@@ -1,5 +1,8 @@
 use crate::choices::FontRole;
-use gpui::{Anchor, App, FontFeatures, Global, Hsla, Rgba, WindowAppearance, px};
+use gpui::{
+    Anchor, App, FontFeatures, Global, Hsla, Rgba, StyleRefinement, Styled as _, WindowAppearance,
+    px,
+};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::storage::ListColor;
 use std::borrow::Cow;
@@ -60,6 +63,13 @@ pub(crate) const CARD_WIDTH: f32 = 280.0;
 pub(crate) const CHART_TIP_TIME_SIZE: f32 = 11.0;
 pub(crate) const CHART_DOT: f32 = 2.0;
 pub(crate) const CHART_HAIRLINE: f32 = 1.0;
+pub(crate) const RULE_WIDTH: f32 = 1.0;
+pub(crate) const NO_RING: Hsla = Hsla {
+    h: 0.0,
+    s: 0.0,
+    l: 0.0,
+    a: 0.0,
+};
 pub(crate) const SPARKLINE_HEIGHT: f32 = 20.0;
 pub(crate) const SPARKLINE_WIDE: f32 = 148.0;
 pub(crate) const SPARKLINE_NARROW: f32 = 100.0;
@@ -182,6 +192,10 @@ impl Inks {
 impl Global for Tokens {}
 
 impl Tokens {
+    pub(crate) fn focus_ring(self, style: StyleRefinement) -> StyleRefinement {
+        style.border_color(self.text)
+    }
+
     pub(crate) fn of(appearance: Appearance, accent: Accent) -> Self {
         let accent_color = match (accent, appearance) {
             (Accent::Ultramarine, Appearance::Dark) => oklch(0.86, 0.13, 200.0),

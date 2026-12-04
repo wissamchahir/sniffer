@@ -1155,7 +1155,7 @@ fn item(
     tokens: Tokens,
     icon_side: f32,
 ) -> Stateful<Div> {
-    div()
+    let drawn = div()
         .id(id)
         .debug_selector(|| name.to_owned())
         .role(Role::Button)
@@ -1174,9 +1174,9 @@ fn item(
         .when(!is_on, |other| {
             other.hover(move |style| style.bg(tokens.hover))
         })
-        .focus_visible(move |style| style.bg(tokens.selected))
         .child(icon.draw(tokens.muted, icon_side))
-        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(div().flex_1().min_w_0().truncate().child(name));
+    parts::ringed(drawn, tokens)
 }
 
 pub(crate) fn page(shown: &Shown<'_>, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
@@ -1405,10 +1405,16 @@ fn control(
                 choices
                     .iter()
                     .zip(0_u64..)
-                    .map(|((text, is_on, change), place)| {
+                    .flat_map(|((text, is_on, change), place)| {
                         let selector = format!("{name} {text}");
                         let chosen = change.clone();
-                        div()
+                        let divider = (place > 0).then(|| {
+                            div()
+                                .w(px(tokens::RULE_WIDTH))
+                                .bg(tokens.rule)
+                                .into_any_element()
+                        });
+                        let segment = div()
                             .id(ElementId::NamedInteger(
                                 format!("segment {order}").into(),
                                 place,
@@ -1422,17 +1428,17 @@ fn control(
                             .items_center()
                             .h(px(tokens::ITEM_HEIGHT))
                             .px(px(SEGMENT_INSET))
-                            .when(place > 0, Styled::border_l_1)
-                            .border_color(tokens.rule)
                             .cursor_pointer()
                             .text_color(if *is_on { tokens.text } else { tokens.muted })
                             .when(*is_on, |segment| segment.bg(tokens.selected))
                             .hover(move |style| style.text_color(tokens.text))
-                            .focus_visible(move |style| style.bg(tokens.selected))
                             .child(text.clone())
                             .on_click(context.listener(move |shell, _, window, shell_context| {
                                 shell.change_setting(chosen.clone(), window, shell_context);
-                            }))
+                            }));
+                        divider
+                            .into_iter()
+                            .chain([parts::ringed(segment, tokens).into_any_element()])
                     }),
             )
             .into_any_element(),
@@ -1654,7 +1660,7 @@ fn diagram(name: &str, chosen: Position, tokens: Tokens, context: &Context<'_, S
                     .when(is_on, |notice| notice.bg(tokens.accent))
                     .cursor_pointer()
                     .hover(move |style| style.border_color(tokens.text))
-                    .focus_visible(move |style| style.border_color(tokens.text))
+                    .focus_visible(move |style| tokens.focus_ring(style))
                     .on_click(context.listener(move |shell, _, window, shell_context| {
                         shell.change_setting(Change::Position(position), window, shell_context);
                     }))
@@ -1694,10 +1700,10 @@ fn card(
         .gap(px(tokens::FACT_INSET))
         .p(px(tokens::FACT_INSET))
         .border_1()
-        .border_color(if is_on { tokens.text } else { tokens.rule })
+        .border_color(if is_on { tokens.accent } else { tokens.rule })
         .cursor_pointer()
         .hover(move |style| style.border_color(tokens.muted))
-        .focus_visible(move |style| style.border_color(tokens.accent))
+        .focus_visible(move |style| tokens.focus_ring(style))
         .child(drawn)
         .child(
             div()
@@ -1858,7 +1864,7 @@ fn switch(
     let state = wording::switch(is_on);
     let selector = format!("{name} {state}");
     let mark = format!("Mark {name} {state}");
-    div()
+    let drawn = div()
         .id(id)
         .debug_selector(|| selector)
         .role(Role::Switch)
@@ -1875,7 +1881,6 @@ fn switch(
         .cursor_pointer()
         .text_color(if is_on { tokens.text } else { tokens.muted })
         .hover(move |style| style.text_color(tokens.text))
-        .focus_visible(move |style| style.bg(tokens.selected))
         .child(state)
         .child(
             div().debug_selector(|| mark).child(
@@ -1886,5 +1891,6 @@ fn switch(
                 })
                 .draw(if is_on { tokens.accent } else { tokens.faint }, icon_side),
             ),
-        )
+        );
+    parts::ringed(drawn, tokens)
 }

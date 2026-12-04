@@ -254,3 +254,16 @@ pub(crate) fn is_painted(window: &mut VisualTestContext, text: &'static str, col
             .any(|quad| quad.bounds == wanted && quad.background == Background::from(color))
     })
 }
+
+pub(crate) fn is_ringed(window: &mut VisualTestContext, text: &'static str, color: Hsla) -> bool {
+    let bounds = window
+        .debug_bounds(text)
+        .unwrap_or_else(|| panic!("{text} is drawn"));
+    window.update(|drawn, _| {
+        let wanted = bounds.scale(drawn.scale_factor());
+        drawn
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.bounds == wanted && quad.border_color == color)
+    })
+}

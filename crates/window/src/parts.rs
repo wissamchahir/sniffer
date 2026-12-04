@@ -111,7 +111,14 @@ pub(crate) fn solid_frame(id: ElementId, label: SharedString, tokens: Tokens) ->
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .hover(|style| style.opacity(tokens::SOLID_HOVER_OPACITY))
-        .focus_visible(move |style| style.border_color(tokens.text))
+        .focus_visible(move |style| tokens.focus_ring(style))
+}
+
+pub(crate) fn ringed(element: Stateful<Div>, tokens: Tokens) -> Stateful<Div> {
+    element
+        .border_1()
+        .border_color(tokens::NO_RING)
+        .focus_visible(move |style| tokens.focus_ring(style))
 }
 
 fn frame(id: ElementId, label: SharedString, tokens: Tokens) -> Stateful<Div> {

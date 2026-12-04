@@ -5,7 +5,8 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{
-    capturing, click, engine, engine_keeping, hearing, is_drawn, listed, open_on, refresh, save,
+    capturing, click, engine, engine_keeping, hearing, is_drawn, is_ringed, listed, open_on,
+    refresh, save,
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
@@ -1150,4 +1151,18 @@ fn notifications_place_notices_and_switch_each_way_an_alert_reaches_you(app: &mu
     });
     let words = window_words(&shell, window);
     assert_eq!(words.get(&word("notices")), Some(&word("top-left")));
+}
+
+#[gpui::test]
+fn the_keyboard_draws_its_focus_ring_on_a_chosen_segment(app: &mut TestAppContext) {
+    let (_, window) = open_on(app, engine(TestCapture::opened()));
+    let ring = Tokens::of(Appearance::Light, Accent::default()).text;
+    click(window, "Settings");
+    click(window, "Layout");
+    click(window, "Details Below");
+    assert!(!is_ringed(window, "Details Below", ring));
+    window.simulate_keystrokes("shift-tab tab");
+    window.run_until_parked();
+    assert!(is_ringed(window, "Details Below", ring));
+    assert!(!is_ringed(window, "Details Right", ring));
 }
