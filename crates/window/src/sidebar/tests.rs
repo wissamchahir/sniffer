@@ -488,3 +488,46 @@ fn the_sidebar_shows_a_scrollbar_only_when_its_rows_overflow(app: &mut TestAppCo
         "the rows fit again"
     );
 }
+
+fn bottom_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
+    f32::from(
+        window
+            .debug_bounds(text)
+            .unwrap_or_else(|| panic!("{text} is drawn"))
+            .bottom(),
+    )
+}
+
+fn choose(shell: &Entity<Shell>, window: &mut VisualTestContext, list: &str) {
+    shell.update(window, |view, view_context| {
+        view.choose(Place::List(list.to_owned().into()), view_context);
+    });
+    window.run_until_parked();
+    next_frame(window);
+}
+
+#[gpui::test]
+fn a_row_the_sidebar_scrolls_to_stops_a_row_clear_of_the_faded_edge(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(!is_drawn(window, "sidebar-fade-below"), "every row fits");
+    make_lists(&shell, window, 40);
+    let area_top = top_of(window, "Scroll the sidebar");
+    let area_bottom = top_of(window, "Settings");
+    let row = height_of(window, "Joined");
+    assert!(!is_drawn(window, "sidebar-fade-above"));
+    assert_eq!(height_of(window, "sidebar-fade-below"), row);
+    assert_eq!(bottom_of(window, "sidebar-fade-below"), area_bottom);
+    choose(&shell, window, "List 40");
+    assert_eq!(bottom_of(window, "List 40"), area_bottom - row);
+    assert!(is_drawn(window, "sidebar-fade-above"));
+    choose(&shell, window, "List 2");
+    assert_eq!(top_of(window, "List 2"), area_top + row);
+    let before = top_of(window, "List 3");
+    choose(&shell, window, "List 3");
+    assert_eq!(
+        top_of(window, "List 3"),
+        before,
+        "a row already clear stays put"
+    );
+}

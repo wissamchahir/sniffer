@@ -3,13 +3,16 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, ScrollHandle, canvas, div, point,
-    prelude::*, px,
+    AnyElement, Context, Div, Hsla, MouseButton, MouseDownEvent, Role, ScrollHandle, canvas, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(crate) struct Scroll {
     handle: ScrollHandle,
     grip: Option<Grip>,
+    reveal: Rc<Cell<bool>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +56,7 @@ impl Scroll {
         Self {
             handle: ScrollHandle::new(),
             grip: None,
+            reveal: Rc::default(),
         }
     }
 
@@ -93,6 +97,38 @@ impl Scroll {
         true
     }
 
+    pub(crate) fn reveal_chosen(&self) {
+        self.reveal.set(true);
+    }
+
+    pub(crate) fn anchor(&self, fade: f32) -> impl IntoElement {
+        let (handle, reveal) = (self.handle.clone(), Rc::clone(&self.reveal));
+        canvas(
+            move |bounds, window, _| {
+                if !reveal.replace(false) {
+                    return;
+                }
+                let view = handle.bounds();
+                let offset = f32::from(handle.offset().y);
+                if let Some(wanted) = clear_of_fade(
+                    (f32::from(bounds.top()), f32::from(bounds.bottom())),
+                    (
+                        f32::from(view.top()) + fade,
+                        f32::from(view.bottom()) - fade,
+                    ),
+                    offset,
+                    f32::from(handle.max_offset().y),
+                ) {
+                    handle.set_offset(point(handle.offset().x, px(wanted)));
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     pub(crate) fn let_go(&mut self) -> bool {
         self.grip.take().is_some()
     }
@@ -101,9 +137,13 @@ impl Scroll {
         &self,
         groups: impl IntoIterator<Item = Div>,
         (side, scrollbars, tokens): (SidebarSide, Scrollbars, Tokens),
+        fade: f32,
         context: &Context<'_, Shell>,
     ) -> Div {
         let thumb = self.thumb();
+        let scrolled = -self.offset();
+        let is_above = scrolled > 0.0;
+        let is_below = scrolled < self.most();
         div()
             .relative()
             .flex()
@@ -121,6 +161,12 @@ impl Scroll {
                     .track_scroll(&self.handle)
                     .children(groups),
             )
+            .when(is_above, |faded| {
+                faded.child(edge_fade("sidebar-fade-above", 180.0, fade, tokens.panel).top_0())
+            })
+            .when(is_below, |faded| {
+                faded.child(edge_fade("sidebar-fade-below", 0.0, fade, tokens.panel).bottom_0())
+            })
             .children(
                 thumb.map(|shown| self.thumb_element(shown, (side, scrollbars, tokens), context)),
             )
@@ -181,4 +227,30 @@ impl Scroll {
         .absolute()
         .size_0()
     }
+}
+
+fn clear_of_fade(row: (f32, f32), clear: (f32, f32), offset: f32, most: f32) -> Option<f32> {
+    let ((top, bottom), (highest, lowest)) = (row, clear);
+    let shift = if top < highest {
+        highest - top
+    } else if bottom > lowest {
+        lowest - bottom
+    } else {
+        return None;
+    };
+    Some((offset + shift).clamp(-most, 0.0))
+}
+
+fn edge_fade(name: &'static str, angle: f32, fade: f32, color: Hsla) -> Div {
+    div()
+        .debug_selector(|| name.to_owned())
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(fade))
+        .bg(linear_gradient(
+            angle,
+            linear_color_stop(color, 0.0),
+            linear_color_stop(color.opacity(0.0), 1.0),
+        ))
 }

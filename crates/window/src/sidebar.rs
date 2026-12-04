@@ -362,11 +362,12 @@ pub(crate) fn sidebar(
         .text_size(px(shown.text.sized(tokens::TEXT_SIZE)))
         .h_full()
         .pb(px(tokens::GAP))
-        .child(
-            shown
-                .scroll
-                .area(groups, (shown.side, shown.scrollbars, tokens), context),
-        )
+        .child(shown.scroll.area(
+            groups,
+            (shown.side, shown.scrollbars, tokens),
+            shown.text.sized(tokens::ITEM_HEIGHT),
+            context,
+        ))
         .child(item(
             (Place::Settings, u64::MAX),
             settings,
@@ -588,6 +589,9 @@ fn item(
         })
         .focus_visible(move |style| style.bg(tokens.selected))
         .when(is_icons, |icon_only| icon_only.px_0().justify_center())
+        .when(is_chosen && place != Place::Settings, |anchored| {
+            anchored.child(shown.scroll.anchor(size.sized(tokens::ITEM_HEIGHT)))
+        })
         .child(icon.draw(color, icon_side).debug_selector(|| mark_selector))
         .when(!is_icons, |named| match renamed {
             Some(renaming) => named.child(

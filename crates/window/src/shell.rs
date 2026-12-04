@@ -2302,6 +2302,7 @@ impl Shell {
             self.before_settings = mem::replace(&mut self.place, Place::Settings);
         }
         self.place = place;
+        self.sidebar_scroll.reveal_chosen();
         self.see_open_list(context);
         context.notify();
     }
