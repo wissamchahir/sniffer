@@ -118,7 +118,7 @@ Each cell is the time from a new peer's first packet to the tool listing that pe
 ## Ten minutes of capture
 
 Each row is one run of 600 seconds at 1,000 packets a second, with private memory in MB and processor as a percent of one core.
-Sniffer's row comes from the release build of `3b2edd538`, and the rivals' rows come from the first comparison:
+Sniffer's row comes from the release build of 2026-11-19, and the rivals' rows come from the first comparison:
 
 | Tool | Private MB, first minute | Private MB, last minute | Growth MB | Processor, first minute | Processor, last minute | Dropped |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ Sniffer's row comes from the release build of `3b2edd538`, and the rivals' rows 
 
 ## Size
 
-Each cell is a size in bytes, measured on the same PC with the release build of `cf9cd69de`, and Sniffer's data with the release build of `89302a1b1`:
+Each cell is a size in bytes, measured on the same PC with the release build of 2026-11-19, and Sniffer's data with the release build of 2026-11-20:
 
 | Tool | Download | Installed program | Data downloaded after use |
 | --- | --- | --- | --- |
@@ -175,13 +175,13 @@ The runs on this page come from these passes, each with no other measurement on 
 | --- | --- | --- |
 | Wireshark and Session Sniffer, every column but idle processor, idle memory, ten minutes and size | 2026-11-19, 18:47 to 19:49 | Their releases below |
 | Wireshark and Session Sniffer, idle processor and idle memory | 2026-11-19, 22:18 to 22:33 | Their releases below |
-| Sniffer, every column but idle processor, size and start to first packet shown | 2026-11-20, 00:01 to 00:32 | Release build of `3b2edd538` |
-| Sniffer, idle processor | 2026-11-26, 20:48 to 20:53 | Release build of `900f5c0b` |
-| Sniffer, start to first packet shown | 2026-11-26, 19:26 to 19:27 | Release build of `887386e1` |
-| Sniffer and tshark at 100,000 a second | 2026-11-20, 00:33 to 01:04 | Sniffer's release build of `3b2edd538` |
-| Sniffer and tshark above 100,000 a second | 2026-11-26, 23:11 to 2026-11-27, 00:23 | Sniffer's release build of `00330638` |
-| Wireshark and Session Sniffer, ten minutes, and size of all three tools | The first comparison | Sniffer's release build of `cf9cd69de` |
-| Sniffer's data downloaded after use | 2026-11-20, 12:16 to 12:17 | Release build of `89302a1b1` |
+| Sniffer, every column but idle processor, size and start to first packet shown | 2026-11-20, 00:01 to 00:32 | Release build of 2026-11-19 |
+| Sniffer, idle processor | 2026-11-26, 20:48 to 20:53 | Release build of 2026-11-26 |
+| Sniffer, start to first packet shown | 2026-11-26, 19:26 to 19:27 | Release build of 2026-11-26 |
+| Sniffer and tshark at 100,000 a second | 2026-11-20, 00:33 to 01:04 | Sniffer's release build of 2026-11-19 |
+| Sniffer and tshark above 100,000 a second | 2026-11-26, 23:11 to 2026-11-27, 00:23 | Sniffer's release build of 2026-11-26 |
+| Wireshark and Session Sniffer, ten minutes, and size of all three tools | The first comparison | Sniffer's release build of 2026-11-19 |
+| Sniffer's data downloaded after use | 2026-11-20, 12:16 to 12:17 | Release build of 2026-11-20 |
 
 The tools measured are these:
 
