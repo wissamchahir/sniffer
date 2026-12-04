@@ -1,14 +1,19 @@
 use super::{
-    address, arp_warning, hostname, import_failure, notice, notice_refused, rule_target,
-    status_hint,
+    address, arp_warning, hide_anyway, hostname, import_failure, notice, notice_refused,
+    rule_target, status_hint, unhidden,
 };
 use crate::choices::Addresses;
+use crate::menu::Hiding;
 use crate::peers::Status;
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::arp::Warning;
 use sniffer_engine::block::Subnet;
-use sniffer_engine::hiding::Target;
+use sniffer_engine::hiding::HideError;
+use sniffer_engine::hiding::{self, Target};
+use sniffer_engine::lists::ip_types::CompanyNetwork;
+use sniffer_engine::location::AsNumber;
 use sniffer_engine::message::Message;
+use sniffer_engine::storage::Problem;
 use sniffer_engine::storage::{ImportFailure, SavedListProblem};
 use sniffer_engine::testing::{sentences, source_files};
 use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
@@ -320,4 +325,44 @@ fn the_status_hint_names_each_status_with_its_last_packet() {
     ] {
         assert_eq!(status_hint(status, last_packet), hint);
     }
+}
+
+#[test]
+fn the_hide_question_names_how_many_selected_addresses_are_game_servers() {
+    let relay = |last: u8| Target::Address(Ipv4Addr::new(155, 133, 224, last).into());
+    let quiet = Target::Address(Ipv4Addr::new(8, 8, 8, 8).into());
+    let warned = |target: Target| hiding::Warning {
+        target,
+        networks: vec![CompanyNetwork {
+            company: "Valve".to_owned(),
+            network: AsNumber(32_590),
+        }],
+    };
+    let both = Hiding::asked(
+        vec![relay(1), relay(2)],
+        vec![warned(relay(1)), warned(relay(2))],
+    )
+    .expect("a warned rule asks");
+    assert_eq!(
+        hide_anyway(&both, Addresses::Shown),
+        "The 2 selected addresses are in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay."
+    );
+    let some = Hiding::asked(
+        vec![relay(1), quiet.clone(), relay(2)],
+        vec![warned(relay(1)), warned(relay(2))],
+    )
+    .expect("a warned rule asks");
+    assert_eq!(
+        hide_anyway(&some, Addresses::Shown),
+        "2 of the 3 selected addresses are in Valve (AS32590), a Game server network. Game relays live there, and a player behind a relay shows only as that relay."
+    );
+    assert_eq!(Hiding::asked(vec![quiet], Vec::new()), None);
+    assert_eq!(
+        unhidden(
+            some.targets(),
+            Addresses::Shown,
+            &HideError::Unsaved(Problem::Stopped)
+        ),
+        "Sniffer didn't hide the 3 selected addresses. Sniffer's storage stopped, so your notebook is closed."
+    );
 }
