@@ -51,7 +51,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::devices::Neighbourhood;
-use sniffer_engine::effects::{self, Motion, TextScale, TextScaleWatch};
+use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::setting::{PlaceColumn, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -431,7 +431,7 @@ impl Shell {
         let mut shell = Self {
             engine,
             system: Appearance::of(window.appearance()),
-            motion: effects::motion().unwrap_or(Motion::Animated),
+            motion: choices::system_motion(Motion::Animated),
             text_scale,
             text_watch,
             installed_fonts: window
@@ -4160,7 +4160,7 @@ impl Shell {
     fn follow_activation(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         if window.is_window_active() {
             self.unseen.saw(&self.place);
-            self.follow_system_motion(effects::motion().unwrap_or(self.motion), context);
+            self.follow_system_motion(choices::system_motion(self.motion), context);
         } else if self.overlay.as_ref().is_some_and(Overlay::is_menu) {
             window.focus(&self.focus, context);
             self.close_overlay(context);

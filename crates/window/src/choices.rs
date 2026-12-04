@@ -4,7 +4,7 @@ use crate::sidebar::Group;
 use crate::table;
 use crate::tokens::{self, Accent, Appearance};
 use gpui::Anchor;
-#[cfg(all(windows, not(test)))]
+#[cfg(not(test))]
 use sniffer_engine::effects;
 use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
 use sniffer_engine::setting::WindowWord;
@@ -1081,6 +1081,18 @@ fn sidebar_pixels(width: f32) -> u16 {
     width
         .clamp(tokens::SIDEBAR_NARROWEST, tokens::SIDEBAR_WIDEST)
         .round() as u16
+}
+
+/// The system's animation setting, or `known` when the system doesn't say.
+#[cfg(not(test))]
+pub(crate) fn system_motion(known: Motion) -> Motion {
+    effects::motion().unwrap_or(known)
+}
+
+/// Tests keep `known`, so the machine's own animation setting can't move them.
+#[cfg(test)]
+pub(crate) const fn system_motion(known: Motion) -> Motion {
+    known
 }
 
 #[cfg(all(windows, not(test)))]
