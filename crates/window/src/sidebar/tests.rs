@@ -2,10 +2,11 @@ use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tests::{click, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save};
+use crate::tests::{
+    click, drag_edge, engine_keeping, is_drawn, listed, open_on, refresh, right_click, save,
+};
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
-    VisualTestContext, point, px,
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
 use sniffer_engine::storage::{Edit, ListName, Mark};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
@@ -105,18 +106,6 @@ fn middle_of(window: &mut VisualTestContext, text: &'static str) -> f32 {
             .center()
             .x,
     )
-}
-
-fn drag_edge(window: &mut VisualTestContext, by: f32) {
-    let start = window
-        .debug_bounds("Resize sidebar")
-        .expect("the sidebar's edge is drawn")
-        .center();
-    let end = point(px(f32::from(start.x) + by), start.y);
-    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
-    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
-    window.run_until_parked();
 }
 
 #[gpui::test]

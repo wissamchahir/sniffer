@@ -369,6 +369,21 @@ Each ARP warning from `View.arp_warnings` stays as a notice until you close it, 
 Settings > Capture shows the Npcap version and who can capture from the capture's snapshot.
 The title bar's status names dropped packets and packets left behind when there are any.
 
+### Narrow windows
+
+As the window narrows, `fit::Arrangement::within` makes one part at a time give way, and the table never gives way.
+The widths are Microsoft's breakpoints from [Screen sizes and breakpoints](https://learn.microsoft.com/windows/apps/design/layout/screen-sizes-and-breakpoints-for-responsive-design), and the steps follow [NavigationView's adaptive behavior](https://learn.microsoft.com/windows/apps/develop/ui/controls/navigationview#adaptive-behavior):
+
+- A details pane on the right shows below the table while the window without it is under the Large breakpoint of 1008 pixels.
+- The sidebar shows every row as its icon while the window is under 1008 pixels, as NavigationView's pane does.
+- The charts hide, as Zoom table hides them, while the window is in the Small class of 640 pixels or less.
+
+A part below the table shows only while the rest of the window keeps the 500-pixel minimum height, and the charts give way before the details pane.
+A details pane below the table moves beside it while it fits only there, and a pane that fits neither way shows below the table.
+Each part comes back as the window grows.
+The window draws these parts from the saved choices without saving anything, so the details placement, the sidebar width and the charts choice stay as you set them.
+The sidebar's edge hides while the window narrows the sidebar.
+
 ### Commands and keys
 
 `Keys` in `crates/window/src/keymap.rs` gives every command that can have a key the default keys this table lists, in the same order.

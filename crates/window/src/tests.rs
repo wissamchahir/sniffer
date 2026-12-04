@@ -2,7 +2,7 @@ use crate::engine::Engine;
 use crate::shell::Shell;
 use gpui::{
     AppContext as _, Background, Entity, Hsla, Modifiers, MouseButton, TestAppContext,
-    VisualTestContext, px, size,
+    VisualTestContext, point, px, size,
 };
 use gpui_component::Root;
 use sniffer_engine::capture::Observation;
@@ -165,6 +165,18 @@ pub(crate) fn right_click(window: &mut VisualTestContext, text: &'static str) {
         .center();
     window.simulate_mouse_down(middle, MouseButton::Right, Modifiers::none());
     window.simulate_mouse_up(middle, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+}
+
+pub(crate) fn drag_edge(window: &mut VisualTestContext, by: f32) {
+    let start = window
+        .debug_bounds("Resize sidebar")
+        .expect("the sidebar's edge is drawn")
+        .center();
+    let end = point(px(f32::from(start.x) + by), start.y);
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
     window.run_until_parked();
 }
 

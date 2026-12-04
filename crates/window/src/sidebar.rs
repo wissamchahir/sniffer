@@ -234,6 +234,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) hovered: Option<Group>,
     pub(crate) folded: &'shell BTreeSet<Group>,
     pub(crate) width: SidebarWidth,
+    pub(crate) can_resize: bool,
     pub(crate) renaming: Option<&'shell Renaming>,
     pub(crate) side: SidebarSide,
     pub(crate) text: SidebarText,
@@ -375,7 +376,9 @@ pub(crate) fn sidebar(
             window,
             context,
         ))
-        .child(edge(shown.side, context))
+        .when(shown.can_resize, |resizable| {
+            resizable.child(edge(shown.side, context))
+        })
 }
 
 fn edge(side: SidebarSide, context: &Context<'_, Shell>) -> Stateful<Div> {

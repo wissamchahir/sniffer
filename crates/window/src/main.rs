@@ -15,6 +15,7 @@ mod empty;
 mod engine;
 mod filters;
 mod first_run;
+mod fit;
 mod flags;
 mod hover;
 mod keymap;

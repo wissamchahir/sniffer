@@ -13,6 +13,7 @@ use crate::empty::{self, Empty, Next};
 use crate::engine::{Control, Engine, LOOK_INTERVAL, News};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
+use crate::fit::{self, Arrangement};
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
@@ -166,6 +167,7 @@ pub(crate) struct Shell {
     filter_area: Area,
     columns_area: Area,
     width: f32,
+    height: f32,
     history: Option<History>,
     remembered: Option<PeerHistory>,
     devices: Neighbourhood,
@@ -462,6 +464,7 @@ impl Shell {
             filter_area: Area::default(),
             columns_area: Area::default(),
             width: f32::from(window.viewport_size().width),
+            height: f32::from(window.viewport_size().height),
             history: None,
             remembered: None,
             devices: Neighbourhood::default(),
@@ -3677,14 +3680,29 @@ impl Shell {
     }
 
     fn has_details_beside(&self) -> bool {
-        self.details_shown().is_some() && self.choices.details == Details::Right
+        self.details_shown().is_some() && self.arranged().details == Details::Right
+    }
+
+    fn arranged(&self) -> Arrangement {
+        Arrangement {
+            details: self.choices.details,
+            sidebar: self.choices.sidebar_width,
+            charts: self.choices.charts,
+        }
+        .within(
+            fit::Room {
+                width: self.width,
+                height: self.height,
+            },
+            self.details_shown().is_some(),
+        )
     }
 
     fn sidebar_room(&self) -> f32 {
         if self.place == Place::Settings {
             tokens::SIDEBAR_WIDTH
         } else if self.has_sidebar() {
-            self.choices.sidebar_width.pixels(self.choices.sidebar_text)
+            self.arranged().sidebar.pixels(self.choices.sidebar_text)
         } else {
             tokens::GAP
         }
@@ -4142,7 +4160,7 @@ impl Shell {
             Animation::Natural => (motion.duration_slow, motion.easing_move.clone()),
             Animation::Off => return drawn.into_any_element(),
         };
-        let width = self.choices.sidebar_width.pixels(self.choices.sidebar_text);
+        let width = self.arranged().sidebar.pixels(self.choices.sidebar_text);
         let Some((at, count)) = self
             .sidebar_opened
             .filter(|(at, _)| at.elapsed() < duration)
@@ -4401,6 +4419,8 @@ impl Render for Shell {
             });
         }
         self.width = f32::from(window.viewport_size().width);
+        self.height = f32::from(window.viewport_size().height);
+        let arranged = self.arranged();
         self.trail.see(self.visit());
         let tokens = self.tokens();
         let icon_side = tokens::icon_side(window.scale_factor());
@@ -4447,7 +4467,7 @@ impl Render for Shell {
                     peers: selection.peers(),
                     fields: &self.fields,
                     scale: window.scale_factor(),
-                    placement: self.choices.details,
+                    placement: arranged.details,
                     sources: self.choices.sources,
                     addresses: self.choices.addresses,
                     closed: &self.choices.closed,
@@ -4497,7 +4517,7 @@ impl Render for Shell {
                 )
         });
         let is_settings = self.place == Place::Settings;
-        let has_charts = self.choices.charts == Charts::Shown
+        let has_charts = arranged.charts == Charts::Shown
             && !self.is_zoomed
             && !matches!(
                 self.place,
@@ -4560,7 +4580,7 @@ impl Render for Shell {
                         .flex_1()
                         .min_h_0()
                         .gap(px(tokens::GAP))
-                        .when(self.choices.details == Details::Below, Styled::flex_col)
+                        .when(arranged.details == Details::Below, Styled::flex_col)
                         .child({
                             let table = self.table(window, tokens, context);
                             let empty = table
@@ -4611,7 +4631,8 @@ impl Render for Shell {
                         lists_area: &self.lists_area,
                         hovered: self.hovered_heading,
                         folded: &self.choices.folded,
-                        width: self.choices.sidebar_width,
+                        width: arranged.sidebar,
+                        can_resize: arranged.sidebar == self.choices.sidebar_width,
                         renaming: self.renaming.as_ref(),
                         side: self.choices.sidebar_side,
                         text: self.choices.sidebar_text,

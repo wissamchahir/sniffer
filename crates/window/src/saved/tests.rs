@@ -1,7 +1,7 @@
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, save,
+    capturing, click, drag_edge, engine_keeping, hearing, is_drawn, label, listed, note, save,
 };
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{TestAppContext, VisualTestContext};
 use sniffer_engine::storage::{Edit, ListColor, ListName};
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
@@ -168,8 +168,7 @@ fn a_narrow_saved_table_hides_the_note_then_the_network(app: &mut TestAppContext
     click(window, "Label of 8.8.8.8: Resolver");
     assert!(!is_drawn(window, "heading Note"));
     assert!(is_drawn(window, "heading Network"));
-    window.simulate_resize(size(px(1080.0), px(680.0)));
-    window.run_until_parked();
+    drag_edge(window, 176.0);
     assert!(!is_drawn(window, "heading Network"));
     window.simulate_keystrokes("escape");
     window.run_until_parked();

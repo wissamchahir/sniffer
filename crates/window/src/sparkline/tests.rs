@@ -206,7 +206,7 @@ fn a_narrow_table_moves_the_traffic_under_the_address_and_the_chooser_hides_it(
 ) {
     let address = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     let (_, window) = capturing(app, engine(hearing(&[address])), 1);
-    window.simulate_resize(size(px(900.0), px(680.0)));
+    window.simulate_resize(size(px(720.0), px(680.0)));
     window.run_until_parked();
     assert!(window.debug_bounds("heading Traffic").is_none());
     let strip = window

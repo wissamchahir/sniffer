@@ -8,7 +8,7 @@ use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, list
 use crate::tokens::Appearance;
 use crate::wording;
 use gpui::{
-    Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use gpui_component::{Root, Theme, ThemeMode};
 use sniffer_engine::capture::{Observation, STATISTICS_INTERVAL, Statistics};
@@ -520,6 +520,7 @@ fn the_zoom_key_hides_the_charts_and_details_until_it_is_pressed_again(app: &mut
 fn moving_the_details_while_zoomed_brings_the_charts_and_details_back(app: &mut TestAppContext) {
     let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     let (_, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    window.simulate_resize(size(px(1440.0), px(1000.0)));
     click(window, "Address of 8.8.8.8: 8.8.8.8");
     window.simulate_keystrokes(Keys::Zoom.binding(System::CURRENT));
     window.run_until_parked();
