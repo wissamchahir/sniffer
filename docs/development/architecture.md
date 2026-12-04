@@ -365,6 +365,8 @@ That sentence is the shell's one message, which the import tells with the topic 
 Finish lists the keys for the palette, the capture, Find, Filter and Settings from the keymap, as the window writes them for the system.
 Each alert from `View.alerts` rises as a notice, one notice per kind of alert, through gpui-component's notifications in `crates/window/src/notices.rs`.
 Notices sit in the window's bottom-right corner until Settings > Notifications places them elsewhere, in a window diagram with six spots at the top or bottom, on the left, in the center or on the right, kept as the `notices` window choice.
+A notice is only as wide as its widest line and its answer button.
+Its width stops at gpui-component's 382 pixels or at the window's width less the notice margins, and a longer line wraps.
 Settings > Notifications shows, under each alert kind that is on, its switches for the sidebar mark, the notification, the taskbar badge and the sound, and one Sound volume row below them with the steps Off, 25%, 50%, 75% and 100%.
 A notice hides after gpui-component's 5 seconds, and it waits while the pointer is over it.
 While the window isn't active, each alert kind whose notification switch is on also goes to the system's notifications, through `toast::show_opening` on Windows and through GPUI on a Mac.

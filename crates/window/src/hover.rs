@@ -164,6 +164,14 @@ impl Measure {
         }
     }
 
+    pub(crate) const fn plain(font: Font, size: Pixels) -> Self {
+        Self {
+            font,
+            size,
+            room: f32::MAX,
+        }
+    }
+
     pub(crate) fn is_cut(&self, text: &str, window: &Window) -> bool {
         self.width(text, window) > self.room
     }

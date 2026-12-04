@@ -3,14 +3,15 @@ mod tests;
 
 use crate::choices::{Addresses, hex, unhex};
 use crate::engine::{Control, News};
+use crate::hover::Measure;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tokens::{self, Tokens};
 use crate::wording;
-use gpui::{App, SharedString, WeakEntity, Window, div, prelude::*, px};
-use gpui_component::WindowExt as _;
+use gpui::{Anchor, App, Length, SharedString, WeakEntity, Window, div, prelude::*, px, relative};
 use gpui_component::button::Button;
 use gpui_component::notification::Notification;
+use gpui_component::{ActiveTheme as _, WindowExt as _};
 #[cfg(all(windows, not(test)))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery, Volume, grouped};
@@ -348,7 +349,7 @@ pub(crate) fn raise<System, Sound>(
         }
         let shell = reach.shell.clone();
         window.push_notification(
-            card(notice, reach.tokens).on_click(move |_, clicked_window, clicked_app| {
+            card(notice, reach.tokens, None).on_click(move |_, clicked_window, clicked_app| {
                 let _opened = shell.update(clicked_app, |opened, shell_context| {
                     opened.open(&opens, clicked_window, shell_context);
                 });
@@ -361,17 +362,18 @@ pub(crate) fn raise<System, Sound>(
     }
     for warning in &news.arp_warnings {
         let notice = wording::arp_warning(warning, reach.addresses);
-        window.push_notification(card(notice, reach.tokens).autohide(false), app);
+        window.push_notification(card(notice, reach.tokens, None).autohide(false), app);
     }
     if let Some(fault) = &news.failure {
         let notice = Notice {
             title: wording::capture_failed(fault),
             body: String::new(),
         };
+        let answer = Answer::of_fault(fault);
         window.push_notification(
             answered(
-                card(notice, reach.tokens),
-                Answer::of_fault(fault),
+                card(notice, reach.tokens, Some(answer)),
+                answer,
                 &reach.shell,
             ),
             app,
@@ -382,7 +384,7 @@ pub(crate) fn raise<System, Sound>(
             title: sentence.clone(),
             body: String::new(),
         };
-        let refused = card(notice, reach.tokens)
+        let refused = card(notice, reach.tokens, answer)
             .id1::<Refused>(sentence)
             .autohide(false);
         window.push_notification(
@@ -418,14 +420,15 @@ pub(crate) fn say(sentence: &str, tokens: Tokens, window: &mut Window, app: &mut
         title: sentence.to_owned(),
         body: String::new(),
     };
-    window.push_notification(card(notice, tokens), app);
+    window.push_notification(card(notice, tokens, None), app);
 }
 
-fn card(notice: Notice, tokens: Tokens) -> Notification {
+fn card(notice: Notice, tokens: Tokens, answer: Option<Answer>) -> Notification {
     Notification::new()
         .bg(tokens.background)
         .border_color(tokens.rule)
-        .content(move |_, _, _| {
+        .content(move |shown, window, app| {
+            fit(shown, &notice, answer, window, app);
             let title = notice.title.clone();
             let body = notice.body.clone();
             let title_selector = title.clone();
@@ -450,6 +453,55 @@ fn card(notice: Notice, tokens: Tokens) -> Notification {
                 }))
                 .into_any_element()
         })
+}
+
+fn fit(
+    shown: &mut Notification,
+    notice: &Notice,
+    answer: Option<Answer>,
+    window: &Window,
+    app: &App,
+) {
+    let rem = window.rem_size();
+    let inherited = window.text_style();
+    let text = Measure::plain(inherited.font(), px(tokens::TEXT_SIZE));
+    let widest = [&notice.title, &notice.body]
+        .into_iter()
+        .map(|line| text.width(line, window))
+        .fold(0.0, f32::max);
+    let answered_width = answer.map_or(0.0, |given| {
+        let label = Measure::plain(inherited.font(), inherited.font_size.to_pixels(rem));
+        f32::from(rem)
+            * 2.0f32.mul_add(
+                tokens::ANSWER_PADDING_REMS,
+                tokens::NOTICE_GAP_REMS + tokens::ANSWER_END_REMS,
+            )
+            + 2.0f32.mul_add(
+                tokens::ANSWER_BORDER,
+                label.width(wording::answer(given), window),
+            )
+    });
+    let wanted = f32::from(rem).mul_add(
+        2.0 * tokens::NOTICE_PADDING_REMS,
+        2.0f32.mul_add(tokens::NOTICE_BORDER, widest + answered_width),
+    );
+    let settings = &app.theme().notification;
+    let room = f32::from(window.viewport_size().width)
+        - f32::from(settings.margins.left)
+        - f32::from(settings.margins.right);
+    let style = shown.style();
+    style.size.width = Some(px(wanted.min(room).ceil()).into());
+    style.max_size.width = Some(relative(1.0).into());
+    match settings.placement {
+        Anchor::TopRight | Anchor::BottomRight | Anchor::RightCenter => {
+            style.margin.left = Some(Length::Auto);
+        }
+        Anchor::TopCenter | Anchor::BottomCenter => {
+            style.margin.left = Some(Length::Auto);
+            style.margin.right = Some(Length::Auto);
+        }
+        Anchor::TopLeft | Anchor::BottomLeft | Anchor::LeftCenter => {}
+    }
 }
 
 #[cfg(all(windows, not(test)))]

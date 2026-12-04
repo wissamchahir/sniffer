@@ -6,7 +6,7 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{click, engine_keeping, hearing, is_drawn, open_on, refresh, save};
-use crate::tokens::{Accent, Appearance, Tokens};
+use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{
     App, Entity, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext, point,
     px,
@@ -748,4 +748,105 @@ fn a_batch_of_alerts_plays_the_sound_once_at_the_volume_unless_every_sound_is_of
         });
         assert_eq!(played.into_inner(), expected);
     }
+}
+
+fn push(
+    shell: &Entity<Shell>,
+    window: &mut VisualTestContext,
+    title: &str,
+    answer: Option<super::Answer>,
+) {
+    let reach = shell.downgrade();
+    let notice = Notice {
+        title: title.to_owned(),
+        body: String::new(),
+    };
+    window.update(|drawn, app| {
+        let card = super::card(
+            notice,
+            Tokens::of(Appearance::Dark, Accent::default()),
+            answer,
+        );
+        let shown = match answer {
+            Some(given) => super::answered(card, given, &reach),
+            None => card,
+        };
+        gpui_component::WindowExt::push_notification(drawn, shown, app);
+    });
+    tick(window, SETTLED);
+}
+
+fn bounds_of(window: &mut VisualTestContext, text: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    window.debug_bounds(text).expect("the notice is drawn")
+}
+
+#[gpui::test]
+fn a_short_notice_is_only_as_wide_as_its_line_and_a_long_one_is_wider(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    push(&shell, window, "Copied.", None);
+    let short = bounds_of(window, "Copied.");
+    assert_eq!(short.size.height, px(tokens::LINE_HEIGHT));
+    let right =
+        f32::from(window.update(|drawn, _| drawn.viewport_size().width)) - (16.0 + 16.0 + 1.0);
+    assert!(
+        (f32::from(short.right()) - right).abs() <= 1.0,
+        "the short notice keeps to the right edge"
+    );
+    push(
+        &shell,
+        window,
+        "The capture stopped because the adapter went away, so choose another one.",
+        None,
+    );
+    let long = bounds_of(
+        window,
+        "The capture stopped because the adapter went away, so choose another one.",
+    );
+    assert!(f32::from(short.size.width) * 4.0 < f32::from(long.size.width));
+}
+
+#[gpui::test]
+fn a_short_notice_with_an_answer_keeps_its_one_line(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    push(
+        &shell,
+        window,
+        "The capture stopped.",
+        Some(super::Answer::Retry),
+    );
+    let title = bounds_of(window, "The capture stopped.");
+    let answer = bounds_of(window, "Retry");
+    assert_eq!(title.size.height, px(tokens::LINE_HEIGHT));
+    assert!(title.right() < answer.left());
+}
+
+#[gpui::test]
+fn a_long_notice_wraps_inside_a_narrow_window(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(
+        app,
+        engine_keeping(
+            &scratch,
+            TestCapture::with(vec![wi_fi()], Opening::Fails(Fault::Vanished)),
+        ),
+    );
+    window.simulate_resize(gpui::size(px(300.0), px(500.0)));
+    tick(window, SETTLED);
+    fail(&shell, window);
+    let title = bounds_of(window, "The capture stopped because the adapter went away.");
+    let answer = bounds_of(window, "Choose adapter");
+    assert!(
+        title.size.height > px(tokens::LINE_HEIGHT),
+        "the notice wraps"
+    );
+    assert!(
+        title.left() >= px(16.0),
+        "the notice starts inside the window"
+    );
+    assert!(
+        answer.right() <= px(300.0 - 16.0),
+        "the answer ends inside the window"
+    );
 }
