@@ -2,8 +2,8 @@ use crate::engine::{Engine, Unstarted};
 use crate::keymap::Keys;
 use crate::palette::Press;
 use crate::tests::{
-    capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, open_on, refresh,
-    save,
+    activate, capturing, click, engine_keeping, hearing, is_drawn, label, listed, note, open_on,
+    refresh, save,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::export::Fields;
@@ -93,6 +93,32 @@ fn an_import_shows_what_it_adds_and_keeps_yours_by_default(app: &mut TestAppCont
     );
     assert_eq!(notes(&shell, window, RIVAL).label.as_deref(), Some("Rival"));
     assert!(is_drawn(window, "Avoid 1"));
+}
+
+#[gpui::test]
+fn tab_moves_through_the_import_preview_alone(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = opened_with_a_friend(app, &scratch);
+    choose_file(window, &written(&scratch));
+    let mut passed = Vec::new();
+    loop {
+        window.simulate_keystrokes("tab");
+        window.run_until_parked();
+        let focused = window.update(|drawn, shown| drawn.focused(shown));
+        if passed.contains(&focused) {
+            break;
+        }
+        passed.push(focused);
+    }
+    assert_eq!(
+        passed.len(),
+        4,
+        "Keep mine, Use the file\u{2019}s, Cancel and Import"
+    );
+    window.simulate_keystrokes("tab tab");
+    activate(window, "space");
+    assert!(!is_drawn(window, "Import saved people"));
+    assert_eq!(notes(&shell, window, RIVAL).label, None);
 }
 
 #[gpui::test]

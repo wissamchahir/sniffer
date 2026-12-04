@@ -164,6 +164,7 @@ pub(crate) struct Shell {
     pins: Pins,
     focus: FocusHandle,
     first_run_scope: FocusHandle,
+    import_scope: FocusHandle,
     recorder: FocusHandle,
     fields: Fields,
     overlay: Option<Overlay>,
@@ -473,6 +474,7 @@ impl Shell {
             },
             focus: context.focus_handle(),
             first_run_scope: context.focus_handle(),
+            import_scope: context.focus_handle(),
             recorder: context.focus_handle(),
             fields,
             overlay: None,
@@ -1807,7 +1809,11 @@ impl Shell {
             self.move_highlight(step, window, context);
             return;
         }
-        let scope = self.first_run.map(|_| &self.first_run_scope);
+        let scope = if self.import.is_some() {
+            Some(&self.import_scope)
+        } else {
+            self.first_run.map(|_| &self.first_run_scope)
+        };
         let mut passed = Vec::new();
         loop {
             if step == Step::Previous {
@@ -4867,7 +4873,7 @@ impl Render for Shell {
         });
         let import_layer = self
             .preview()
-            .map(|preview| transfer::layer(&preview, tokens, context));
+            .map(|preview| transfer::layer(&preview, &self.import_scope, tokens, context));
         let stops = self.stops(window);
         self.grow_stops(stops.len(), context);
         self.reveal_focused(&stops, window);

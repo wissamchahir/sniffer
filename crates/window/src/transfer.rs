@@ -5,7 +5,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, Role, deferred, div, prelude::*, px,
+    AnyElement, Context, Div, FocusHandle, FontWeight, MouseButton, Role, deferred, div,
+    prelude::*, px,
 };
 use sniffer_engine::export::{self, Fields};
 use sniffer_engine::sightings::Sightings;
@@ -138,6 +139,7 @@ pub(crate) fn has_changes(report: &ImportReport) -> bool {
 
 pub(crate) fn layer(
     preview: &Preview<'_>,
+    scope: &FocusHandle,
     tokens: Tokens,
     context: &Context<'_, Shell>,
 ) -> AnyElement {
@@ -205,6 +207,7 @@ pub(crate) fn layer(
     };
     let dialog = div()
         .id("import")
+        .track_focus(scope)
         .role(Role::Dialog)
         .aria_label(wording::IMPORT_TITLE)
         .occlude()
