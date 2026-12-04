@@ -6,6 +6,7 @@ use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
 use crate::columns::Pin;
 use crate::details::Fact;
 use crate::engine::Control;
+use crate::flags::{self, Flag};
 use crate::keymap::{self, Keys};
 use crate::lists::Arrange;
 use crate::menu;
@@ -314,6 +315,7 @@ pub(crate) struct Person {
     pub(crate) label: Option<SharedString>,
     pub(crate) note: Option<SharedString>,
     pub(crate) presence: Presence,
+    pub(crate) flag: Option<Flag>,
 }
 
 impl Person {
@@ -501,6 +503,7 @@ struct Drawn {
     hint: SharedString,
     tick: Option<bool>,
     opens_step: bool,
+    flag: Option<Flag>,
     selector: String,
     hint_selector: String,
 }
@@ -681,6 +684,7 @@ fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
         hint: SharedString::default(),
         tick: None,
         opens_step: false,
+        flag: None,
     };
     match (row, shown) {
         (Row::Command(Command::Peer(person)), _) => {
@@ -694,6 +698,7 @@ fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
                 hint: hint.into(),
                 tick: None,
                 opens_step: false,
+                flag: person.flag,
             }
         }
         (Row::Command(command), _) => {
@@ -715,6 +720,7 @@ fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
                 hint: hint.into(),
                 tick: None,
                 opens_step: command.asks(),
+                flag: None,
             }
         }
         (Row::Confirm, Shown::Several(several)) => {
@@ -728,6 +734,7 @@ fn drawn(row: &Row, shown: &Shown, app: &App) -> Drawn {
                 hint: hint.into(),
                 tick: None,
                 opens_step: false,
+                flag: None,
             }
         }
         (Row::Confirm, Shown::Text(text)) => Drawn {
@@ -777,9 +784,10 @@ fn row(
     (row, order): (&Row, u64),
     drawn: Drawn,
     is_on: bool,
-    (tokens, icon_side): (Tokens, f32),
+    (tokens, scale): (Tokens, f32),
     context: &Context<'_, Shell>,
 ) -> AnyElement {
+    let icon_side = tokens::icon_side(scale);
     let quiet = if is_on { tokens.on_solid } else { tokens.muted };
     let ink = if is_on { tokens.on_solid } else { tokens.text };
     let height = if drawn.subtitle.is_some() {
@@ -832,6 +840,15 @@ fn row(
                     .debug_selector(|| mark)
                     .flex_none()
                     .child(icon.draw(ink, icon_side)),
+            )
+        })
+        .when_some(drawn.flag, |line, flag| {
+            let flag_selector = format!("Flag {title} {}", flag.code());
+            line.child(
+                div()
+                    .debug_selector(|| flag_selector)
+                    .flex_none()
+                    .child(flags::mark(Some(flag), scale, tokens)),
             )
         })
         .child(
@@ -901,9 +918,10 @@ pub(crate) fn layer(
     rows: &[Row],
     (search, scroll, recorder): (&Entity<InputState>, &ScrollHandle, &FocusHandle),
     tokens: Tokens,
-    icon_side: f32,
+    scale: f32,
     context: &Context<'_, Shell>,
 ) -> AnyElement {
+    let icon_side = tokens::icon_side(scale);
     let shown = palette.shown();
     let chosen = palette.chosen().min(rows.len().saturating_sub(1));
     let lines = rows.iter().zip(0_u64..).map(|(each, order)| {
@@ -912,7 +930,7 @@ pub(crate) fn layer(
             (each, order),
             drawn(each, shown, context),
             is_on,
-            (tokens, icon_side),
+            (tokens, scale),
             context,
         )
     });

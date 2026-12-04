@@ -306,6 +306,10 @@ impl Flag {
             .or_else(|| Self::of(name))
     }
 
+    pub(crate) fn code(self) -> &'static str {
+        self.code
+    }
+
     fn path(self, scale: f32) -> String {
         format!("{FOLDER}{}/{}.svg", tokens::dot_pixels(scale), self.code)
     }

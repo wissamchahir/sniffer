@@ -786,6 +786,28 @@ fn the_palette_finds_peers_by_address_label_and_note_with_their_status(app: &mut
 }
 
 #[gpui::test]
+fn a_peer_row_shows_its_country_flag_here_or_not(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    save(
+        &shell,
+        window,
+        vec![label(GOOGLE, "Alice"), label(QUAD, "Bob")],
+    );
+    press(window, Keys::Palette);
+    window.simulate_input("alice");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Presence Alice Here now"));
+    assert!(is_drawn(window, "Flag Alice US"));
+    key(window, "escape");
+    press(window, Keys::Palette);
+    window.simulate_input("bob");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Presence Bob Not here"));
+    assert!(is_drawn(window, "Flag Bob US"));
+}
+
+#[gpui::test]
 fn a_peer_row_covers_its_address_while_addresses_are_hidden(app: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);

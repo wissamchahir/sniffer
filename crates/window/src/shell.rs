@@ -14,6 +14,7 @@ use crate::engine::{Control, Engine, LOOK_INTERVAL, News};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::fit::{self, Arrangement};
+use crate::flags::Flag;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
@@ -621,7 +622,7 @@ impl Shell {
     fn people(&self) -> Vec<palette::Person> {
         let notebook = self.engine.notebook().ok();
         let addresses = self.choices.addresses;
-        let person = |address: IpAddr, presence| palette::Person {
+        let person = |address: IpAddr, presence, flag| palette::Person {
             address,
             shown: wording::address(address, addresses).into(),
             label: notebook
@@ -631,18 +632,24 @@ impl Shell {
                 .and_then(|known| known.notes.get(&address))
                 .map(|text| SharedString::from(text.clone())),
             presence,
+            flag,
         };
+        let flag_of = |sighting: &Sighting| Flag::of(&sighting.country.as_ref()?.code);
         let here: Vec<palette::Person> = self.engine.view().map_or_else(Vec::new, |view| {
             view.sightings
                 .rows
                 .iter()
                 .map(|sighting| {
                     let status = Status::of(sighting, &view.sightings);
-                    person(sighting.address, palette::Presence::Here(status))
+                    person(
+                        sighting.address,
+                        palette::Presence::Here(status),
+                        flag_of(sighting),
+                    )
                 })
                 .collect()
         });
-        let saved: BTreeSet<IpAddr> = notebook
+        let saved: Vec<IpAddr> = notebook
             .into_iter()
             .flat_map(|known| {
                 known
@@ -653,13 +660,21 @@ impl Shell {
                     .copied()
             })
             .filter(|address| here.iter().all(|found| found.address != *address))
+            .collect::<BTreeSet<IpAddr>>()
+            .into_iter()
             .collect();
+        let away = self
+            .engine
+            .sniffer()
+            .map_or_default(|sniffer| sniffer.sightings_of(&saved).rows);
         here.into_iter()
-            .chain(
-                saved
-                    .into_iter()
-                    .map(|address| person(address, palette::Presence::NotHere)),
-            )
+            .chain(saved.into_iter().map(|address| {
+                let flag = away
+                    .iter()
+                    .find(|sighting| sighting.address == address)
+                    .and_then(flag_of);
+                person(address, palette::Presence::NotHere, flag)
+            }))
             .collect()
     }
 
@@ -4809,7 +4824,7 @@ impl Render for Shell {
                     &self.palette_rows(context),
                     (&self.command_search, &self.command_scroll, &self.recorder),
                     tokens,
-                    icon_side,
+                    window.scale_factor(),
                     context,
                 ),
                 Overlay::Filter(menu) => menu::popover(
