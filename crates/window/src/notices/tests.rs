@@ -15,10 +15,12 @@ use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery, Volume};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{Fault, Observation};
 use sniffer_engine::capturing::CaptureState;
-use sniffer_engine::storage::{Edit, SettingValue};
+use sniffer_engine::setting::WindowWord;
+use sniffer_engine::storage::{Edit, ListColor, ListName, SavedList, SettingValue};
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, wi_fi};
 use sniffer_engine::toast::{Blocker, Notice, Refusal};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
@@ -295,6 +297,107 @@ fn an_alert_marks_the_hidden_sidebars_button_until_you_come_back(app: &mut TestA
     window.update(|opened, _| opened.activate_window());
     window.run_until_parked();
     assert!(!is_drawn(window, "Unseen in the sidebar"));
+}
+
+#[gpui::test]
+fn an_unseen_alert_keeps_its_mark_and_count_after_a_restart(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Everyone"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (again, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_drawn(reopened, "Unseen Everyone"));
+    assert_eq!(badge(&again, reopened).as_deref(), Some("1"));
+    click(reopened, "Everyone");
+    assert!(!is_drawn(reopened, "Unseen Everyone"));
+    assert_eq!(badge(&again, reopened), None);
+}
+
+#[gpui::test]
+fn an_alert_seen_before_a_restart_stays_seen_after_it(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    new_peers_on(&shell, window);
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Everyone"));
+    click(window, "Everyone");
+    click(window, "Devices");
+    assert!(!is_drawn(window, "Unseen Everyone"));
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (again, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_drawn(reopened, "Devices"));
+    assert!(!is_drawn(reopened, "Unseen Everyone"));
+    assert_eq!(badge(&again, reopened), None);
+}
+
+#[test]
+fn unseen_alerts_read_back_from_their_words_without_a_list_that_is_gone() {
+    let listed = || Alert::ListedPeer {
+        address: GOOGLE,
+        lists: vec!["Friends".to_owned(), "Crew".to_owned()],
+    };
+    let mut unseen = Unseen::default();
+    unseen.add(
+        &[listed(), Alert::NewPeer { address: GOOGLE }, listed()],
+        None,
+    );
+    let words: BTreeMap<String, String> = unseen.words().collect();
+    assert_eq!(
+        words,
+        BTreeMap::from(
+            [
+                ("unseen-line-loss", "none"),
+                ("unseen-listed-peer", "2x467269656e6473x43726577"),
+                ("unseen-listed-rejoin", "none"),
+                ("unseen-new-device", "none"),
+                ("unseen-new-peer", "1"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        )
+    );
+    let mut saved: BTreeMap<WindowWord, WindowWord> = words
+        .iter()
+        .chain([
+            (
+                &"unseen-line-loss".to_owned(),
+                &"zz-3x4-0-99999999999999999999999".to_owned(),
+            ),
+            (&"unseen-listed-rejoin".to_owned(), &"5x43726577".to_owned()),
+        ])
+        .map(|(name, value)| {
+            (
+                WindowWord::parse(name).expect("a word"),
+                WindowWord::parse(value).expect("a word"),
+            )
+        })
+        .collect();
+    let friends = [SavedList {
+        name: ListName::parse("Friends").expect("a name"),
+        color: ListColor::Blue,
+    }];
+    let mut only_friends = Unseen::default();
+    let in_friends = Alert::ListedPeer {
+        address: GOOGLE,
+        lists: vec!["Friends".to_owned()],
+    };
+    only_friends.add(
+        &[
+            Alert::NewPeer { address: GOOGLE },
+            in_friends.clone(),
+            in_friends,
+        ],
+        None,
+    );
+    assert_eq!(Unseen::read(&saved, &friends), only_friends);
+    saved.clear();
+    assert_eq!(Unseen::read(&saved, &friends), Unseen::default());
 }
 
 #[gpui::test]

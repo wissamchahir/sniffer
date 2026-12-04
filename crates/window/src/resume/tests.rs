@@ -2,6 +2,7 @@ use super::{Opening, Placement, Resume};
 use crate::columns::Pin;
 use crate::filters::{Field, Filters};
 use crate::keymap::Keys;
+use crate::notices::Unseen;
 use crate::palette::System;
 use crate::peers::{Column, Sort};
 use crate::settings::Category;
@@ -85,6 +86,7 @@ fn reads_each_remembered_word_and_falls_back_on_one_it_cannot_show() {
             pinned: 3,
             filters,
             category: Category::Appearance,
+            unseen: Unseen::default(),
         }
     );
     let unknown = saved(&[

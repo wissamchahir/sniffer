@@ -1,5 +1,6 @@
 use crate::choices::{hex, unhex};
 use crate::filters::{Field, Filters};
+use crate::notices::Unseen;
 use crate::peers::{Column, Sort};
 use crate::settings::Category;
 use crate::sidebar::Place;
@@ -40,6 +41,7 @@ pub(crate) struct Resume {
     pub(crate) pinned: usize,
     pub(crate) filters: Filters,
     pub(crate) category: Category,
+    pub(crate) unseen: Unseen,
 }
 
 impl Default for Resume {
@@ -50,6 +52,7 @@ impl Default for Resume {
             pinned: 1,
             filters: Filters::default(),
             category: Category::default(),
+            unseen: Unseen::default(),
         }
     }
 }
@@ -95,6 +98,7 @@ impl Resume {
                         .find(|category| category.word() == word)
                 })
                 .unwrap_or(first.category),
+            unseen: Unseen::read(saved, lists),
         }
     }
 
@@ -136,6 +140,7 @@ impl Resume {
             };
             words.insert(filter_name(field), value);
         }
+        words.extend(self.unseen.words());
         words
     }
 }

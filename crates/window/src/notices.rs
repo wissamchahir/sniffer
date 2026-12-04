@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::choices::Addresses;
+use crate::choices::{Addresses, hex, unhex};
 use crate::engine::{Control, News};
 use crate::shell::Shell;
 use crate::sidebar::Place;
@@ -17,17 +17,20 @@ use sniffer_engine::alerts::{Alert, AlertKind, AlertSettings, Delivery, Volume, 
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::badge::{self as taskbar, Badge, Colors};
 use sniffer_engine::capture::Fault;
+use sniffer_engine::setting::WindowWord;
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::sound::play;
-use sniffer_engine::storage::ListName;
+use sniffer_engine::storage::{ListName, SavedList};
 use sniffer_engine::toast::{Blocker, Notice, Refusal};
 #[cfg(all(windows, not(test)))]
 use sniffer_engine::toast::{activated as toasts_activated, show_opening};
+use std::collections::BTreeMap;
 #[cfg(all(windows, not(test)))]
 use std::ffi::c_void;
 use std::net::IpAddr;
 #[cfg(all(windows, not(test)))]
 use std::ptr;
+use strum::VariantArray as _;
 
 const PEER: &str = "peer ";
 const LIST: &str = "list ";
@@ -35,6 +38,10 @@ const EVERYONE: &str = "everyone";
 const DEVICES: &str = "devices";
 const MOST_COUNTED: usize = 99;
 const NOTIFICATION_SETTINGS: &str = "ms-settings:notifications";
+const UNSEEN: &str = "unseen-";
+const NONE: &str = "none";
+const GROUPS_BETWEEN: char = '-';
+const LIST_MARK: char = 'x';
 
 struct Refused;
 
@@ -136,39 +143,129 @@ impl Opens {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Unread {
+    kind: AlertKind,
+    places: Vec<Place>,
+    count: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Unseen(Vec<(AlertKind, Vec<Place>)>);
+pub(crate) struct Unseen(Vec<Unread>);
 
 impl Unseen {
     fn add(&mut self, alerts: &[Alert], looking_at: Option<&Place>) {
-        self.0.extend(alerts.iter().filter_map(|alert| {
-            let places = places(alert);
-            (!looking_at.is_some_and(|place| places.contains(place)))
-                .then_some((alert.kind(), places))
-        }));
+        for alert in alerts {
+            let places = places(alert.kind(), lists(alert));
+            if !looking_at.is_some_and(|place| places.contains(place)) {
+                self.add_group(alert.kind(), places, 1);
+            }
+        }
+    }
+
+    fn add_group(&mut self, kind: AlertKind, places: Vec<Place>, count: usize) {
+        match self
+            .0
+            .iter_mut()
+            .find(|group| group.kind == kind && group.places == places)
+        {
+            Some(group) => group.count = group.count.saturating_add(count),
+            None => self.0.push(Unread {
+                kind,
+                places,
+                count,
+            }),
+        }
     }
 
     pub(crate) fn saw(&mut self, place: &Place) {
-        self.0.retain(|(_, places)| !places.contains(place));
+        self.0.retain(|group| !group.places.contains(place));
     }
 
     pub(crate) fn is_marked(&self, place: &Place, settings: AlertSettings) -> bool {
-        self.0.iter().any(|(kind, places)| {
-            settings.delivers(*kind, Delivery::Mark) && places.contains(place)
+        self.0.iter().any(|group| {
+            settings.delivers(group.kind, Delivery::Mark) && group.places.contains(place)
         })
     }
 
     pub(crate) fn is_any_marked(&self, settings: AlertSettings) -> bool {
         self.0
             .iter()
-            .any(|(kind, places)| settings.delivers(*kind, Delivery::Mark) && !places.is_empty())
+            .any(|group| settings.delivers(group.kind, Delivery::Mark) && !group.places.is_empty())
     }
 
     pub(crate) fn count(&self, settings: AlertSettings) -> usize {
         self.0
             .iter()
-            .filter(|(kind, _)| settings.delivers(*kind, Delivery::Badge))
-            .count()
+            .filter(|group| settings.delivers(group.kind, Delivery::Badge))
+            .fold(0, |count, group| count.saturating_add(group.count))
+    }
+
+    pub(crate) fn read(
+        saved: &BTreeMap<WindowWord, WindowWord>,
+        saved_lists: &[SavedList],
+    ) -> Self {
+        let mut unseen = Self::default();
+        for &kind in AlertKind::VARIANTS {
+            let name = unseen_name(kind);
+            let Some((_, value)) = saved.iter().find(|(found, _)| found.text() == name) else {
+                continue;
+            };
+            for group in value.text().split(GROUPS_BETWEEN) {
+                let mut parts = group.split(LIST_MARK);
+                let Some(count) = parts
+                    .next()
+                    .and_then(|counted| counted.parse::<usize>().ok())
+                    .filter(|&counted| counted > 0)
+                else {
+                    continue;
+                };
+                let Some(names) = parts.map(unhex).collect::<Option<Vec<String>>>() else {
+                    continue;
+                };
+                let kept: Vec<String> = names
+                    .into_iter()
+                    .filter(|list| {
+                        saved_lists
+                            .iter()
+                            .any(|saved_list| saved_list.name.text() == list)
+                    })
+                    .collect();
+                let places = places(kind, &kept);
+                if !places.is_empty() {
+                    unseen.add_group(kind, places, count);
+                }
+            }
+        }
+        unseen
+    }
+
+    pub(crate) fn words(&self) -> impl Iterator<Item = (String, String)> {
+        AlertKind::VARIANTS.iter().map(|&kind| {
+            let groups: Vec<String> = self
+                .0
+                .iter()
+                .filter(|group| group.kind == kind)
+                .map(|group| {
+                    group
+                        .places
+                        .iter()
+                        .filter_map(Place::list_name)
+                        .map(hex)
+                        .fold(group.count.to_string(), |mut word, list| {
+                            word.push(LIST_MARK);
+                            word.push_str(&list);
+                            word
+                        })
+                })
+                .collect();
+            let value = if groups.is_empty() {
+                NONE.to_owned()
+            } else {
+                groups.join(&GROUPS_BETWEEN.to_string())
+            };
+            (unseen_name(kind), value)
+        })
     }
 }
 
@@ -184,26 +281,34 @@ pub(crate) struct Reach<'shell, System, Sound> {
 }
 
 fn shared_list(group: &[&Alert]) -> Option<Place> {
-    let mut lists = group.iter().map(|alert| match alert {
-        Alert::ListedPeer { lists, .. } | Alert::ListedRejoin { lists, .. } => lists.as_slice(),
-        Alert::NewPeer { .. } | Alert::NewDevice { .. } | Alert::LineLoss { .. } => &[],
-    });
-    let first = lists.next()?;
+    let mut named = group.iter().map(|alert| lists(alert));
+    let first = named.next()?;
     first
         .iter()
-        .find(|name| lists.clone().all(|other| other.contains(name)))
+        .find(|name| named.clone().all(|other| other.contains(name)))
         .map(|name| Place::List(SharedString::from(name.clone())))
 }
 
-fn places(alert: &Alert) -> Vec<Place> {
+fn lists(alert: &Alert) -> &[String] {
     match alert {
-        Alert::NewPeer { .. } | Alert::LineLoss { .. } => vec![Place::Everyone],
-        Alert::ListedPeer { lists, .. } | Alert::ListedRejoin { lists, .. } => lists
+        Alert::ListedPeer { lists, .. } | Alert::ListedRejoin { lists, .. } => lists,
+        Alert::NewPeer { .. } | Alert::NewDevice { .. } | Alert::LineLoss { .. } => &[],
+    }
+}
+
+fn places(kind: AlertKind, lists: &[String]) -> Vec<Place> {
+    match kind {
+        AlertKind::NewPeer | AlertKind::LineLoss => vec![Place::Everyone],
+        AlertKind::ListedPeer | AlertKind::ListedRejoin => lists
             .iter()
             .map(|name| Place::List(SharedString::from(name.clone())))
             .collect(),
-        Alert::NewDevice { .. } => vec![Place::Devices],
+        AlertKind::NewDevice => vec![Place::Devices],
     }
+}
+
+fn unseen_name(kind: AlertKind) -> String {
+    format!("{UNSEEN}{}", kind.word())
 }
 
 pub(crate) fn badge(count: usize) -> Option<String> {

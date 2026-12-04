@@ -247,7 +247,7 @@ impl Shell {
                                 }
                             }
                             opened.show_badge(opened_window);
-                            if has_changed {
+                            if has_changed || !news.alerts.is_empty() {
                                 shell_context.notify();
                             }
                         });
@@ -414,6 +414,7 @@ impl Shell {
             .detach();
         keymap::bind(context, Keymap::read(&saved));
         let kept = Resume::read(&saved, engine.lists(), &choices.hidden);
+        let unseen = kept.unseen.clone();
         context.observe_self(Self::keep).detach();
         let opening = (choices.first_run == FirstRun::Unseen && engine.notebook().is_ok())
             .then_some(first_run::Step::Welcome);
@@ -490,7 +491,7 @@ impl Shell {
             first_run: opening,
             kept,
             placement: Placement::of(window, context),
-            unseen: Unseen::default(),
+            unseen,
             badged: 0,
         };
         shell.choose(shell.kept.place.clone(), context);
@@ -511,6 +512,7 @@ impl Shell {
             pinned: self.pins.pinned,
             filters: self.filters.clone(),
             category: self.spot.category,
+            unseen: self.unseen.clone(),
         }
     }
 

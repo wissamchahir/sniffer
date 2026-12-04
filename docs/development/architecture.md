@@ -360,6 +360,10 @@ While the window isn't active, each alert kind whose notification switch is on a
 Selecting a notice or a notification opens the peer it names, or else the list all its peers share, Devices for a new device, or Everyone.
 A notification carries that place in its tag, and the shell replaces gpui-component's handler for a selected notification, because Sniffer never sends one through gpui-component.
 An alert stays unseen in `notices::Unseen` until its place is open while the window is active.
+`notices::Unseen` counts its alerts by kind and by the places they're about, and keeps them as `unseen-<kind>` window words, so the marks and the badge come back after a restart.
+Each word holds a count for each group of places, with the names of its lists in hex, and `none` when that kind has no unseen alert.
+An alert seen before a restart is gone from these words, so it never comes back as unseen.
+On reading, a list that no longer exists leaves its group, and a group left with no list goes.
 The sidebar marks each place that has an unseen alert whose sidebar mark switch is on with the same accent square as a list's unseen mark, so a list shows it for either reason.
 On Windows, the taskbar button shows the count of unseen alerts whose badge switch is on through `badge::show`, and above 99 it shows 99+, as Windows' own badges do.
 Each batch of alerts with a sound switch on plays the notification sound once at the Sound volume, through `sound::play` on Windows.
