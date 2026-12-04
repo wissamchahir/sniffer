@@ -159,6 +159,7 @@ pub(crate) struct Shell {
     recorder: FocusHandle,
     fields: Fields,
     overlay: Option<Overlay>,
+    focus_before_popup: Option<FocusHandle>,
     source_area: Area,
     filters: Filters,
     filter_area: Area,
@@ -438,6 +439,7 @@ impl Shell {
             recorder: context.focus_handle(),
             fields,
             overlay: None,
+            focus_before_popup: None,
             source_area: Area::default(),
             filters: kept.filters.clone(),
             filter_area: Area::default(),
@@ -1173,7 +1175,6 @@ impl Shell {
                 if !self.place.is_session() {
                     self.place = Place::Everyone;
                 }
-                window.focus(&self.focus, context);
                 self.open_columns(window, context);
             }
             Command::Undo => self.undo(window, context),
@@ -2595,17 +2596,20 @@ impl Shell {
         {
             self.select(address, window, context);
         }
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Row(Menu { address, position }));
+        self.open_popup(Overlay::Row(Menu { address, position }), window, context);
         context.notify();
     }
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let neighbourhood = self.neighbourhood();
-        self.open_popup(Overlay::Picker(Picker {
-            neighbourhood,
-            highlighted: 0,
-        }));
+        self.open_popup(
+            Overlay::Picker(Picker {
+                neighbourhood,
+                highlighted: 0,
+            }),
+            window,
+            context,
+        );
         self.source_search.update(context, |input, input_context| {
             input.set_value("", window, input_context);
             input.focus(window, input_context);
@@ -2682,7 +2686,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.open_popup(Overlay::Filter(FilterMenu::at(field)));
+        self.open_popup(Overlay::Filter(FilterMenu::at(field)), window, context);
         self.filter_search.update(context, |input, input_context| {
             input.set_value("", window, input_context);
             input.focus(window, input_context);
@@ -2777,8 +2781,7 @@ impl Shell {
     }
 
     pub(crate) fn open_columns(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Columns);
+        self.open_popup(Overlay::Columns, window, context);
         context.notify();
     }
 
@@ -2789,8 +2792,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Heading(column, position));
+        self.open_popup(Overlay::Heading(column, position), window, context);
         context.notify();
     }
 
@@ -2874,8 +2876,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Arrange(list, position));
+        self.open_popup(Overlay::Arrange(list, position), window, context);
         context.notify();
     }
 
@@ -2886,8 +2887,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Place(place, position));
+        self.open_popup(Overlay::Place(place, position), window, context);
         context.notify();
     }
 
@@ -3014,10 +3014,33 @@ impl Shell {
         true
     }
 
-    fn open_popup(&mut self, overlay: Overlay) {
+    fn open_popup(
+        &mut self,
+        overlay: Overlay,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        if self.focus_before_popup.is_none() {
+            self.focus_before_popup = window.focused(context);
+        }
+        window.focus(&self.focus, context);
         self.menu_scroll = ScrollHandle::new();
         self.revealed = None;
         self.overlay = Some(overlay);
+    }
+
+    fn give_back_focus(
+        &self,
+        before: &FocusHandle,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) {
+        let is_resting = window
+            .focused(context)
+            .is_none_or(|focused| focused == self.focus || !focused.is_rendered(window));
+        if is_resting && before.is_rendered(window) {
+            window.focus(before, context);
+        }
     }
 
     pub(crate) fn close_overlay(&mut self, context: &mut Context<'_, Self>) {
@@ -4089,8 +4112,7 @@ impl Shell {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) {
-        self.focus.focus(window, context);
-        self.open_popup(Overlay::Fact(fact, position));
+        self.open_popup(Overlay::Fact(fact, position), window, context);
         context.notify();
     }
 
@@ -4250,6 +4272,13 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.overlay.is_none()
+            && let Some(before) = self.focus_before_popup.take()
+        {
+            context.defer_in(window, move |shell, deferred_window, shell_context| {
+                shell.give_back_focus(&before, deferred_window, shell_context);
+            });
+        }
         self.width = f32::from(window.viewport_size().width);
         self.trail.see(self.visit());
         let tokens = self.tokens();

@@ -4,7 +4,7 @@ use crate::keymap::Keys;
 use crate::palette::System;
 use crate::sidebar::Place;
 use crate::tests::past_first_run;
-use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save};
+use crate::tests::{capturing, engine as engine_on, engine_keeping, hearing, listed, save, search};
 use crate::tokens::Appearance;
 use crate::wording;
 use gpui::{
@@ -758,4 +758,64 @@ fn the_palette_opens_after_the_filter_popover_closes_each_way(app: &mut TestAppC
         );
         assert!(palette_opens(window), "after {close}");
     }
+}
+
+fn searched(shell: &Entity<Shell>, window: &VisualTestContext) -> String {
+    shell.read_with(window, |view, read| {
+        view.search.read(read).value().to_string()
+    })
+}
+
+#[gpui::test]
+fn the_columns_chooser_gives_the_keyboard_back_to_the_search_field(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (shell, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    search(window, "8.8");
+    for close in ["escape", "down escape", "Columns"] {
+        shell.update_in(window, Shell::open_columns);
+        window.run_until_parked();
+        assert!(is_drawn(window, "Column Address On"), "{close}");
+        if close == "Columns" {
+            click(window, close);
+        } else {
+            window.simulate_keystrokes(close);
+            window.run_until_parked();
+        }
+        assert!(!is_drawn(window, "Column Address On"), "{close} closes it");
+        window.simulate_input("x");
+        window.run_until_parked();
+        assert_eq!(searched(&shell, &*window), "8.8x", "after {close}");
+        window.simulate_keystrokes("backspace");
+        window.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn the_filter_popover_gives_the_keyboard_back_to_the_search_field(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (shell, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    search(window, "8.8");
+    window.simulate_keystrokes(Keys::Filter.binding(System::CURRENT));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Filter IP version"));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Filter IP version"));
+    window.simulate_input("x");
+    window.run_until_parked();
+    assert_eq!(searched(&shell, &*window), "8.8x");
+}
+
+#[gpui::test]
+fn a_menu_opened_from_the_table_gives_the_keyboard_back_to_the_table(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (shell, window) = capturing(app, engine_on(hearing(&[peer])), 1);
+    click(window, "Address of 8.8.8.8: 8.8.8.8");
+    click(window, "Columns");
+    window.simulate_keystrokes("down escape");
+    window.run_until_parked();
+    window.simulate_input("x");
+    window.run_until_parked();
+    assert_eq!(searched(&shell, &*window), "");
+    assert!(palette_opens(window));
 }
