@@ -1956,6 +1956,7 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Addresses(Addresses::Hidden) => HIDE_ADDRESSES.to_owned(),
         Command::Setting(next) => next.name.clone(),
         Command::Zoom => "Zoom table".to_owned(),
+        Command::RowMenu => "Open row menu".to_owned(),
         Command::TextSize(Resize::Increase) => "Increase text size".to_owned(),
         Command::TextSize(Resize::Decrease) => "Decrease text size".to_owned(),
         Command::TextSize(Resize::Reset) => "Reset text size".to_owned(),
@@ -2029,6 +2030,7 @@ pub(crate) fn key_name(key: &str, system: System) -> Option<&'static str> {
         "delete" => ("\u{2326}", "Delete"),
         "tab" => ("\u{21E5}", "Tab"),
         "space" => ("Space", "Space"),
+        "menu" => ("Menu", "Menu"),
         _ => return None,
     };
     Some(match system {

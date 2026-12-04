@@ -185,6 +185,7 @@ pub(crate) enum Command {
     CopyDebug,
     ChangeShortcut,
     Row(menu::Choice),
+    RowMenu,
     Arrange(ListName, Arrange),
     Pin(Pin),
     CopyFact(Fact),
@@ -391,6 +392,7 @@ impl Command {
             | Self::CopyDebug
             | Self::ChangeShortcut
             | Self::Row(_)
+            | Self::RowMenu
             | Self::Arrange(..)
             | Self::Pin(_)
             | Self::CopyFact(_)
@@ -436,6 +438,7 @@ impl Command {
             Self::Row(menu::Choice::CopyRow) => Some(Keys::CopyRow),
             Self::Row(menu::Choice::Label) => Some(Keys::Label),
             Self::Row(menu::Choice::Hide) => Some(Keys::Hide),
+            Self::RowMenu => Some(Keys::RowMenu),
             Self::Sidebar(_) => Some(Keys::Sidebar),
             Self::Details(_) => Some(Keys::Details),
             Self::Charts(_) => Some(Keys::Charts),
@@ -555,7 +558,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
         .chain(
             offered
                 .has_selection
-                .then_some([Command::Copy, Command::AddToList])
+                .then_some([Command::Copy, Command::AddToList, Command::RowMenu])
                 .into_iter()
                 .flatten(),
         )

@@ -243,6 +243,39 @@ fn hiding_selected_rows_names_how_many_are_game_servers_and_hides_all_when_confi
 }
 
 #[gpui::test]
+fn shift_f10_opens_the_selected_row_menu_under_the_row(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER, AWAY])), 2);
+    window.simulate_keystrokes("shift-f10");
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Menu Copy address"), "no row is selected");
+    click(window, QUAD);
+    window.simulate_keystrokes("shift-f10");
+    window.run_until_parked();
+    for entry in [
+        "Menu Copy address",
+        "Menu Copy row",
+        "Menu Label",
+        "Menu Add to list\u{2026}",
+        "Menu Show only this country",
+        "Menu Show only this network",
+        "Menu Hide this address",
+        "Menu Hide this network",
+    ] {
+        assert!(is_drawn(window, entry), "{entry}");
+    }
+    let row = window.debug_bounds(QUAD).expect("the row is drawn");
+    let first = window
+        .debug_bounds("Menu Copy address")
+        .expect("the menu is drawn");
+    assert!(first.top() >= row.top(), "the menu opens at the row");
+    click(window, "Menu Copy address");
+    assert_eq!(
+        window.read_from_clipboard().and_then(|item| item.text()),
+        Some("9.9.9.9".to_owned())
+    );
+}
+
+#[gpui::test]
 fn hide_without_a_notebook_says_why(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     right_click(window, ROW);

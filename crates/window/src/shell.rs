@@ -1234,6 +1234,7 @@ impl Shell {
             }
             Command::Setting(next) => self.change_setting(next.change, window, context),
             Command::Zoom => self.is_zoomed = !self.is_zoomed,
+            Command::RowMenu => self.open_row_menu(window, context),
             Command::Navigate(way) => self.navigate(way, window, context),
             Command::TextSize(resize) => {
                 let text = self.choices.text.after(resize);
@@ -1485,18 +1486,49 @@ impl Shell {
             return;
         };
         self.select(address, window, context);
+        if let Some(row) = self.shown_row(address, context) {
+            self.rows_scroll
+                .scroll_to_item(row, ScrollStrategy::Nearest);
+        }
+    }
+
+    fn shown_row(&self, address: IpAddr, context: &App) -> Option<usize> {
         let query = self.query(context);
-        let shown = match self.saved(&query) {
+        match self.saved(&query) {
             Some(saved) => saved
                 .rows()
                 .iter()
                 .position(|row| *row == Row::Person(address)),
-            None => Some(at),
-        };
-        if let Some(row) = shown {
-            self.rows_scroll
-                .scroll_to_item(row, ScrollStrategy::Nearest);
+            None => self
+                .order(context)
+                .iter()
+                .position(|shown| *shown == address),
         }
+    }
+
+    fn below_row(&self, row: usize) -> Point<Pixels> {
+        let Ok(state) = self.rows_scroll.0.try_borrow() else {
+            return Point::default();
+        };
+        let bounds = state.base_handle.bounds();
+        let top = f32::from(bounds.top());
+        let row_height = self.row_height();
+        let rows_above = f32::from(u16::try_from(row.saturating_add(1)).unwrap_or(u16::MAX));
+        let bottom = top + f32::from(state.base_handle.offset().y) + row_height * rows_above;
+        Point::new(
+            px(f32::from(bounds.left()) + row_height),
+            px(bottom.min(f32::from(bounds.bottom())).max(top)),
+        )
+    }
+
+    fn open_row_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(address) = self.selected() else {
+            return;
+        };
+        let position = self
+            .shown_row(address, context)
+            .map_or_else(Point::default, |row| self.below_row(row));
+        self.open_menu(address, position, window, context);
     }
 
     fn page(&self) -> usize {

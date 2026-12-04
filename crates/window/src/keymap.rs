@@ -28,7 +28,7 @@ const OURS: &str = "sniffer::";
 pub(crate) const WINDOW_CONTEXT: &str = "window";
 pub(crate) const RECORDING_CONTEXT: &str = RECORDING;
 
-const PLAIN: [Keys; 39] = [
+const PLAIN: [Keys; 40] = [
     Keys::Palette,
     Keys::GoTo,
     Keys::Settings,
@@ -42,6 +42,7 @@ const PLAIN: [Keys; 39] = [
     Keys::Label,
     Keys::AddToList,
     Keys::Hide,
+    Keys::RowMenu,
     Keys::ClearFilters,
     Keys::Columns,
     Keys::Sidebar,
@@ -103,6 +104,7 @@ pub(crate) enum Keys {
     CopyRow,
     Label,
     Hide,
+    RowMenu,
     Details,
     Charts,
     Addresses,
@@ -157,6 +159,7 @@ impl Keys {
             Self::CopyRow => "copy-row",
             Self::Label => "label",
             Self::Hide => "hide",
+            Self::RowMenu => "row-menu",
             Self::Details => "details",
             Self::Charts => "charts",
             Self::Addresses => "addresses",
@@ -208,6 +211,8 @@ impl Keys {
             (Self::Forward, System::Windows) => &["alt-right"],
             (Self::Reveal, System::Mac) => &["cmd-alt-t"],
             (Self::Reveal, System::Windows) => &["ctrl-shift-t"],
+            (Self::RowMenu, System::Mac) => &["shift-f10"],
+            (Self::RowMenu, System::Windows) => &["shift-f10", "menu"],
             (Self::GoTo, System::Mac) => &["cmd-k"],
             (Self::GoTo, System::Windows) => &["ctrl-k"],
             (Self::Page(page), System::Mac) => page.keys().0,
@@ -289,6 +294,7 @@ impl Keys {
             Self::CopyRow => Command::Row(menu::Choice::CopyRow),
             Self::Label => Command::Row(menu::Choice::Label),
             Self::Hide => Command::Row(menu::Choice::Hide),
+            Self::RowMenu => Command::RowMenu,
             Self::SwitchAppearance => Command::SwitchAppearance,
             Self::ChangeColorway => Command::ChangeColorway,
             Self::OpenFirstRun => Command::OpenFirstRun,
