@@ -385,7 +385,7 @@ A part below the table shows only while the rest of the window keeps the 500-pix
 A details pane below the table moves beside it while it fits only there, and a pane that fits neither way shows below the table.
 Each part comes back as the window grows.
 The window draws these parts from the saved choices without saving anything, so the details placement, the sidebar width and the charts choice stay as you set them.
-The sidebar's edge hides while the window narrows the sidebar.
+The sidebar's edge hides while the window is under 1008 pixels wide, so a drag can't save a width the window doesn't draw.
 
 ### Commands and keys
 

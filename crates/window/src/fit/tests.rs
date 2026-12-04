@@ -2,7 +2,7 @@ use super::{Arrangement, Room};
 use crate::choices::{Charts, Details, SidebarWidth};
 use crate::keymap::Keys;
 use crate::palette::System;
-use crate::tests::{capturing, click, engine, hearing, is_drawn};
+use crate::tests::{capturing, click, drag_edge, engine, hearing, is_drawn};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -186,4 +186,18 @@ fn a_shorter_window_hides_the_charts_first_then_moves_the_details_beside(app: &m
     for (room, expected) in steps.iter().chain(steps.iter().rev()) {
         assert_eq!(&seen(window, *room), expected, "{room:?}");
     }
+}
+
+#[gpui::test]
+fn a_narrow_window_offers_no_sidebar_edge_even_for_an_icon_sidebar(app: &mut TestAppContext) {
+    let peer = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+    let (_, window) = capturing(app, engine(hearing(&[peer])), 1);
+    drag_edge(window, -200.0);
+    assert!(!is_drawn(window, "Session"), "the sidebar shows icons");
+    window.simulate_resize(size(px(1000.0), px(900.0)));
+    window.run_until_parked();
+    assert!(!is_drawn(window, "Resize sidebar"));
+    window.simulate_resize(size(px(1440.0), px(900.0)));
+    window.run_until_parked();
+    assert!(is_drawn(window, "Resize sidebar"));
 }

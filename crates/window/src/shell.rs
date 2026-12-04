@@ -3689,13 +3689,14 @@ impl Shell {
             sidebar: self.choices.sidebar_width,
             charts: self.choices.charts,
         }
-        .within(
-            fit::Room {
-                width: self.width,
-                height: self.height,
-            },
-            self.details_shown().is_some(),
-        )
+        .within(self.room(), self.details_shown().is_some())
+    }
+
+    fn room(&self) -> fit::Room {
+        fit::Room {
+            width: self.width,
+            height: self.height,
+        }
     }
 
     fn sidebar_room(&self) -> f32 {
@@ -4632,7 +4633,7 @@ impl Render for Shell {
                         hovered: self.hovered_heading,
                         folded: &self.choices.folded,
                         width: arranged.sidebar,
-                        can_resize: arranged.sidebar == self.choices.sidebar_width,
+                        can_resize: self.room().is_large(),
                         renaming: self.renaming.as_ref(),
                         side: self.choices.sidebar_side,
                         text: self.choices.sidebar_text,

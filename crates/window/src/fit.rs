@@ -17,6 +17,12 @@ pub(crate) struct Room {
     pub(crate) height: f32,
 }
 
+impl Room {
+    pub(crate) fn is_large(self) -> bool {
+        self.width >= tokens::LARGE_WINDOW
+    }
+}
+
 impl Arrangement {
     pub(crate) fn within(self, room: Room, is_details_shown: bool) -> Self {
         let beside = tokens::DETAILS_WIDTH + tokens::GAP;
@@ -28,7 +34,7 @@ impl Arrangement {
         } else {
             Details::Below
         };
-        let sidebar = if room.width >= tokens::LARGE_WINDOW {
+        let sidebar = if room.is_large() {
             self.sidebar
         } else {
             SidebarWidth::Icons
