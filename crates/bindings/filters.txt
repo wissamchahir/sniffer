@@ -332,3 +332,5 @@ DeleteObject
 ICONINFO
 RRF_RT_REG_EXPAND_SZ
 ITaskbarList
+Windows.UI.ViewManagement.UISettings::TextScaleFactor
+Windows.UI.ViewManagement.UISettings::TextScaleFactorChanged

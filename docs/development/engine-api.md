@@ -192,6 +192,11 @@ A window keeps its own choices, such as its theme, as `SettingValue::Window` pai
 `effects::motion` says whether Windows asks apps to animate, from `SystemParametersInfoW` with `SPI_GETCLIENTAREAANIMATION`, the switch Settings > Accessibility > Visual effects > Animation effects turns.
 It answers `Motion::Animated` or `Motion::Reduced`, or a `Message` when Windows refuses the call.
 On any other system it answers `Motion::Animated`.
+`effects::text_scale` reads the size Settings > Accessibility > Text size sets, from `UISettings.TextScaleFactor`.
+It answers a `TextScale`, a percent from 100 to 225, the range Microsoft Learn gives for that factor, or a `Message` when Windows refuses the call.
+`TextScale::scaled` gives the whole number of points a size becomes at that scale.
+`effects::TextScaleWatch` listens to `UISettings.TextScaleFactorChanged`, and its `changed` answers the new scale once after each change.
+On any other system the scale is `TextScale::NORMAL`, 100 percent, and the watch never reports a change.
 The engine stores each pair under its name and never reads its meaning, and `sniffer settings` doesn't list them.
 
 ## Storage
