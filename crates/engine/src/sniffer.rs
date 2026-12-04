@@ -23,7 +23,9 @@ use crate::charts::{Charts, Packets, Shown, Timeline};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
-use crate::hiding::{self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target};
+use crate::hiding::{
+    self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target, Warning,
+};
 use crate::http::HttpsAddress;
 use crate::line::{Monitor, Quality};
 use crate::lists::{self, Lists, ListsService, Observed, Report, Sources, TrialAnswer};
@@ -444,6 +446,12 @@ impl Sniffer {
             hiding::approve(targets, confirmations, &locations).map_err(HideError::Refused)?;
         ask(&self.storage, |reply| StorageCommand::Hide(approved, reply))
             .map_err(HideError::Unsaved)
+    }
+
+    #[must_use]
+    pub fn warnings(&self, targets: &[Target]) -> Vec<Warning> {
+        let locations = self.lists.read(Lists::locations);
+        hiding::warnings(targets, &locations)
     }
 
     pub fn turn_rule_off(&self, id: RuleId) -> Result<(), Problem> {

@@ -17,11 +17,11 @@ use crate::capturing::{
 use crate::connectivity::Reach;
 use crate::datagram::Datagram;
 use crate::devices::{DeviceChoice, NeighbourRow, NeighbourState};
-use crate::hiding::{Outcome, Protocol, RuleId, Target};
+use crate::hiding::{Outcome, Protocol, RuleId, Target, Warning};
 use crate::lists::Lists;
-use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
+use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
 use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
-use crate::location::Zone;
+use crate::location::{AsNumber, Zone};
 use crate::lock::Recovered as _;
 use crate::log::LOG_FILE;
 use crate::lookups::Command as LookupCommand;
@@ -891,6 +891,29 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
         Some((1, 0)),
         "the four slow peers are the whole average once the fast one is hidden"
     );
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn warns_of_a_game_server_address_without_saving_a_rule() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the services start");
+    let relay = Target::Address(Ipv4Addr::new(155, 133, 224, 10).into());
+    let quiet = Target::Address(GOOGLE.into());
+    assert_eq!(
+        sniffer.warnings(&[quiet, relay.clone()]),
+        [Warning {
+            target: relay,
+            networks: vec![CompanyNetwork {
+                company: "Valve".to_owned(),
+                network: AsNumber(32_590),
+            }],
+        }]
+    );
+    assert_eq!(sniffer.rules(), Ok(Vec::new()));
     assert_eq!(sniffer.stop(), Ok(()));
 }
 

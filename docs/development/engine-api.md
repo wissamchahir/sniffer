@@ -285,6 +285,8 @@ Hiding changes only what a window lists, and hidden peers are still captured, co
 - `hiding::Target::parse` is the one grammar, shared by the command line, the saved row and `sniffer rules --json`.
 - `Sniffer::hide(targets, confirmations)` is the one way to hide.
   It refuses a confirmation of no given target, then each target that would hide a Game server network without its own confirmation, then a confirmation of a target that warns of nothing.
+- `Sniffer::warnings(&[Target])` answers each given target that would hide a Game server network, with those networks, in the order given, and saves nothing.
+  A front end asks it before `hide` to name every warned target in one question.
 - Storage writes a whole plan in one transaction and publishes it once, so a failure partway changes no rule, and a plan that only keeps rules writes nothing.
 
 ## One read of a peer
