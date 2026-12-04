@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use std::ptr;
 
 use sniffer_bindings::FOLDERID_System;
-use sniffer_bindings::{ACCESS_MASK, ERROR_SUCCESS, FreeLibrary, HMODULE};
+use sniffer_bindings::{ERROR_SUCCESS, FreeLibrary, HMODULE};
 use sniffer_bindings::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use sniffer_bindings::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
+    HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
 };
 use sniffer_bindings::{HSTRING, PCWSTR, s, w};
 
@@ -50,7 +50,7 @@ impl Library {
                 (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).cast_unsigned(),
             )
         };
-        (!module.0.is_null()).then_some(Self(module))
+        (!module.is_null()).then_some(Self(module))
     }
 
     fn version(&self) -> Option<String> {
@@ -99,17 +99,17 @@ pub fn detect() -> Result<NpcapLibrary, Defect> {
 }
 
 fn has_registry_key(key: PCWSTR) -> bool {
-    let mut opened = HKEY::default();
+    let mut opened = ptr::null_mut();
     let status = unsafe {
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             key,
             None,
-            ACCESS_MASK(KEY_READ.cast_unsigned()),
+            KEY_READ.cast_unsigned(),
             &raw mut opened,
         )
     };
-    if status.0 != ERROR_SUCCESS {
+    if status != ERROR_SUCCESS {
         return false;
     }
     let _ignored = unsafe { RegCloseKey(opened) };
@@ -130,7 +130,7 @@ fn registry_number(key: PCWSTR, entry: PCWSTR) -> Option<u32> {
             Some(&raw mut size),
         )
     };
-    (status.0 == ERROR_SUCCESS).then_some(number)
+    (status == ERROR_SUCCESS).then_some(number)
 }
 
 fn npcap_folder() -> Option<PathBuf> {
@@ -287,7 +287,7 @@ mod tests {
 
     fn loaded_module(name: PCWSTR) -> Option<PathBuf> {
         let module = unsafe { GetModuleHandleW(name) };
-        if module.0.is_null() {
+        if module.is_null() {
             return None;
         }
         #[expect(

@@ -9,10 +9,10 @@ use std::ptr;
 use sniffer_bindings::Error;
 use sniffer_bindings::NetworkInformation;
 use sniffer_bindings::as_u16;
-use sniffer_bindings::{ADDRESS_FAMILY, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR};
 use sniffer_bindings::{
     AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsIncomplete, NlnsUnreachable, SOCKADDR_INET,
 };
+use sniffer_bindings::{ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR};
 use sniffer_bindings::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
     GetAdaptersAddresses, GetIpNetTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPNET_ROW2,
@@ -63,7 +63,7 @@ struct Table(*mut MIB_IPNET_TABLE2);
 impl Drop for Table {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe { FreeMibTable(self.0.cast_const().cast()) };
+            unsafe { FreeMibTable(self.0.cast()) };
         }
     }
 }
@@ -148,9 +148,7 @@ fn six(bytes: &[u8]) -> Option<[u8; 6]> {
 
 fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
-    neighbour_status(
-        unsafe { GetIpNetTable2(ADDRESS_FAMILY(as_u16::AF_UNSPEC), &raw mut found) }.0,
-    )?;
+    neighbour_status(unsafe { GetIpNetTable2(as_u16::AF_UNSPEC, &raw mut found) }.0)?;
     let allocation = Table(found);
     let Some(head) = ptr::NonNull::new(allocation.0) else {
         return Ok(Vec::new());
@@ -191,7 +189,7 @@ fn neighbour_status(status: i32) -> Result<(), Message> {
 }
 
 fn ip_address(address: SOCKADDR_INET) -> Option<IpAddr> {
-    match i32::from(unsafe { address.si_family }.0) {
+    match i32::from(unsafe { address.si_family }) {
         AF_INET => {
             let ipv4 = unsafe { address.Ipv4 };
             let bits = unsafe { ipv4.sin_addr.S_un.S_addr };

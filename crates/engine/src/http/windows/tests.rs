@@ -618,7 +618,7 @@ fn closes_every_handle_it_opens_over_the_internet() {
             && context == (&raw const CLOSED).addr()
             && let Ok(mut closed) = CLOSED.lock()
         {
-            closed.insert(handle.0.addr());
+            closed.insert(handle.addr());
             CLOSING.notify_all();
         }
     }
@@ -663,15 +663,15 @@ fn closes_every_handle_it_opens_over_the_internet() {
             budget: Duration::from_secs(30),
         })
         .expect("IANA answers");
-    let request_handle = exchanged.request().handle().0.addr();
-    let connection_handle = exchanged.connection().handle().0.addr();
+    let request_handle = exchanged.request().handle().addr();
+    let connection_handle = exchanged.connection().handle().addr();
     drop(exchanged);
     let exchange_handles = BTreeSet::from([request_handle, connection_handle]);
     assert_eq!(closed_within_patience(&exchange_handles), exchange_handles);
     let every_handle = BTreeSet::from([
         request_handle,
         connection_handle,
-        http.session.handle().0.addr(),
+        http.session.handle().addr(),
     ]);
     drop(http);
     assert_eq!(closed_within_patience(&every_handle), every_handle);

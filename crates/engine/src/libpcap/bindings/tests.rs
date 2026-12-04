@@ -520,7 +520,7 @@ fn reports_the_missing_export_when_a_module_is_not_wpcap() {
     use sniffer_bindings::w;
 
     let module = unsafe { GetModuleHandleW(w!("kernel32.dll")) };
-    assert!(!module.0.is_null(), "kernel32 is loaded");
+    assert!(!module.is_null(), "kernel32 is loaded");
     let loaded = unsafe { Functions::load(module) };
     assert_eq!(loaded.err(), Some(Error::NoExport("pcap_create")));
 }

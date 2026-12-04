@@ -70,12 +70,12 @@ fn the_executable_carries_the_manifest_windows_reads() {
         FindResourceW(
             Some(module),
             PCWSTR(ptr::without_provenance(1)),
-            RT_MANIFEST,
+            PCWSTR(RT_MANIFEST.0.cast()),
         )
     };
-    assert!(!resource.0.is_null(), "the executable carries no manifest");
+    assert!(!resource.is_null(), "the executable carries no manifest");
     let loaded = unsafe { LoadResource(Some(module), resource) };
-    assert!(!loaded.0.is_null(), "the manifest could not be loaded");
+    assert!(!loaded.is_null(), "the manifest could not be loaded");
     let pointer = unsafe { LockResource(loaded) };
     assert!(!pointer.is_null(), "the manifest could not be locked");
     let size = unsafe { SizeofResource(Some(module), resource) };
