@@ -1,12 +1,19 @@
 use crate::keymap::Keys;
 use crate::palette::System;
-use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn};
+use crate::tests::{capturing, click, engine, engine_keeping, hearing, is_drawn, refresh};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
 use sniffer_engine::testing::Scratch;
 use std::net::{IpAddr, Ipv4Addr};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+
+const FIRST_ORDER: [&str; 4] = [
+    "heading Address",
+    "heading Traffic",
+    "heading Label",
+    "heading Country",
+];
 
 const ZOOM_KEYS: &str = if cfg!(target_os = "macos") {
     "Keys Zoom table \u{21E7}\u{2318}\u{21A9}"
@@ -173,6 +180,42 @@ fn the_chooser_arrows_move_a_column_left_or_right_and_it_is_remembered(app: &mut
     click(window, "Move Label right");
     click(window, "Move Label right");
     assert!(left(window, "heading Country") < left(window, "heading Label"));
+}
+
+#[gpui::test]
+fn reset_puts_a_moved_column_back_in_the_first_order_also_after_a_restart(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    click(window, "Columns");
+    click(window, "Move Label left");
+    assert_eq!(
+        drawn_order(window),
+        [
+            "heading Address",
+            "heading Label",
+            "heading Traffic",
+            "heading Country"
+        ]
+    );
+    click(window, "Reset");
+    assert_eq!(drawn_order(window), FIRST_ORDER);
+    refresh(&shell, window);
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (_, reopened) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
+    assert_eq!(drawn_order(reopened), FIRST_ORDER);
+}
+
+fn drawn_order(window: &mut VisualTestContext) -> [&'static str; 4] {
+    let mut headings = FIRST_ORDER.map(|heading| {
+        let bounds = window
+            .debug_bounds(heading)
+            .unwrap_or_else(|| panic!("{heading} is drawn"));
+        (f32::from(bounds.left()), heading)
+    });
+    headings.sort_by(|(one, _), (other, _)| one.total_cmp(other));
+    headings.map(|(_, heading)| heading)
 }
 
 #[gpui::test]

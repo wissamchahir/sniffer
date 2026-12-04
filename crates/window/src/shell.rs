@@ -2854,9 +2854,11 @@ impl Shell {
     }
 
     pub(crate) fn reset_columns(&mut self, context: &mut Context<'_, Self>) {
+        self.choices.order = choices::Order::default();
         let values: Vec<SettingValue> = Column::VARIANTS
             .iter()
             .filter_map(|&column| column_saved(column, column.is_hidden_at_first()))
+            .chain(self.choices.order.saved())
             .collect();
         self.choices.hidden = choices::hidden_at_first();
         self.sort = None;

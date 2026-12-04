@@ -86,7 +86,7 @@ A column past the third says that 3 is the limit instead.
 The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
 Type, Received, Sent and Note start hidden, as in the prototype.
-Reset returns every column to that start, pins only Address again and clears the sort, and keeps the order and the widths.
+Reset returns every column to that start and to its first order, pins only Address again, clears the sort and keeps the widths.
 A hidden column is a window choice, so it stays hidden after a restart, and City turns the saved `columns.city` switch on or off instead.
 A pin that would leave the scrolling columns less than 240 pixels waits in the scrolling part until there is room.
 Dragging a heading onto another moves its column to that place, and the order is a window choice that stays after a restart.
