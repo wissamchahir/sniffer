@@ -184,7 +184,7 @@ A Saved table leaves out Note below 1,100 pixels of room, City below 900 and Net
 A saved person's country and network come from `Sniffer::sightings_of`, which reads the built-in lists and the lookups' answers and sends no address anywhere.
 Right-clicking a row outside the selection selects only that row.
 Right-clicking a row in either table opens its menu, which copies the address, focuses the label, adds the selected peers to a list or a new list or takes them off, and hides the address unless it is hidden.
-Open row menu, on Shift+F10 or the Menu key on Windows and on Shift+F10 on a Mac, opens the same menu for the selected row below that row, and does nothing while no row is selected.
+Open row menu, on Shift+F10 or the Menu key on Windows and on Shift+F10 on a Mac, opens the same menu for the selected row below that row, and does nothing while no row is selected or the selected row isn't in the table shown.
 For a peer in the open capture, the menu also shows only its country or only its network, which sets that filter to that one value and opens Everyone from any other page.
 For a shown peer with a network, it also hides that network through `Sniffer::hide` with `Target::Network`.
 In a Session view, Copy row copies the cells of each selected row in the table's order, one row a line with a tab between cells.

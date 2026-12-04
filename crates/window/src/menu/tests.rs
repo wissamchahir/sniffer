@@ -243,6 +243,22 @@ fn hiding_selected_rows_names_how_many_are_game_servers_and_hides_all_when_confi
 }
 
 #[gpui::test]
+fn shift_f10_opens_no_menu_while_the_selected_row_is_not_listed(app: &mut TestAppContext) {
+    let (_, window) = capturing(app, engine(hearing(&[RESOLVER, AWAY])), 2);
+    click(window, QUAD);
+    for place in ["Devices", "All saved"] {
+        click(window, place);
+        window.simulate_keystrokes("shift-f10");
+        window.run_until_parked();
+        assert!(!is_drawn(window, "Menu Copy address"), "{place}");
+    }
+    click(window, "Everyone");
+    window.simulate_keystrokes("shift-f10");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Menu Copy address"));
+}
+
+#[gpui::test]
 fn shift_f10_opens_the_selected_row_menu_under_the_row(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER, AWAY])), 2);
     window.simulate_keystrokes("shift-f10");

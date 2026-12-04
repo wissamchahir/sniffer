@@ -1561,12 +1561,16 @@ impl Shell {
     }
 
     fn open_row_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if matches!(self.place, Place::Devices | Place::Settings) {
+            return;
+        }
         let Some(address) = self.selected() else {
             return;
         };
-        let position = self
-            .shown_row(address, context)
-            .map_or_else(Point::default, |row| self.below_row(row));
+        let Some(row) = self.shown_row(address, context) else {
+            return;
+        };
+        let position = self.below_row(row);
         self.open_menu(address, position, window, context);
     }
 
