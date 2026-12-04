@@ -14,8 +14,9 @@ use crate::wording;
 use gpui::{TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::hiding::Target;
 use sniffer_engine::storage::{Edit, ListName};
-use sniffer_engine::testing::{Scratch, TestCapture};
+use sniffer_engine::testing::{FRIEND, Scratch, TestCapture};
 use std::env::consts;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -358,6 +359,43 @@ fn every_setting_is_a_command_where_a_switch_flips_and_a_choice_steps(app: &mut 
         assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
         assert!(!sniffer.is_lookups_enabled());
     });
+}
+
+#[gpui::test]
+fn each_hide_rule_is_a_command_that_turns_it_off_and_on_again(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    shell.update(window, |view, _| {
+        assert!(
+            view.engine_mut()
+                .hide(vec![Target::Address(FRIEND.into())], &[])
+                .is_ok()
+        );
+    });
+    refresh(&shell, window);
+    let is_on = |drawn: &mut VisualTestContext| {
+        shell.read_with(drawn, |view, _| {
+            let sniffer = view.engine().sniffer().expect("the engine runs");
+            sniffer
+                .rules()
+                .expect("the rules read")
+                .iter()
+                .map(|rule| rule.is_on)
+                .collect::<Vec<_>>()
+        })
+    };
+    press(window, Keys::Palette);
+    window.simulate_input("hide rule");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Turn off Address 203.0.113.7"));
+    key(window, "enter");
+    assert_eq!(is_on(window), [false]);
+    press(window, Keys::Palette);
+    window.simulate_input("hide rule");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Command Turn on Address 203.0.113.7"));
+    key(window, "enter");
+    assert_eq!(is_on(window), [true]);
 }
 
 #[gpui::test]

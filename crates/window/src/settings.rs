@@ -882,6 +882,14 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                         Change::Position(position),
                     )
                 }
+                Control::Rule(rule) => (
+                    wording::turn(&entry.name, !rule.is_on),
+                    if rule.is_on {
+                        Change::RuleOff(rule.id)
+                    } else {
+                        Change::RuleOn(rule.target)
+                    },
+                ),
                 Control::Choose(_, change) => (wording::choose_setting(&entry.name), change),
                 Control::Button(_, Change::ResetLayout) => {
                     (entry.name.to_string(), Change::ResetLayout)
@@ -889,7 +897,6 @@ pub(crate) fn commands(facts: &Facts) -> Vec<Next> {
                 Control::Button(..)
                 | Control::Number(..)
                 | Control::LineTarget
-                | Control::Rule(_)
                 | Control::Value(_)
                 | Control::License(_)
                 | Control::Shortcut(_) => return None,
