@@ -5,8 +5,8 @@ use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
 use crate::tests::{
-    capturing, click, engine, engine_keeping, hearing, is_drawn, is_ringed, listed, open_on,
-    refresh, save,
+    activate, capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, is_ringed,
+    listed, open_on, refresh, ring_of, save, tab_to,
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use crate::wording::{capture_access, npcap_version};
@@ -1156,7 +1156,7 @@ fn notifications_place_notices_and_switch_each_way_an_alert_reaches_you(app: &mu
 #[gpui::test]
 fn the_keyboard_draws_its_focus_ring_on_a_chosen_segment(app: &mut TestAppContext) {
     let (_, window) = open_on(app, engine(TestCapture::opened()));
-    let ring = Tokens::of(Appearance::Light, Accent::default()).text;
+    let ring = ring_of(Appearance::Light);
     click(window, "Settings");
     click(window, "Layout");
     click(window, "Details Below");
@@ -1165,4 +1165,31 @@ fn the_keyboard_draws_its_focus_ring_on_a_chosen_segment(app: &mut TestAppContex
     window.run_until_parked();
     assert!(is_ringed(window, "Details Below", ring));
     assert!(!is_ringed(window, "Details Right", ring));
+}
+
+#[gpui::test]
+fn the_keyboard_alone_reaches_and_changes_a_setting(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    let ring = ring_of(Appearance::Light);
+    press(window, Keys::Settings);
+    tab_to(window, "General", ring);
+    window.simulate_keystrokes("down down down");
+    window.run_until_parked();
+    assert!(is_ringed(window, "Layout", ring));
+    activate(window, "enter");
+    assert!(is_drawn(window, "Title Layout"));
+    tab_to(window, "Details Right", ring);
+    window.simulate_keystrokes("right right");
+    window.run_until_parked();
+    assert!(is_ringed(window, "Details Below", ring));
+    assert!(!is_ringed(window, "Details Right", ring));
+    activate(window, "space");
+    let chosen = Tokens::of(Appearance::Light, Accent::default()).selected;
+    assert!(is_painted(window, "Details Below", chosen));
+    assert!(!is_painted(window, "Details Right", chosen));
+    assert_eq!(
+        window_words(&shell, window).get(&word("details")),
+        Some(&word("below"))
+    );
 }

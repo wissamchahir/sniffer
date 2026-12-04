@@ -114,6 +114,25 @@ pub(crate) fn solid_frame(id: ElementId, label: SharedString, tokens: Tokens) ->
         .focus_visible(move |style| tokens.focus_ring(style))
 }
 
+pub(crate) fn choice(element: Stateful<Div>, (index, count): (usize, usize)) -> Stateful<Div> {
+    element.on_key_down(move |event, window, app| {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let is_forward = match event.keystroke.key.as_str() {
+            "down" | "right" => true,
+            "up" | "left" => false,
+            _ => return,
+        };
+        app.stop_propagation();
+        if is_forward && index.saturating_add(1) < count {
+            window.focus_next(app);
+        } else if !is_forward && index > 0 {
+            window.focus_prev(app);
+        }
+    })
+}
+
 pub(crate) fn ringed(element: Stateful<Div>, tokens: Tokens) -> Stateful<Div> {
     element
         .border_1()

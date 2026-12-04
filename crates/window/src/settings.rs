@@ -1100,23 +1100,28 @@ pub(crate) fn sidebar(
     .on_click(context.listener(|shell, _, window, shell_context| {
         shell.leave_settings(window, shell_context);
     }));
-    let categories = Category::VARIANTS
-        .iter()
-        .zip(0_u64..)
-        .map(|(&category, order)| {
-            let is_on = !is_searching && category == shown.spot.category;
-            item(
-                ElementId::NamedInteger("category".into(), order),
-                wording::category(category),
-                category.icon(),
-                is_on,
-                tokens,
-                icon_side,
-            )
-            .on_click(context.listener(move |shell, _, window, shell_context| {
-                shell.choose_category(category, window, shell_context);
-            }))
-        });
+    let categories =
+        Category::VARIANTS
+            .iter()
+            .zip(0_u64..)
+            .enumerate()
+            .map(|(index, (&category, order))| {
+                let is_on = !is_searching && category == shown.spot.category;
+                let drawn = item(
+                    ElementId::NamedInteger("category".into(), order),
+                    wording::category(category),
+                    category.icon(),
+                    is_on,
+                    tokens,
+                    icon_side,
+                )
+                .on_click(context.listener(
+                    move |shell, _, window, shell_context| {
+                        shell.choose_category(category, window, shell_context);
+                    },
+                ));
+                parts::choice(drawn, (index, Category::VARIANTS.len()))
+            });
     div()
         .flex()
         .flex_col()
@@ -1401,46 +1406,45 @@ fn control(
             .flex_none()
             .border_1()
             .border_color(tokens.rule)
-            .children(
-                choices
-                    .iter()
-                    .zip(0_u64..)
-                    .flat_map(|((text, is_on, change), place)| {
-                        let selector = format!("{name} {text}");
-                        let chosen = change.clone();
-                        let divider = (place > 0).then(|| {
-                            div()
-                                .w(px(tokens::RULE_WIDTH))
-                                .bg(tokens.rule)
-                                .into_any_element()
-                        });
-                        let segment = div()
-                            .id(ElementId::NamedInteger(
-                                format!("segment {order}").into(),
-                                place,
-                            ))
-                            .debug_selector(|| selector)
-                            .role(Role::RadioButton)
-                            .aria_label(format!("{name}: {text}"))
-                            .aria_selected(*is_on)
-                            .tab_index(0)
-                            .flex()
-                            .items_center()
-                            .h(px(tokens::ITEM_HEIGHT))
-                            .px(px(SEGMENT_INSET))
-                            .cursor_pointer()
-                            .text_color(if *is_on { tokens.text } else { tokens.muted })
-                            .when(*is_on, |segment| segment.bg(tokens.selected))
-                            .hover(move |style| style.text_color(tokens.text))
-                            .child(text.clone())
-                            .on_click(context.listener(move |shell, _, window, shell_context| {
-                                shell.change_setting(chosen.clone(), window, shell_context);
-                            }));
-                        divider
-                            .into_iter()
-                            .chain([parts::ringed(segment, tokens).into_any_element()])
-                    }),
-            )
+            .children(choices.iter().zip(0_u64..).enumerate().flat_map(
+                |(index, ((text, is_on, change), place))| {
+                    let selector = format!("{name} {text}");
+                    let chosen = change.clone();
+                    let divider = (place > 0).then(|| {
+                        div()
+                            .w(px(tokens::RULE_WIDTH))
+                            .bg(tokens.rule)
+                            .into_any_element()
+                    });
+                    let segment = div()
+                        .id(ElementId::NamedInteger(
+                            format!("segment {order}").into(),
+                            place,
+                        ))
+                        .debug_selector(|| selector)
+                        .role(Role::RadioButton)
+                        .aria_label(format!("{name}: {text}"))
+                        .aria_selected(*is_on)
+                        .tab_index(0)
+                        .flex()
+                        .items_center()
+                        .h(px(tokens::ITEM_HEIGHT))
+                        .px(px(SEGMENT_INSET))
+                        .cursor_pointer()
+                        .text_color(if *is_on { tokens.text } else { tokens.muted })
+                        .when(*is_on, |segment| segment.bg(tokens.selected))
+                        .hover(move |style| style.text_color(tokens.text))
+                        .child(text.clone())
+                        .on_click(context.listener(move |shell, _, window, shell_context| {
+                            shell.change_setting(chosen.clone(), window, shell_context);
+                        }));
+                    divider.into_iter().chain([parts::choice(
+                        parts::ringed(segment, tokens),
+                        (index, choices.len()),
+                    )
+                    .into_any_element()])
+                },
+            ))
             .into_any_element(),
         Control::Number(number, steps) => number::field(
             &number::Shown {
@@ -1458,72 +1462,73 @@ fn control(
             .flex()
             .flex_none()
             .gap(px(tokens::FACT_INSET))
-            .children(themes.iter().zip(0_u64..).map(|(&(theme, is_on), place)| {
-                let theme_name = wording::theme(theme);
-                let modes = match theme {
-                    Theme::System => [Some(Appearance::Light), Some(Appearance::Dark)],
-                    Theme::Light => [Some(Appearance::Light), None],
-                    Theme::Dark => [Some(Appearance::Dark), None],
-                };
-                let parts = modes.iter().flatten().count();
-                let width = PREVIEW_WIDTH / f32::from(u8::try_from(parts).unwrap_or(1));
-                let drawn = div()
-                    .flex()
-                    .children(modes.into_iter().flatten().map(|mode| {
-                        preview(
-                            &format!("{theme_name} {}", wording::appearance(mode)),
-                            Tokens::of(mode, colorways.of(mode)),
-                            width,
-                        )
-                    }));
-                card(
-                    ElementId::NamedInteger("theme".into(), place),
-                    (format!("{name} {theme_name}"), theme_name),
-                    is_on,
-                    tokens,
-                    drawn,
-                )
-                .on_click(context.listener(
-                    move |shell, _, window, shell_context| {
-                        shell.change_setting(Change::Theme(theme), window, shell_context);
-                    },
-                ))
-            }))
+            .children(themes.iter().zip(0_u64..).enumerate().map(
+                |(index, (&(theme, is_on), place))| {
+                    let theme_name = wording::theme(theme);
+                    let modes = match theme {
+                        Theme::System => [Some(Appearance::Light), Some(Appearance::Dark)],
+                        Theme::Light => [Some(Appearance::Light), None],
+                        Theme::Dark => [Some(Appearance::Dark), None],
+                    };
+                    let parts = modes.iter().flatten().count();
+                    let width = PREVIEW_WIDTH / f32::from(u8::try_from(parts).unwrap_or(1));
+                    let drawn = div()
+                        .flex()
+                        .children(modes.into_iter().flatten().map(|mode| {
+                            preview(
+                                &format!("{theme_name} {}", wording::appearance(mode)),
+                                Tokens::of(mode, colorways.of(mode)),
+                                width,
+                            )
+                        }));
+                    let chosen = card(
+                        ElementId::NamedInteger("theme".into(), place),
+                        (format!("{name} {theme_name}"), theme_name),
+                        is_on,
+                        tokens,
+                        drawn,
+                    )
+                    .on_click(context.listener(
+                        move |shell, _, window, shell_context| {
+                            shell.change_setting(Change::Theme(theme), window, shell_context);
+                        },
+                    ));
+                    parts::choice(chosen, (index, themes.len()))
+                },
+            ))
             .into_any_element(),
         Control::Position(chosen) => diagram(&name, *chosen, tokens, context).into_any_element(),
         Control::Swatches(drawn, accents) => div()
             .flex()
             .flex_none()
             .gap(px(tokens::FACT_INSET))
-            .children(
-                accents
-                    .iter()
-                    .zip(0_u64..)
-                    .map(|(&(accent, is_on), place)| {
-                        let accent_name = wording::accent(accent);
-                        let mode = *drawn;
-                        card(
-                            ElementId::NamedInteger(format!("swatch {order}").into(), place),
-                            (format!("{name} {accent_name}"), accent_name),
-                            is_on,
-                            tokens,
-                            preview(
-                                &format!("{name} {accent_name}"),
-                                Tokens::of(mode, accent),
-                                PREVIEW_WIDTH,
-                            ),
-                        )
-                        .on_click(context.listener(
-                            move |shell, _, window, shell_context| {
-                                shell.change_setting(
-                                    Change::Colorway(mode, accent),
-                                    window,
-                                    shell_context,
-                                );
-                            },
-                        ))
-                    }),
-            )
+            .children(accents.iter().zip(0_u64..).enumerate().map(
+                |(index, (&(accent, is_on), place))| {
+                    let accent_name = wording::accent(accent);
+                    let mode = *drawn;
+                    let chosen = card(
+                        ElementId::NamedInteger(format!("swatch {order}").into(), place),
+                        (format!("{name} {accent_name}"), accent_name),
+                        is_on,
+                        tokens,
+                        preview(
+                            &format!("{name} {accent_name}"),
+                            Tokens::of(mode, accent),
+                            PREVIEW_WIDTH,
+                        ),
+                    )
+                    .on_click(context.listener(
+                        move |shell, _, window, shell_context| {
+                            shell.change_setting(
+                                Change::Colorway(mode, accent),
+                                window,
+                                shell_context,
+                            );
+                        },
+                    ));
+                    parts::choice(chosen, (index, accents.len()))
+                },
+            ))
             .into_any_element(),
         Control::Switch(is_on, change) => {
             let chosen = change.clone();

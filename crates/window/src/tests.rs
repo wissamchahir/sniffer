@@ -1,5 +1,6 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
+use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{
     AppContext as _, Background, Entity, Hsla, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     MouseButton, TestAppContext, VisualTestContext, point, px, size,
@@ -266,4 +267,19 @@ pub(crate) fn is_ringed(window: &mut VisualTestContext, text: &'static str, colo
             .iter()
             .any(|quad| quad.bounds == wanted && quad.border_color == color)
     })
+}
+
+pub(crate) fn tab_to(window: &mut VisualTestContext, text: &'static str, ring: Hsla) {
+    let mut passed = Vec::new();
+    while !is_ringed(window, text, ring) {
+        let focused = window.update(|drawn, app| drawn.focused(app));
+        assert!(!passed.contains(&focused), "Tab never reaches {text}");
+        passed.push(focused);
+        window.simulate_keystrokes("tab");
+        window.run_until_parked();
+    }
+}
+
+pub(crate) fn ring_of(appearance: Appearance) -> Hsla {
+    Tokens::of(appearance, Accent::default()).text
 }

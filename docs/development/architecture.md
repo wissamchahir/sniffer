@@ -282,6 +282,8 @@ A menu, the picker, Filter or Columns that is taller than the window scrolls its
 In a menu or in Columns, the arrows, Tab, Shift and Tab, Home, End, Page Up, Page Down, List Next and List Previous move the keyboard focus through the entries, and Return or Space picks the focused one.
 Outside a text field and with no layer open, Tab and Shift and Tab move the keyboard focus through the window's controls in drawing order, through `Window::focus_next` and `Window::focus_prev`.
 While first run shows, the focus stays inside first run's page and wraps at its ends.
+In a list of choices, the arrows move the focus to the next or the previous choice and stop at the ends, through `parts::choice`.
+The lists are a setting's segments, themes and accents, the Settings categories, the Devices page's Watch buttons and first run's steps.
 The keyboard focus draws one mark, a border in the text color from `Tokens::focus_ring`.
 A control without a border of its own keeps a clear one at rest through `parts::ringed`, so the mark moves nothing.
 A chosen segment, category, sidebar row or switch keeps its fill, and a chosen theme, accent or device keeps its accent border, so the focus mark never looks like a choice.

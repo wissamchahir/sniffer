@@ -3,8 +3,10 @@ use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
 use crate::tests::{
-    capturing, click, engine_keeping, is_drawn, label, open_on, refresh, save, search,
+    activate, capturing, click, engine_keeping, is_drawn, is_ringed, label, open_on, refresh,
+    ring_of, save, search, tab_to,
 };
+use crate::tokens::Appearance;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sniffer_engine::capture::Observation;
 use sniffer_engine::capturing::CaptureState;
@@ -244,4 +246,46 @@ fn history_with_no_one_met_twice_says_so_where_every_empty_view_does(app: &mut T
         .debug_bounds("A peer appears here once you meet them in a second sniff.")
         .expect("History says no one is met twice");
     assert_eq!(none.center().y, unsaved.center().y);
+}
+
+#[gpui::test]
+fn the_keyboard_alone_opens_devices_and_watches_a_device(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let engine = Engine::running(
+        TestEngine::default()
+            .keeping(&scratch)
+            .capturing(TestCapture::with(vec![hotspot()], Opening::Holds))
+            .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
+                hardware: CONSOLE_HARDWARE,
+                addresses: vec![CONSOLE.into()],
+                state: NeighbourState::Usable,
+            }]))
+            .build()
+            .expect("the engine starts"),
+    );
+    let (shell, window) = open_on(app, engine);
+    let ring = ring_of(Appearance::Light);
+    tab_to(window, "Devices", ring);
+    activate(window, "enter");
+    assert!(is_drawn(window, "Watching All devices"));
+    tab_to(window, "Watching All devices", ring);
+    window.simulate_keystrokes("down down");
+    window.run_until_parked();
+    assert!(is_ringed(window, "Watch 00:00:5E:00:53:01", ring));
+    window.simulate_keystrokes("up");
+    window.run_until_parked();
+    assert!(is_ringed(window, "Watching All devices", ring));
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+    activate(window, "space");
+    refresh(&shell, window);
+    assert!(is_drawn(window, "Watching 00:00:5E:00:53:01"));
+    assert!(is_drawn(window, "Watch All devices"));
+    let device = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .device_choice()
+    });
+    assert_eq!(device, DeviceChoice::Device(CONSOLE_HARDWARE));
 }

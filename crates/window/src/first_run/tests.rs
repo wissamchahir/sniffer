@@ -3,8 +3,10 @@ use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
 use crate::tests::{
-    activate, click, engine_keeping, is_drawn, open_first, open_on, past_first_run,
+    activate, click, engine_keeping, is_drawn, is_ringed, open_first, open_on, past_first_run,
+    ring_of, tab_to,
 };
+use crate::tokens::Appearance;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
@@ -309,4 +311,62 @@ fn a_failed_import_says_why_on_the_import_step(app: &mut TestAppContext) {
         window,
         "Sniffer couldn't import peers.csv, because it isn't JSON."
     ));
+}
+
+#[gpui::test]
+fn the_keyboard_alone_watches_a_device_picks_a_theme_and_finishes_first_run(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let engine = Engine::running(
+        TestEngine::default()
+            .keeping(&scratch)
+            .capturing(TestCapture::with(vec![hotspot()], Opening::Holds))
+            .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
+                hardware: CONSOLE_HARDWARE,
+                addresses: vec![CONSOLE.into()],
+                state: NeighbourState::Usable,
+            }]))
+            .build()
+            .expect("the engine starts"),
+    );
+    let (shell, window) = open_first(app, engine);
+    let light = ring_of(Appearance::Light);
+    tab_to(window, "Current step Welcome", light);
+    key(window, "right right");
+    assert!(is_ringed(window, "Step Console", light));
+    activate(window, "enter");
+    assert!(is_drawn(window, "Current step Console"));
+    tab_to(window, "Watching All devices", light);
+    key(window, "down");
+    activate(window, "space");
+    assert!(is_drawn(window, "Watching 00:00:5E:00:53:01"));
+    tab_to(window, "Continue", light);
+    activate(window, "enter");
+    assert!(is_drawn(window, "Current step Appearance"));
+    tab_to(window, "Theme System", light);
+    key(window, "right right");
+    assert!(is_ringed(window, "Theme Dark", light));
+    activate(window, "space");
+    assert_eq!(
+        window.update(|_, opened| Theme::global(opened).mode),
+        ThemeMode::Dark
+    );
+    let dark = ring_of(Appearance::Dark);
+    tab_to(window, "Continue", dark);
+    activate(window, "enter");
+    assert!(is_drawn(window, "Current step Import"));
+    activate(window, "enter");
+    assert!(is_drawn(window, "Current step Finish"));
+    tab_to(window, "Done", dark);
+    activate(window, "space");
+    assert!(!is_drawn(window, "Current step Finish"));
+    assert_eq!(saved_first_run(&shell, window).as_deref(), Some("seen"));
+    let device = shell.read_with(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .device_choice()
+    });
+    assert_eq!(device, DeviceChoice::Device(CONSOLE_HARDWARE));
 }

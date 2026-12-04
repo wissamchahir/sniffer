@@ -1,6 +1,7 @@
 use crate::assets::Icon;
 use crate::choices::Addresses;
 use crate::flags::{self, Flag};
+use crate::parts;
 use crate::picker::{self, Pick};
 use crate::search::Query;
 use crate::selection::{Click, Selection};
@@ -242,35 +243,36 @@ pub(crate) fn devices(
             )
         }))
         .zip(0_u64..)
-        .map(|((device, name, detail), order)| {
+        .enumerate()
+        .map(|(index, ((device, name, detail), order))| {
             let is_on = device == chosen;
+            let count = neighbourhood.neighbours.len().saturating_add(1);
             let action = wording::watch(is_on);
             let selector = format!("{action} {name}");
+            let watch = div()
+                .id(ElementId::NamedInteger("watch".into(), order))
+                .debug_selector(|| selector)
+                .role(Role::RadioButton)
+                .aria_label(format!("{action} {name}"))
+                .aria_selected(is_on)
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .h(px(tokens::ITEM_HEIGHT))
+                .px(px(WATCH_INSET))
+                .border_1()
+                .border_color(if is_on { tokens.accent } else { inks.strong })
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.hover))
+                .focus_visible(move |style| tokens.focus_ring(style))
+                .child(action)
+                .on_click(context.listener(move |shell, _, _, shell_context| {
+                    shell.pick(Pick::Device(device), shell_context);
+                }));
             line(tokens)
                 .child(Icon::Devices.draw(tokens.muted, icon_side))
-                .child(words(name.clone(), detail, tokens))
-                .child(
-                    div()
-                        .id(ElementId::NamedInteger("watch".into(), order))
-                        .debug_selector(|| selector)
-                        .role(Role::RadioButton)
-                        .aria_label(format!("{action} {name}"))
-                        .aria_selected(is_on)
-                        .tab_index(0)
-                        .flex()
-                        .items_center()
-                        .h(px(tokens::ITEM_HEIGHT))
-                        .px(px(WATCH_INSET))
-                        .border_1()
-                        .border_color(if is_on { tokens.accent } else { inks.strong })
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(tokens.hover))
-                        .focus_visible(move |style| tokens.focus_ring(style))
-                        .child(action)
-                        .on_click(context.listener(move |shell, _, _, shell_context| {
-                            shell.pick(Pick::Device(device), shell_context);
-                        })),
-                )
+                .child(words(name, detail, tokens))
+                .child(parts::choice(watch, (index, count)))
         });
     page(
         "devices",

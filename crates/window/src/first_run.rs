@@ -198,32 +198,38 @@ fn steps(current: Step, tokens: Tokens, context: &Context<'_, Shell>) -> Div {
         .flex_wrap()
         .gap(px(tokens::GAP))
         .text_size(px(tokens::HEADING_SIZE))
-        .children(Step::VARIANTS.iter().zip(0_u64..).map(|(&step, order)| {
-            let name = wording::step(step);
-            let is_current = step == current;
-            let selector = wording::step_selector(name, is_current);
-            let drawn = div()
-                .id(ElementId::NamedInteger("first-run-step".into(), order))
-                .debug_selector(|| selector)
-                .role(Role::Tab)
-                .aria_label(name)
-                .aria_selected(is_current)
-                .tab_index(0)
-                .px(px(tokens::FACT_INSET))
-                .cursor_pointer()
-                .text_color(if is_current {
-                    tokens.text
-                } else {
-                    tokens.muted
-                })
-                .when(is_current, |chosen| chosen.font_weight(FontWeight::MEDIUM))
-                .hover(move |style| style.text_color(tokens.text))
-                .child(name)
-                .on_click(context.listener(move |shell, _, _, shell_context| {
-                    shell.go_to_step(step, shell_context);
-                }));
-            parts::ringed(drawn, tokens)
-        }))
+        .children(
+            Step::VARIANTS
+                .iter()
+                .zip(0_u64..)
+                .enumerate()
+                .map(|(index, (&step, order))| {
+                    let name = wording::step(step);
+                    let is_current = step == current;
+                    let selector = wording::step_selector(name, is_current);
+                    let drawn = div()
+                        .id(ElementId::NamedInteger("first-run-step".into(), order))
+                        .debug_selector(|| selector)
+                        .role(Role::Tab)
+                        .aria_label(name)
+                        .aria_selected(is_current)
+                        .tab_index(0)
+                        .px(px(tokens::FACT_INSET))
+                        .cursor_pointer()
+                        .text_color(if is_current {
+                            tokens.text
+                        } else {
+                            tokens.muted
+                        })
+                        .when(is_current, |chosen| chosen.font_weight(FontWeight::MEDIUM))
+                        .hover(move |style| style.text_color(tokens.text))
+                        .child(name)
+                        .on_click(context.listener(move |shell, _, _, shell_context| {
+                            shell.go_to_step(step, shell_context);
+                        }));
+                    parts::choice(parts::ringed(drawn, tokens), (index, Step::VARIANTS.len()))
+                }),
+        )
 }
 
 fn capture(shown: &Shown<'_>, tokens: Tokens) -> Div {
