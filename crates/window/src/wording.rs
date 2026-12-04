@@ -287,6 +287,8 @@ pub(crate) const MENU_BACK: &str = "Navigate Back";
 pub(crate) const MENU_FORWARD: &str = "Navigate Forward";
 
 pub(crate) const UNKNOWN: &str = "Unknown";
+pub(crate) const TRAFFIC_NOW: &str = "Traffic now";
+pub(crate) const NO_TRAFFIC: &str = "No traffic";
 pub(crate) const NO_LIST: &str = "No list";
 pub(crate) const FILTER: &str = "Filter";
 pub(crate) const BACK_TO_FILTERS: &str = "Back to all filters";
@@ -1918,6 +1920,10 @@ pub(crate) fn adapter_detail(origin: Option<&str>, addresses: &str) -> String {
         addresses
     };
     origin.map_or_else(|| shown.to_owned(), |known| format!("{known}, {shown}"))
+}
+
+pub(crate) fn adapter_traffic(adapter: &str, state: &str) -> String {
+    format!("Traffic of {adapter}: {state}")
 }
 
 pub(crate) fn chosen(is_on: bool) -> &'static str {

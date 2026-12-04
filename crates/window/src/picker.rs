@@ -1,4 +1,6 @@
+use crate::activity::{Activity, SECONDS};
 use crate::assets::Icon;
+use crate::charts::{exact, exact_count};
 use crate::choices::Addresses;
 use crate::menu::Room;
 use crate::palette::matches;
@@ -46,6 +48,7 @@ pub(crate) struct Source {
     pub(crate) device: DeviceChoice,
     pub(crate) mirroring: Mirroring,
     pub(crate) neighbourhood: Neighbourhood,
+    pub(crate) activity: Activity,
 }
 
 impl Source {
@@ -62,6 +65,7 @@ impl Source {
             device: capture.device_choice,
             mirroring: capture.mirroring,
             neighbourhood,
+            activity: Activity::default(),
         }
     }
 
@@ -70,6 +74,7 @@ impl Source {
             title: wording::ALL_DEVICES.to_owned(),
             detail: wording::COUNTS_EVERY_DEVICE.to_owned(),
             mark: Icon::Devices,
+            traffic: None,
             is_on: self.device == DeviceChoice::AllDevices,
             act: Some(Act::Pick(Pick::Device(DeviceChoice::AllDevices))),
         }]
@@ -80,6 +85,7 @@ impl Source {
                 title: device_name(neighbour),
                 detail: device_detail(neighbour, own),
                 mark: Icon::Devices,
+                traffic: None,
                 is_on: self.device == device,
                 act: Some(Act::Pick(Pick::Device(device))),
             }
@@ -87,6 +93,7 @@ impl Source {
         let automatic = Entry {
             title: wording::AUTOMATIC.to_owned(),
             mark: Icon::Radar,
+            traffic: None,
             detail: self.adapters.automatic.as_ref().map_or_else(
                 || wording::NO_AUTOMATIC_ADAPTER.to_owned(),
                 |automatic| wording::picks(&automatic.name()),
@@ -105,6 +112,7 @@ impl Source {
             title: wording::MIRRORING.to_owned(),
             detail: wording::switch(is_mirroring).to_owned(),
             mark: Icon::Data,
+            traffic: None,
             is_on: is_mirroring,
             act: Some(Act::Mirroring(if is_mirroring {
                 Mirroring::Off
@@ -147,6 +155,7 @@ impl Source {
                 Medium::WiFi => Icon::WiFi,
                 Medium::Other | Medium::Unread => Icon::Computer,
             },
+            traffic: self.activity.of(&adapter.id()),
             is_on: self.choice == chosen,
             act: (!adapter.addresses.is_empty()).then_some(Act::Pick(Pick::Adapter(chosen))),
         }
@@ -196,6 +205,7 @@ struct Entry {
     title: String,
     detail: String,
     mark: Icon,
+    traffic: Option<Vec<u64>>,
     is_on: bool,
     act: Option<Act>,
 }
@@ -484,5 +494,56 @@ fn choice(
                         .child(detail),
                 ),
         )
+        .children(
+            entry
+                .traffic
+                .as_ref()
+                .map(|seconds| traffic(&entry.title, seconds, tokens)),
+        )
         .children(is_on.then(|| Icon::Check.draw(tokens.accent, icon_side)))
+}
+
+fn traffic(name: &str, seconds: &[u64], tokens: Tokens) -> Stateful<Div> {
+    let peak = seconds.iter().copied().max().unwrap_or(0).max(1);
+    let state = if seconds.last().is_some_and(|&packets| packets > 0) {
+        wording::TRAFFIC_NOW
+    } else {
+        wording::NO_TRAFFIC
+    };
+    let selector = wording::adapter_traffic(name, state);
+    let bars = seconds.iter().map(|&packets| {
+        let share = exact_count(u32::try_from(packets).unwrap_or(u32::MAX))
+            / exact_count(u32::try_from(peak).unwrap_or(u32::MAX));
+        let (tall, color) = if packets > 0 {
+            (
+                share
+                    .mul_add(
+                        tokens::SPARKLINE_HEIGHT - tokens::CHART_DOT,
+                        tokens::CHART_DOT,
+                    )
+                    .min(tokens::SPARKLINE_HEIGHT),
+                tokens.accent,
+            )
+        } else {
+            (tokens::CHART_HAIRLINE, tokens.faint)
+        };
+        div()
+            .flex_none()
+            .w(px(tokens::CHART_DOT))
+            .h(px(tall))
+            .bg(color)
+    });
+    div()
+        .id(SharedString::from(format!("traffic of {name}")))
+        .debug_selector(|| selector)
+        .role(Role::Image)
+        .aria_label(state)
+        .flex()
+        .flex_none()
+        .items_end()
+        .justify_end()
+        .gap(px(tokens::STRIP_STEP - tokens::CHART_DOT))
+        .w(px(exact(SECONDS) * tokens::STRIP_STEP))
+        .h(px(tokens::SPARKLINE_HEIGHT))
+        .children(bars)
 }

@@ -4,6 +4,7 @@
     reason = "gpui-pre and its own dependencies ask for several versions of the same crates"
 )]
 
+mod activity;
 mod assets;
 mod attention;
 mod bar;

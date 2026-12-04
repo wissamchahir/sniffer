@@ -54,6 +54,9 @@ Choosing a device or an adapter calls `Sniffer::choose` or `choose_device` and s
 The Port mirroring row is a switch, which turns the Port mirroring setting on or off and closes the picker.
 An adapter with no address stays listed with No IPv4 address as its second line and can't be chosen.
 While a capture runs on another adapter, the picker names the one the next capture opens.
+Each adapter row draws its latest 24 seconds of packets, sent and received, one bar a second and half the 48 seconds a peer row draws, scaled to that adapter's own busiest second.
+A second with no packets draws a hairline, so a glance tells an adapter with traffic from a silent one.
+`crates/window/src/activity.rs` keeps those seconds from `adapter::packet_counts`, which reads each interface's packet counters from `GetIfTable2` once a second and sends nothing.
 The picker opens with a field on top and its first row that can be chosen highlighted.
 Typing filters the rows by their title and second line, Tab and the arrow keys move the highlight, Return chooses, and Escape closes without a change.
 Each row starts with a mark: Ethernet or Wi-Fi from the adapter's `adapter::Medium`, a computer for any other adapter, and one devices mark for every device, because Windows reports no kind for a device.

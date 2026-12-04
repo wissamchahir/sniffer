@@ -1,3 +1,4 @@
+use crate::activity::Activity;
 use crate::assets::Icon;
 use crate::attention::{self, Arrival};
 use crate::bar::{self, Reveal};
@@ -10,7 +11,7 @@ use crate::choices::{
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
 use crate::empty::{self, Empty, Next};
-use crate::engine::{Control, Engine, LOOK_INTERVAL, News};
+use crate::engine::{self, Control, Engine, LOOK_INTERVAL, News};
 use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::fit::{self, Arrangement};
@@ -154,6 +155,7 @@ pub(crate) struct Shell {
     menu_stops: Vec<FocusHandle>,
     revealed: Option<usize>,
     source_search: Entity<InputState>,
+    pub(crate) activity: Activity,
     filter_search: Entity<InputState>,
     rows_scroll: UniformListScrollHandle,
     lists_area: Area,
@@ -256,7 +258,8 @@ impl Shell {
                             {
                                 opened.follow_system_text(scale, shell_context);
                             }
-                            if has_changed || !news.alerts.is_empty() {
+                            let is_sampled = opened.sample_activity(Instant::now());
+                            if has_changed || is_sampled || !news.alerts.is_empty() {
                                 shell_context.notify();
                             }
                         });
@@ -461,6 +464,7 @@ impl Shell {
             menu_stops: Vec::new(),
             revealed: None,
             source_search,
+            activity: Activity::default(),
             filter_search,
             rows_scroll: UniformListScrollHandle::new(),
             lists_area: Area::default(),
@@ -2869,7 +2873,18 @@ impl Shell {
     }
 
     pub(crate) fn source(&self, neighbourhood: Neighbourhood) -> picker::Source {
-        picker::Source::read(self.engine.sniffer(), neighbourhood)
+        picker::Source {
+            activity: self.activity.clone(),
+            ..picker::Source::read(self.engine.sniffer(), neighbourhood)
+        }
+    }
+
+    fn sample_activity(&mut self, now: Instant) -> bool {
+        if !self.activity.is_due(now) {
+            return false;
+        }
+        self.activity.record(now, engine::packet_counts());
+        matches!(self.overlay, Some(Overlay::Picker(_)))
     }
 
     pub(crate) fn pick(&mut self, pick: Pick, context: &mut Context<'_, Self>) {

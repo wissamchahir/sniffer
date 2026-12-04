@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
 use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, SOCKADDR_INET};
 
-use super::{interfaces, internet_address, medium, succeeded};
+use super::{interfaces, internet_address, medium, packet_counts, succeeded};
 use crate::adapter::{AdapterId, Link, Medium};
 use crate::notification::AddressChanges;
 use crate::testing::PATIENCE;
@@ -142,4 +142,33 @@ fn reads_ethernet_and_both_wi_fi_media_and_calls_every_other_medium_other() {
             Medium::Other,
         ]
     );
+}
+
+#[test]
+fn counts_the_packets_of_every_interface_windows_lists() {
+    let counted: Vec<AdapterId> = packet_counts().into_iter().map(|(id, _)| id).collect();
+    let listed: Vec<AdapterId> = interfaces()
+        .into_iter()
+        .map(|interface| interface.id)
+        .collect();
+    assert!(!counted.is_empty());
+    assert_eq!(counted, listed);
+}
+
+#[test]
+fn counts_more_packets_after_the_loopback_ping() {
+    let before: u64 = packet_counts()
+        .into_iter()
+        .map(|(_, packets)| packets)
+        .sum();
+    let output = Command::new("ping")
+        .args(["-n", "4", "192.0.2.1"])
+        .output()
+        .expect("ping runs");
+    drop(output);
+    let after: u64 = packet_counts()
+        .into_iter()
+        .map(|(_, packets)| packets)
+        .sum();
+    assert!(after > before, "{after} is more than {before}");
 }

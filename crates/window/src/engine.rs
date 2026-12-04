@@ -1,6 +1,9 @@
 use crate::attention::{Arrival, Arrivals};
 use crate::peers::Status;
 use crate::sparkline::{self, Look};
+#[cfg(windows)]
+use sniffer_engine::adapter;
+use sniffer_engine::adapter::AdapterId;
 use sniffer_engine::alerts::Alert;
 use sniffer_engine::arp;
 use sniffer_engine::capture::{Fault, STATISTICS_INTERVAL};
@@ -589,4 +592,14 @@ fn saved_addresses(notebook: &NotebookFile) -> Vec<IpAddr> {
 fn second(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(windows)]
+pub(crate) fn packet_counts() -> Vec<(AdapterId, u64)> {
+    adapter::packet_counts()
+}
+
+#[cfg(not(windows))]
+pub(crate) const fn packet_counts() -> Vec<(AdapterId, u64)> {
+    Vec::new()
 }

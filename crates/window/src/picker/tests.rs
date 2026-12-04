@@ -9,6 +9,7 @@ use sniffer_engine::testing::{
 };
 use std::ffi::OsString;
 use std::path::Path;
+use std::time::Instant;
 
 const CONSOLE_HARDWARE: [u8; 6] = [0x00, 0x00, 0x5E, 0x00, 0x53, 0x01];
 const SOURCE: &str = "Source All devices, Microsoft Wi-Fi Direct Virtual Adapter #2";
@@ -398,4 +399,32 @@ fn a_picker_taller_than_the_window_scrolls_to_the_highlighted_row(app: &mut Test
         (top(window, field) - top_of_field).abs() < 0.5,
         "the field stays"
     );
+}
+
+#[gpui::test]
+fn an_adapter_row_draws_its_traffic_once_two_samples_are_counted(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine(&scratch));
+    let start = Instant::now();
+    let (busy, quiet) = (AdapterId::of(WI_FI_ID), AdapterId::of(HOTSPOT_ID));
+    click(window, SOURCE);
+    assert!(!is_drawn(
+        window,
+        "Traffic of Intel(R) Wi-Fi 6 AX201 160MHz: No traffic"
+    ));
+    shell.update(window, |view, view_context| {
+        view.activity
+            .record(start, vec![(busy.clone(), 10), (quiet.clone(), 7)]);
+        view.activity.record(start, vec![(busy, 250), (quiet, 7)]);
+        view_context.notify();
+    });
+    refresh(&shell, window);
+    assert!(is_drawn(
+        window,
+        "Traffic of Intel(R) Wi-Fi 6 AX201 160MHz: Traffic now"
+    ));
+    assert!(is_drawn(
+        window,
+        "Traffic of Microsoft Wi-Fi Direct Virtual Adapter #2: No traffic"
+    ));
 }
