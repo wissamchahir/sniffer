@@ -463,6 +463,25 @@ fn reset_puts_the_sidebar_text_size_back_to_following_windows(app: &mut TestAppC
 }
 
 #[gpui::test]
+fn double_clicking_an_icon_only_list_opens_it_without_a_hidden_rename(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    save(&shell, window, vec![listed(FRIEND.into(), "Friends")]);
+    drag_edge(window, -150.0);
+    assert!(!is_drawn(window, "Session"));
+    double_click(window, "Friends");
+    assert_eq!(
+        shell.read_with(window, |view, _| view.place().clone()),
+        Place::List("Friends".into())
+    );
+    drag_edge(window, 150.0);
+    assert!(is_drawn(window, "Session"));
+    assert!(!is_drawn(window, "Field List name"));
+    double_click(window, "Friends");
+    assert!(is_drawn(window, "Field List name"));
+}
+
+#[gpui::test]
 fn an_icon_only_list_keeps_its_unseen_mark_at_its_corner_without_the_bell(
     app: &mut TestAppContext,
 ) {

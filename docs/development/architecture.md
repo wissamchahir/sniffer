@@ -160,6 +160,7 @@ Right-clicking a list in the sidebar opens Rename list, Move list up unless it i
 While a list is on screen, the palette offers the same entries, and Set list color to for each color the list doesn't have.
 Dragging a list onto another list in the sidebar moves it to that list's place through `Edit::MoveList`, and Escape cancels the drag.
 Double-clicking a list turns its name into a field, where Return or selecting another row keeps the new name, Escape keeps the old one, and a refused name shows its reason under the field.
+An icon-only sidebar has no room for the field, so there a double-click only opens the list, and Rename list in its menu asks in the palette.
 A list gets a small square in the accent color, its unseen mark, when a saved person in it arrives while another page is open.
 A person arrives when the session holds them first or after a rejoin, at the time `SessionSighting` gives, or else at `TrafficSighting::first_packet`.
 Opening the list, or Mark as seen, marks it seen through its latest arrival with `Edit::MarkList`, and an arrival at or before that time never marks it again.

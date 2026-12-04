@@ -740,7 +740,7 @@ fn item(
                 &place,
                 event.click_count(),
             ) {
-                (Place::List(text), 2) => {
+                (Place::List(text), 2) if !is_icons => {
                     if let Ok(renamed_list) = ListName::parse(text) {
                         shell.rename_in_place(renamed_list, click_window, shell_context);
                     }
