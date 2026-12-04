@@ -4,6 +4,8 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{show, show_opening};
 
+#[cfg(any(windows, test))]
+use std::collections::VecDeque;
 use std::mem;
 use std::sync::Mutex;
 
@@ -13,6 +15,8 @@ static ACTIVATED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub const APP_ID: &str = "rs.sniffer.Sniffer";
 pub const APP_NAME: &str = "Sniffer";
+#[cfg(any(windows, test))]
+const KEPT_IN_NOTIFICATION_CENTER: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -47,6 +51,27 @@ pub enum Refusal {
 pub enum Audio {
     System,
     Silent,
+}
+
+#[cfg(any(windows, test))]
+struct Listening<T> {
+    listeners: VecDeque<T>,
+}
+
+#[cfg(any(windows, test))]
+impl<T> Listening<T> {
+    const fn new() -> Self {
+        Self {
+            listeners: VecDeque::new(),
+        }
+    }
+
+    fn keep(&mut self, listener: T) {
+        if self.listeners.len() == KEPT_IN_NOTIFICATION_CENTER {
+            self.listeners.pop_front();
+        }
+        self.listeners.push_back(listener);
+    }
 }
 
 #[must_use]
@@ -97,7 +122,30 @@ fn escaped(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Audio, Notice, activate, activated, xml};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Mutex;
+
+    use super::{Audio, KEPT_IN_NOTIFICATION_CENTER, Listening, Notice, activate, activated, xml};
+
+    static CLICKING: Mutex<()> = Mutex::new(());
+
+    struct Listener {
+        tag: String,
+        revoked: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Listener {
+        fn click(&self) {
+            activate(self.tag.clone());
+        }
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            self.revoked.borrow_mut().push(self.tag.clone());
+        }
+    }
 
     #[test]
     fn writes_the_title_and_body_as_two_text_elements_of_a_generic_toast() {
@@ -129,9 +177,42 @@ mod tests {
 
     #[test]
     fn hands_each_activated_tag_over_once_in_the_order_it_came() {
+        let _clicking = CLICKING.lock();
         activate("peer 8.8.8.8".to_owned());
         activate("devices".to_owned());
         assert_eq!(activated(), ["peer 8.8.8.8", "devices"]);
         assert_eq!(activated(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn listens_only_to_the_twenty_newest_notifications_and_each_still_opens_its_peer() {
+        let _clicking = CLICKING.lock();
+        let revoked = Rc::new(RefCell::new(Vec::new()));
+        let mut listening = Listening::new();
+        for peer in 1_u8..=25 {
+            listening.keep(Listener {
+                tag: format!("peer 203.0.113.{peer}"),
+                revoked: Rc::clone(&revoked),
+            });
+        }
+        assert_eq!(KEPT_IN_NOTIFICATION_CENTER, 20);
+        assert_eq!(
+            *revoked.borrow(),
+            [
+                "peer 203.0.113.1",
+                "peer 203.0.113.2",
+                "peer 203.0.113.3",
+                "peer 203.0.113.4",
+                "peer 203.0.113.5"
+            ]
+        );
+        for listener in &listening.listeners {
+            listener.click();
+        }
+        let opened: Vec<String> = (6_u8..=25)
+            .map(|peer| format!("peer 203.0.113.{peer}"))
+            .collect();
+        assert_eq!(activated(), opened);
+        assert_eq!(revoked.borrow().len(), 5);
     }
 }

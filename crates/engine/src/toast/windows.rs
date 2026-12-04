@@ -15,7 +15,7 @@ use sniffer_bindings::{
 use sniffer_bindings::{RegCloseKey, RegCreateKeyExW, RegSetValueExW};
 use sniffer_bindings::{ToastNotificationManager, XmlDocument};
 
-use super::{APP_ID, APP_NAME, Audio, Blocker, Notice, Refusal, Step, activate, xml};
+use super::{APP_ID, APP_NAME, Audio, Blocker, Listening, Notice, Refusal, Step, activate, xml};
 
 const APP_KEY: PCWSTR = w!("Software\\Classes\\AppUserModelId\\rs.sniffer.Sniffer");
 const DISPLAY_NAME: PCWSTR = w!("DisplayName");
@@ -23,7 +23,7 @@ const DISPLAY_NAME: PCWSTR = w!("DisplayName");
 static REGISTERED: OnceLock<Result<(), Message>> = OnceLock::new();
 
 thread_local! {
-    static LISTENING: RefCell<Vec<EventRevoker>> = const { RefCell::new(Vec::new()) };
+    static LISTENING: RefCell<Listening<EventRevoker>> = const { RefCell::new(Listening::new()) };
 }
 
 pub fn show(notice: &Notice) -> Result<(), Refusal> {
@@ -36,7 +36,7 @@ pub fn show_opening(notice: &Notice, tag: &str) -> Result<(), Refusal> {
     let opened = tag.to_owned();
     deliver(notice, Audio::Silent, move |notifier, toast| {
         let revoker = toast.Activated(move |_, _| activate(opened.clone()))?;
-        LISTENING.with_borrow_mut(|listening| listening.push(revoker));
+        LISTENING.with_borrow_mut(|listening| listening.keep(revoker));
         notifier.Show(toast)
     })
 }
