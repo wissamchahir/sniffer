@@ -378,6 +378,7 @@ An alert stays unseen in `notices::Unseen` until its place is open while the win
 Each word holds a count for each group of places, with the names of its lists in hex, and `none` when that kind has no unseen alert.
 An alert seen before a restart is gone from these words, so it never comes back as unseen.
 Renaming a list in the window renames it in every group too, so its unseen alerts keep the new name after a restart.
+Deleting a list in the window takes it out of every group at once, so its alerts leave the badge and never mark a new list with the same name.
 On reading, a list that no longer exists leaves its group, and a group left with no list goes.
 The sidebar marks each place that has an unseen alert whose sidebar mark switch is on with the same accent square as a list's unseen mark, so a list shows it for either reason.
 On Windows, the taskbar button shows the count of unseen alerts whose badge switch is on through `badge::show`, and above 99 it shows 99+, as Windows' own badges do.

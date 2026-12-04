@@ -180,15 +180,21 @@ impl Unseen {
         }
     }
 
-    pub(crate) fn rename(&mut self, from: &Place, to: &Place) {
+    fn regroup(&mut self, moved: impl Fn(Place) -> Option<Place>) {
         for group in mem::take(&mut self.0) {
-            let places = group
-                .places
-                .into_iter()
-                .map(|place| if place == *from { to.clone() } else { place })
-                .collect();
-            self.add_group(group.kind, places, group.count);
+            let places: Vec<Place> = group.places.into_iter().filter_map(&moved).collect();
+            if !places.is_empty() {
+                self.add_group(group.kind, places, group.count);
+            }
         }
+    }
+
+    pub(crate) fn rename(&mut self, from: &Place, to: &Place) {
+        self.regroup(|place| Some(if place == *from { to.clone() } else { place }));
+    }
+
+    pub(crate) fn forget(&mut self, gone: &Place) {
+        self.regroup(|place| (place != *gone).then_some(place));
     }
 
     pub(crate) fn saw(&mut self, place: &Place) {

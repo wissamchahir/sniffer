@@ -3138,6 +3138,7 @@ impl Shell {
     pub(crate) fn delete_list(&mut self, list: &ListName, context: &mut Context<'_, Self>) {
         self.submit(Edit::DeleteList(list.clone()), context);
         let deleted = Place::List(list.text().to_owned().into());
+        self.unseen.forget(&deleted);
         if self.place == deleted {
             self.place = Place::AllSaved;
         }

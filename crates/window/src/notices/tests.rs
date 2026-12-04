@@ -378,6 +378,45 @@ fn an_unseen_alert_follows_its_renamed_list_through_a_restart(app: &mut TestAppC
     assert_eq!(badge(&again, reopened), None);
 }
 
+#[gpui::test]
+fn a_deleted_list_takes_its_unseen_mark_and_count_along(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(GOOGLE, "Friends"),
+            listed(GOOGLE, "Crew"),
+            Edit::Set(vec![SettingValue::Alert {
+                kind: AlertKind::ListedPeer,
+                is_enabled: true,
+            }]),
+        ],
+    );
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Friends"));
+    assert!(is_drawn(window, "Unseen Crew"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    for list in ["Friends", "Crew"] {
+        right_click(window, list);
+        click(window, "Menu Delete list");
+        click(window, "Delete list");
+        refresh(&shell, window);
+        if list == "Friends" {
+            assert!(is_drawn(window, "Unseen Crew"));
+            assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+        }
+    }
+    assert_eq!(badge(&shell, window), None);
+    save(&shell, window, vec![listed(GOOGLE, "Friends")]);
+    assert!(is_drawn(window, "Friends"));
+    assert!(!is_drawn(window, "Unseen Friends"));
+    assert_eq!(badge(&shell, window), None);
+}
+
 #[test]
 fn a_rename_moves_only_the_renamed_list_and_keeps_one_group_per_place() {
     let alert = |lists: &[&str]| Alert::ListedPeer {
