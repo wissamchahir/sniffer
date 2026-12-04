@@ -1143,9 +1143,12 @@ impl Shell {
         if to != *list && self.engine.lists().iter().any(|saved| saved.name == to) {
             return Err(wording::edit_error(&EditError::ListExists).into());
         }
-        if self.place == Place::List(list.text().to_owned().into()) {
-            self.place = Place::List(to.text().to_owned().into());
+        let from = Place::List(list.text().to_owned().into());
+        let renamed = Place::List(to.text().to_owned().into());
+        if self.place == from {
+            self.place = renamed.clone();
         }
+        self.unseen.rename(&from, &renamed);
         self.submit(
             Edit::RenameList {
                 list: list.clone(),

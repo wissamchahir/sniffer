@@ -5,7 +5,9 @@ use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
 use crate::sidebar::Place;
-use crate::tests::{click, engine_keeping, hearing, is_drawn, open_on, refresh, save};
+use crate::tests::{
+    click, engine_keeping, hearing, is_drawn, listed, open_on, refresh, right_click, save,
+};
 use crate::tokens::{self, Accent, Appearance, Tokens};
 use gpui::{
     App, Entity, Modifiers, SystemNotificationResponse, TestAppContext, VisualTestContext, point,
@@ -335,6 +337,68 @@ fn an_alert_seen_before_a_restart_stays_seen_after_it(app: &mut TestAppContext) 
     assert!(is_drawn(reopened, "Devices"));
     assert!(!is_drawn(reopened, "Unseen Everyone"));
     assert_eq!(badge(&again, reopened), None);
+}
+
+#[gpui::test]
+fn an_unseen_alert_follows_its_renamed_list_through_a_restart(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, hearing(&[GOOGLE])));
+    save(
+        &shell,
+        window,
+        vec![
+            listed(GOOGLE, "Friends"),
+            Edit::Set(vec![SettingValue::Alert {
+                kind: AlertKind::ListedPeer,
+                is_enabled: true,
+            }]),
+        ],
+    );
+    window.update(|opened, _| opened.activate_window());
+    click(window, "Devices");
+    start(&shell, window, 1);
+    assert!(is_drawn(window, "Unseen Friends"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    right_click(window, "Friends");
+    click(window, "Menu Rename list");
+    window.simulate_input(" 2");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    refresh(&shell, window);
+    assert!(is_drawn(window, "Unseen Friends 2"));
+    assert_eq!(badge(&shell, window).as_deref(), Some("1"));
+    shell.update(window, |view, _| view.engine_mut().stop());
+    let (again, reopened) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    assert!(is_drawn(reopened, "Devices"));
+    assert!(is_drawn(reopened, "Unseen Friends 2"));
+    assert!(!is_drawn(reopened, "Unseen Friends"));
+    assert_eq!(badge(&again, reopened).as_deref(), Some("1"));
+    click(reopened, "Friends 2");
+    assert!(!is_drawn(reopened, "Unseen Friends 2"));
+    assert_eq!(badge(&again, reopened), None);
+}
+
+#[test]
+fn a_rename_moves_only_the_renamed_list_and_keeps_one_group_per_place() {
+    let alert = |lists: &[&str]| Alert::ListedPeer {
+        address: GOOGLE,
+        lists: lists.iter().map(|&list| list.to_owned()).collect(),
+    };
+    let mut unseen = Unseen::default();
+    unseen.add(
+        &[
+            alert(&["Friends", "Crew"]),
+            alert(&["Friends"]),
+            alert(&["Mates"]),
+        ],
+        None,
+    );
+    unseen.rename(&Place::List("Friends".into()), &Place::List("Mates".into()));
+    let words: BTreeMap<String, String> = unseen.words().collect();
+    assert_eq!(
+        words.get("unseen-listed-peer").map(String::as_str),
+        Some("1x4d61746573x43726577-2x4d61746573")
+    );
 }
 
 #[test]

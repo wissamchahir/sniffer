@@ -28,6 +28,7 @@ use sniffer_engine::toast::{activated as toasts_activated, show_opening};
 use std::collections::BTreeMap;
 #[cfg(all(windows, not(test)))]
 use std::ffi::c_void;
+use std::mem;
 use std::net::IpAddr;
 #[cfg(all(windows, not(test)))]
 use std::ptr;
@@ -176,6 +177,17 @@ impl Unseen {
                 places,
                 count,
             }),
+        }
+    }
+
+    pub(crate) fn rename(&mut self, from: &Place, to: &Place) {
+        for group in mem::take(&mut self.0) {
+            let places = group
+                .places
+                .into_iter()
+                .map(|place| if place == *from { to.clone() } else { place })
+                .collect();
+            self.add_group(group.kind, places, group.count);
         }
     }
 
