@@ -5,7 +5,7 @@ use super::{
     WrongAdapter, assess,
 };
 use crate::adapter::{
-    Adapter, AdapterId, CaptureAdapter, Choice, Link, ListFailure, Origin, Sharing,
+    Adapter, AdapterId, CaptureAdapter, Choice, Link, ListFailure, Medium, Origin, Sharing,
 };
 use crate::block::Subnet;
 use crate::capture::{Fault, NpcapError, Observation};
@@ -248,6 +248,7 @@ fn says_when_the_chosen_adapter_is_not_there() {
 fn says_when_the_chosen_adapter_has_no_ipv4_address() {
     let bluetooth = Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

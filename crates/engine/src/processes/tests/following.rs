@@ -238,7 +238,7 @@ fn a_console_capture_counts_every_packet_whatever_process_is_chosen() {
     assert!(capturing.follow_process(false).is_empty());
     let run = capturing.state().run().expect("a run").number;
     assert!(matches!(
-        capturing.captured_from(run, &datagram(Direction::Sent), None),
+        capturing.captured(run, &datagram(Direction::Sent)),
         Some(Admission::Kept { is_new: true })
     ));
     assert_eq!(capturing.snapshot().other_processes, 0);

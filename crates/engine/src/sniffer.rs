@@ -5,7 +5,7 @@ mod waiting;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -19,10 +19,13 @@ use crate::capturing::{
     Adapters, CaptureService, Capturing, Command, Handled, PauseAnswer, ResumeAnswer, Snapshot,
     StartAnswer, StartRefusal,
 };
+use crate::charts::{Charts, Packets, Shown, Timeline};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
-use crate::hiding::{self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target};
+use crate::hiding::{
+    self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target, Warning,
+};
 use crate::http::HttpsAddress;
 use crate::line::{Monitor, Quality};
 use crate::lists::{self, Lists, ListsService, Observed, Report, Sources, TrialAnswer};
@@ -42,16 +45,16 @@ use crate::service::{
     Waited, start,
 };
 use crate::session::{Numbers, Owner, Owners, Session, SessionService};
-use crate::setting::{PlaceColumns, Setting};
+use crate::setting::{PlaceColumns, Setting, WindowWord};
 use crate::sightings::{
     Listed, LookedUp, Measured, Notebook, Remembered, RowContext, SessionSighting, Sighting,
     Sightings, give_rate_factors, listings, owned_texts, sourced_maps,
 };
 use crate::special::Registry;
 use crate::storage::{
-    AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportMode,
-    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem,
-    StorageService, Stored, ask,
+    AddressList, Attention, Command as StorageCommand, Counts, Edit, Export, ExportFailure,
+    ImportMode, ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Pending,
+    Problem, SavedList, StorageService, Stored, ask, send,
 };
 #[cfg(any(test, feature = "testing"))]
 use crate::testing::Rings;
@@ -172,6 +175,11 @@ impl Sniffer {
         self.wait_for(ResumeAnswer::Stopped, Command::Resume)
     }
 
+    #[must_use]
+    pub fn stop_capture(&self) -> bool {
+        self.capture.has_sent(Command::Stop)
+    }
+
     fn wait_for<Answer>(
         &self,
         lost: Answer,
@@ -188,6 +196,43 @@ impl Sniffer {
     #[must_use]
     pub fn capture(&self) -> Snapshot {
         self.capture.read(Capturing::snapshot)
+    }
+
+    #[must_use]
+    pub fn charts(&self) -> Charts {
+        let now = self.now().instant;
+        Charts {
+            packets: self.capture.read(|capturing| capturing.packet_seconds(now)),
+            players: self
+                .session
+                .as_ref()
+                .map(|handle| handle.read(|session| session.player_seconds(now))),
+        }
+    }
+
+    #[must_use]
+    pub fn peer_seconds(&self, address: IpAddr) -> Option<Timeline<Packets>> {
+        self.capture.read(|capturing| {
+            capturing
+                .peers()
+                .get(address)
+                .map(|peer| peer.seconds.kept())
+        })
+    }
+
+    #[must_use]
+    pub fn busiest_received(&self, rows: &[(IpAddr, Shown)], seconds: usize) -> u32 {
+        self.capture.read(|capturing| {
+            let peers = capturing.peers();
+            rows.iter()
+                .filter_map(|&(address, shown)| {
+                    peers
+                        .get(address)
+                        .map(|peer| peer.seconds.busiest_received(shown, seconds))
+                })
+                .max()
+                .unwrap_or_default()
+        })
     }
 
     #[must_use]
@@ -294,8 +339,8 @@ impl Sniffer {
         self.storage.read(|stored| stored.choice().clone())
     }
 
-    pub fn everyone(&self) -> Result<Vec<PeerSummary>, Problem> {
-        ask(&self.storage, StorageCommand::Everyone)
+    pub fn everyone(&self) -> Pending<Vec<PeerSummary>> {
+        send(&self.storage, StorageCommand::Everyone)
     }
 
     pub fn history(&self, peer: IpAddr) -> Result<Option<PeerHistory>, Problem> {
@@ -312,6 +357,56 @@ impl Sniffer {
         self.storage.read(|stored| stored.notes(peer))
     }
 
+    pub fn notebook_file(&self) -> Result<NotebookFile, Problem> {
+        self.storage.read(Stored::file)
+    }
+
+    pub fn saved_lists(&self) -> Result<Vec<SavedList>, Problem> {
+        self.storage.read(Stored::saved_lists)
+    }
+
+    pub fn list_attention(&self) -> Result<BTreeMap<String, Attention>, Problem> {
+        self.storage.read(Stored::list_attention)
+    }
+
+    pub fn edit(&self, edit: Edit) -> Pending<()> {
+        send(&self.storage, |reply| StorageCommand::Edit(edit, reply))
+    }
+
+    pub fn edit_together(&self, edits: Vec<Edit>) -> Pending<()> {
+        send(&self.storage, |reply| {
+            StorageCommand::EditTogether(edits, reply)
+        })
+    }
+
+    pub fn undo(&self) -> Pending<()> {
+        send(&self.storage, StorageCommand::Undo)
+    }
+
+    pub fn check_import(
+        &self,
+        file: &NotebookFile,
+        mode: ImportMode,
+    ) -> Result<ImportReport, Problem> {
+        self.storage.read(|stored| stored.check_import(file, mode))
+    }
+
+    pub fn import(&self, file: NotebookFile, mode: ImportMode) -> Pending<ImportReport> {
+        send(&self.storage, |reply| StorageCommand::Import {
+            file,
+            mode,
+            reply,
+        })
+    }
+
+    pub fn export(&self) -> Result<Export, ExportFailure> {
+        let file = self
+            .storage
+            .read(Stored::file)
+            .map_err(ExportFailure::Notebook)?;
+        file.export().map_err(ExportFailure::Refused)
+    }
+
     #[must_use]
     pub fn mirroring(&self) -> Mirroring {
         self.storage.read(Stored::mirroring)
@@ -320,6 +415,21 @@ impl Sniffer {
     #[must_use]
     pub fn device_choice(&self) -> DeviceChoice {
         self.storage.read(Stored::device_choice)
+    }
+
+    #[must_use]
+    pub fn is_lookups_enabled(&self) -> bool {
+        self.storage.read(Stored::is_lookups_enabled)
+    }
+
+    #[must_use]
+    pub fn alert_settings(&self) -> AlertSettings {
+        self.storage.read(Stored::alerts)
+    }
+
+    #[must_use]
+    pub fn window_choices(&self) -> BTreeMap<WindowWord, WindowWord> {
+        self.storage.read(Stored::window_choices)
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
@@ -336,6 +446,12 @@ impl Sniffer {
             hiding::approve(targets, confirmations, &locations).map_err(HideError::Refused)?;
         ask(&self.storage, |reply| StorageCommand::Hide(approved, reply))
             .map_err(HideError::Unsaved)
+    }
+
+    #[must_use]
+    pub fn warnings(&self, targets: &[Target]) -> Vec<Warning> {
+        let locations = self.lists.read(Lists::locations);
+        hiding::warnings(targets, &locations)
     }
 
     pub fn turn_rule_off(&self, id: RuleId) -> Result<(), Problem> {
@@ -426,7 +542,7 @@ impl Sniffer {
     }
 
     fn lists_of(&self, address: IpAddr) -> Option<Vec<String>> {
-        let lists = self.storage.read(|stored| stored.lists.of(address));
+        let lists = self.storage.read(|stored| stored.lists.unmuted_of(address));
         if lists.is_empty() {
             return None;
         }
@@ -927,10 +1043,6 @@ pub(crate) struct Queues {
 impl Sniffer {
     pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
         self.session.as_ref()
-    }
-
-    pub(crate) fn stop_capture(&self) -> bool {
-        self.capture.has_sent(Command::Stop)
     }
 
     pub(crate) fn has_flushed_capture(&self) -> bool {

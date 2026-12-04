@@ -6,12 +6,13 @@ use std::{ptr, slice};
 
 use sniffer_bindings::{
     FreeMibTable, GetIfTable2, GetIpInterfaceTable, IfOperStatusUp, MIB_IF_ROW2, MIB_IF_TABLE2,
-    MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
+    MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, NDIS_PHYSICAL_MEDIUM, NdisPhysicalMedium802_3,
+    NdisPhysicalMediumNative802_11, NdisPhysicalMediumWirelessLan,
 };
 use sniffer_bindings::{GUID, NO_ERROR, NTSTATUS, SOCKADDR_INET, as_u16};
 use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2};
 
-use super::model::{AdapterId, Link};
+use super::model::{AdapterId, Link, Medium};
 
 const DOCUMENTATION_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 const HARDWARE_INTERFACE: u8 = 1;
@@ -24,6 +25,12 @@ impl<Row> Drop for Table<Row> {
             unsafe { FreeMibTable(self.0.cast()) };
         }
     }
+}
+
+pub(super) struct Interface {
+    pub(super) id: AdapterId,
+    pub(super) link: Link,
+    pub(super) medium: Medium,
 }
 
 #[must_use]
@@ -49,7 +56,7 @@ pub fn internet_address() -> Option<IpAddr> {
     })
 }
 
-pub(super) fn links() -> Vec<(AdapterId, Link)> {
+pub(super) fn interfaces() -> Vec<Interface> {
     let mut interfaces = Table::<MIB_IF_TABLE2>(ptr::null_mut());
     if !succeeded(unsafe { GetIfTable2(&raw mut interfaces.0) }) {
         return Vec::new();
@@ -69,10 +76,11 @@ pub(super) fn links() -> Vec<(AdapterId, Link)> {
         .iter()
         .map(|row| {
             let luid = unsafe { row.InterfaceLuid.Value };
-            (
-                AdapterId::of(&braced(row.InterfaceGuid)),
-                link(row, forwarding.contains(&luid)),
-            )
+            Interface {
+                id: AdapterId::of(&braced(row.InterfaceGuid)),
+                link: link(row, forwarding.contains(&luid)),
+                medium: medium(row.PhysicalMediumType),
+            }
         })
         .collect()
 }
@@ -93,6 +101,21 @@ fn link(row: &MIB_IF_ROW2, is_forwarding: bool) -> Link {
     Link::Connected {
         is_hardware: flags & HARDWARE_INTERFACE != 0,
         is_forwarding,
+    }
+}
+
+fn medium(physical: NDIS_PHYSICAL_MEDIUM) -> Medium {
+    if physical == NdisPhysicalMedium802_3 {
+        Medium::Ethernet
+    } else if [
+        NdisPhysicalMediumNative802_11,
+        NdisPhysicalMediumWirelessLan,
+    ]
+    .contains(&physical)
+    {
+        Medium::WiFi
+    } else {
+        Medium::Other
     }
 }
 

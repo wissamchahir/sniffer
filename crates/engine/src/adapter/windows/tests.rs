@@ -4,8 +4,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
 use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, SOCKADDR_INET};
 
-use super::{internet_address, links, succeeded};
-use crate::adapter::{AdapterId, Link};
+use super::{interfaces, internet_address, medium, succeeded};
+use crate::adapter::{AdapterId, Link, Medium};
 use crate::notification::AddressChanges;
 use crate::testing::PATIENCE;
 
@@ -41,7 +41,7 @@ fn picks_the_same_source_address_as_windows_route_lookup() {
 }
 
 #[test]
-fn reads_each_adapters_link_as_windows_powershell_reports_it() {
+fn reads_each_adapters_link_and_medium_as_windows_powershell_reports_them() {
     let output = Command::new("powershell")
         .args([
             "-NoProfile",
@@ -49,16 +49,17 @@ fn reads_each_adapters_link_as_windows_powershell_reports_it() {
             "Get-NetAdapter -IncludeHidden | ForEach-Object { \
              $forwarding = (Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 \
              -ErrorAction SilentlyContinue).Forwarding; \
-             '{0} {1} {2} {3}' -f $_.InterfaceGuid, $_.ifOperStatus, $_.HardwareInterface, $forwarding }",
+             '{0} {1} {2} {3} {4}' -f $_.InterfaceGuid, $_.ifOperStatus, $_.HardwareInterface, \
+             $_.NdisPhysicalMedium, $forwarding }",
         ])
         .output()
         .expect("PowerShell runs");
-    let read = links();
+    let read = interfaces();
     let reported = String::from_utf8_lossy(&output.stdout).into_owned();
     let mut compared = 0_usize;
     for line in reported.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let [guid, status, hardware, rest @ ..] = fields.as_slice() else {
+        let [guid, status, hardware, physical, rest @ ..] = fields.as_slice() else {
             continue;
         };
         let expected = if *status == "Up" {
@@ -69,11 +70,16 @@ fn reads_each_adapters_link_as_windows_powershell_reports_it() {
         } else {
             Link::Disconnected
         };
+        let expected_medium = match *physical {
+            "14" => Medium::Ethernet,
+            "1" | "9" => Medium::WiFi,
+            _ => Medium::Other,
+        };
         let found = read
             .iter()
-            .find(|(id, _)| *id == AdapterId::of(guid))
-            .map(|(_, link)| *link);
-        assert_eq!(found, Some(expected), "{line}");
+            .find(|interface| interface.id == AdapterId::of(guid))
+            .map(|interface| (interface.link, interface.medium));
+        assert_eq!(found, Some((expected, expected_medium)), "{line}");
         compared += 1_usize;
     }
     assert!(compared > 0_usize, "{reported}");
@@ -116,4 +122,24 @@ fn reads_a_failed_route_lookup_as_a_failure() {
         )
     };
     assert!(!succeeded(status), "{status:?}");
+}
+
+#[test]
+fn reads_ethernet_and_both_wi_fi_media_and_calls_every_other_medium_other() {
+    let read: Vec<Medium> = [14_i32, 9_i32, 1_i32, 0_i32, 8_i32, 10_i32, 19_i32]
+        .into_iter()
+        .map(medium)
+        .collect();
+    assert_eq!(
+        read,
+        [
+            Medium::Ethernet,
+            Medium::WiFi,
+            Medium::WiFi,
+            Medium::Other,
+            Medium::Other,
+            Medium::Other,
+            Medium::Other,
+        ]
+    );
 }

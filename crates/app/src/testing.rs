@@ -22,7 +22,7 @@ use proptest::test_runner::{self, RngSeed};
 
 use crate::command::{self, Host, Listener, Saver};
 use crate::recording;
-use crate::toast::{Notice, Refusal};
+use sniffer_engine::toast::{Notice, Refusal};
 
 pub(crate) use sniffer_engine::testing::clock as now;
 pub(crate) use sniffer_engine::testing::{

@@ -1072,7 +1072,7 @@ fn takes_the_observations_of_one_letter_in_order_up_to_the_end_inside_it() {
             Observation::Ended(Conclusion::Failed(Fault::Vanished)),
         ]
     ));
-    assert!(bench.has_settled(|capturing| capturing.state().live_run().is_none()));
+    assert!(bench.handle.has_gone_idle());
     let feeds = heard.try_iter().collect::<Vec<_>>();
     let directions = feeds
         .iter()

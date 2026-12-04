@@ -13,10 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
+    AddressList, Attention, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, ImportMode, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
-    LastSave, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue,
-    StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
+    LastSave, ListColor, ListName, Mark, NonEmptyText, NotebookFile, Problem, ProblemFailure,
+    SavedList, SettingValue, StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Choice};
@@ -547,13 +547,368 @@ fn the_storage_service_refuses_to_take_a_peer_off_a_list_it_is_not_on() {
         Command::Edit(
             Edit::RemoveFromList {
                 list: ListName::parse("Never").expect("a list name"),
-                peer: FRIEND.into(),
+                peers: BTreeSet::from([FRIEND.into()]),
             },
             edit_reply,
         )
     });
     assert_eq!(refused, Err(Problem::Edit(EditError::NotOnList)));
     assert_eq!(opened.stop(), Ok(()));
+}
+
+fn list(name: &str) -> ListName {
+    ListName::parse(name).expect("a list name")
+}
+
+fn list_names(sniffer: &Sniffer) -> Vec<String> {
+    sniffer
+        .saved_lists()
+        .expect("the lists read")
+        .into_iter()
+        .map(|saved| saved.name.text().to_owned())
+        .collect()
+}
+
+#[test]
+fn makes_and_moves_lists_that_keep_their_order_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::AddToList {
+            list: list("Friends"),
+            peers: BTreeSet::from([FRIEND.into()]),
+        },
+        Edit::MakeList(list("Crew")),
+        Edit::MakeList(list("Avoid")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(list_names(&first), ["Friends", "Crew", "Avoid"]);
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Avoid"),
+                to: 0
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(list_names(&first), ["Avoid", "Friends", "Crew"]);
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Friends"),
+                to: 9
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(list_names(&first), ["Avoid", "Crew", "Friends"]);
+    assert_eq!(
+        first.edit(Edit::MakeList(list("Crew"))).wait(),
+        Err(Problem::Edit(EditError::ListExists))
+    );
+    assert_eq!(
+        first
+            .edit(Edit::MoveList {
+                list: list("Ghost"),
+                to: 0
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Avoid", "Crew", "Friends"]);
+    assert_eq!(
+        second
+            .notebook_file()
+            .expect("the notebook reads")
+            .lists
+            .get(&FRIEND.into()),
+        Some(&BTreeSet::from(["Friends".to_owned()]))
+    );
+}
+
+fn list_colors(sniffer: &Sniffer) -> Vec<ListColor> {
+    sniffer
+        .saved_lists()
+        .expect("the lists read")
+        .into_iter()
+        .map(|saved| saved.color)
+        .collect()
+}
+
+#[test]
+fn gives_each_new_list_the_next_color_and_keeps_a_chosen_one_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::MakeList(list("Friends")),
+        Edit::AddToList {
+            list: list("Crew"),
+            peers: BTreeSet::from([FRIEND.into()]),
+        },
+        Edit::MakeList(list("Avoid")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(
+        list_colors(&first),
+        [ListColor::Blue, ListColor::Amber, ListColor::Violet]
+    );
+    assert_eq!(
+        first
+            .edit(Edit::ColorList {
+                list: list("Crew"),
+                color: ListColor::Green
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(
+        first
+            .edit(Edit::ColorList {
+                list: list("Ghost"),
+                color: ListColor::Red
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(
+        list_colors(&second),
+        [ListColor::Blue, ListColor::Green, ListColor::Violet]
+    );
+}
+
+fn attention(sniffer: &Sniffer, name: &str) -> Option<Attention> {
+    sniffer
+        .list_attention()
+        .expect("the notebook reads")
+        .get(name)
+        .copied()
+}
+
+#[test]
+fn keeps_a_lists_mute_and_seen_mark_after_a_restart_and_a_rename() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let earlier = UNIX_EPOCH + Duration::from_micros(1_764_000_000_123_456);
+    let later = earlier + Duration::from_micros(1);
+    assert_eq!(first.edit(Edit::MakeList(list("Friends"))).wait(), Ok(()));
+    assert_eq!(first.edit(Edit::MakeList(list("Crew"))).wait(), Ok(()));
+    assert_eq!(attention(&first, "Friends"), Some(Attention::default()));
+    for edit in [
+        Edit::MuteList {
+            list: list("Friends"),
+            is_muted: true,
+        },
+        Edit::MarkList {
+            list: list("Friends"),
+            mark: Mark::Seen {
+                through: Some(later),
+            },
+        },
+        Edit::MarkList {
+            list: list("Friends"),
+            mark: Mark::Seen {
+                through: Some(earlier),
+            },
+        },
+        Edit::MarkList {
+            list: list("Crew"),
+            mark: Mark::Unseen,
+        },
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    for edit in [
+        Edit::MuteList {
+            list: list("Ghost"),
+            is_muted: true,
+        },
+        Edit::MarkList {
+            list: list("Ghost"),
+            mark: Mark::Unseen,
+        },
+    ] {
+        assert_eq!(
+            first.edit(edit).wait(),
+            Err(Problem::Edit(EditError::NoSuchList))
+        );
+    }
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let friends = Attention {
+        is_muted: true,
+        is_unseen: false,
+        seen_through: Some(later),
+    };
+    assert_eq!(attention(&second, "Friends"), Some(friends));
+    assert_eq!(
+        attention(&second, "Crew"),
+        Some(Attention {
+            is_unseen: true,
+            ..Attention::default()
+        })
+    );
+    assert_eq!(rename(&second, "Friends", "Mates"), Ok(()));
+    assert_eq!(attention(&second, "Mates"), Some(friends));
+    assert_eq!(attention(&second, "Friends"), None);
+    assert_eq!(
+        second
+            .edit(Edit::MarkList {
+                list: list("Crew"),
+                mark: Mark::Seen { through: None },
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(attention(&second, "Crew"), Some(Attention::default()));
+}
+
+fn rename(sniffer: &Sniffer, from: &str, to: &str) -> Result<(), Problem> {
+    sniffer
+        .edit(Edit::RenameList {
+            list: list(from),
+            to: list(to),
+        })
+        .wait()
+}
+
+fn listed(sniffer: &Sniffer) -> Option<BTreeSet<String>> {
+    sniffer
+        .notebook_file()
+        .expect("the notebook reads")
+        .lists
+        .get(&FRIEND.into())
+        .cloned()
+}
+
+#[test]
+fn a_renamed_list_keeps_its_people_place_and_color_after_a_restart() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        Edit::AddToList {
+            list: list("Friends"),
+            peers: BTreeSet::from([FRIEND.into()]),
+        },
+        Edit::MakeList(list("Crew")),
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(rename(&first, "Friends", "Mates"), Ok(()));
+    assert_eq!(list_names(&first), ["Mates", "Crew"]);
+    assert_eq!(listed(&first), Some(BTreeSet::from(["Mates".to_owned()])));
+    assert_eq!(rename(&first, "Mates", "Mates"), Ok(()));
+    assert_eq!(
+        rename(&first, "Mates", "Crew"),
+        Err(Problem::Edit(EditError::ListExists))
+    );
+    assert_eq!(
+        rename(&first, "Ghost", "Spirit"),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Mates", "Crew"]);
+    assert_eq!(list_colors(&second), [ListColor::Blue, ListColor::Amber]);
+    assert_eq!(listed(&second), Some(BTreeSet::from(["Mates".to_owned()])));
+}
+
+#[test]
+fn a_deleted_list_is_gone_after_a_restart_and_its_people_keep_their_label_and_other_lists() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    for edit in [
+        label("Friend"),
+        Edit::AddToList {
+            list: list("Friends"),
+            peers: BTreeSet::from([FRIEND.into()]),
+        },
+        Edit::AddToList {
+            list: list("Crew"),
+            peers: BTreeSet::from([FRIEND.into()]),
+        },
+    ] {
+        assert_eq!(first.edit(edit).wait(), Ok(()));
+    }
+    assert_eq!(first.edit(Edit::DeleteList(list("Friends"))).wait(), Ok(()));
+    assert_eq!(list_names(&first), ["Crew"]);
+    assert_eq!(listed(&first), Some(BTreeSet::from(["Crew".to_owned()])));
+    assert_eq!(
+        first.edit(Edit::DeleteList(list("Friends"))).wait(),
+        Err(Problem::Edit(EditError::NoSuchList))
+    );
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(list_names(&second), ["Crew"]);
+    assert_eq!(listed(&second), Some(BTreeSet::from(["Crew".to_owned()])));
+    assert_eq!(
+        second
+            .notes(FRIEND.into())
+            .expect("the notes read")
+            .label
+            .as_deref(),
+        Some("Friend")
+    );
+}
+
+fn crew(sniffer: &Sniffer) -> Vec<IpAddr> {
+    sniffer
+        .notebook_file()
+        .expect("the notebook reads")
+        .lists
+        .into_iter()
+        .filter(|(_, names)| names.contains("Crew"))
+        .map(|(peer, _)| peer)
+        .collect()
+}
+
+#[test]
+fn adds_and_removes_several_peers_in_one_edit_or_none_of_them() {
+    let scratch = Scratch::new();
+    let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let other = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+    let stranger = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
+    let both = BTreeSet::from([FRIEND.into(), other]);
+    assert_eq!(
+        first
+            .edit(Edit::AddToList {
+                list: list("Crew"),
+                peers: both.clone(),
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(crew(&first), [FRIEND.into(), other]);
+    assert_eq!(
+        first
+            .edit(Edit::RemoveFromList {
+                list: list("Crew"),
+                peers: BTreeSet::from([FRIEND.into(), stranger]),
+            })
+            .wait(),
+        Err(Problem::Edit(EditError::NotOnList))
+    );
+    assert_eq!(crew(&first), [FRIEND.into(), other]);
+    assert_eq!(first.stop(), Ok(()));
+    let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    assert_eq!(crew(&second), [FRIEND.into(), other]);
+    assert_eq!(
+        second
+            .edit(Edit::RemoveFromList {
+                list: list("Crew"),
+                peers: both,
+            })
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(crew(&second), Vec::<IpAddr>::new());
+    assert_eq!(list_names(&second), ["Crew"]);
 }
 
 #[test]
@@ -674,11 +1029,20 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::AddToList {
             list: ListName::parse("Watch").expect("a list name"),
-            peer: IpAddr::V6(FRIEND6),
+            peers: BTreeSet::from([IpAddr::V6(FRIEND6)]),
+        },
+        Edit::MakeList(ListName::parse("Empty").expect("a list name")),
+        Edit::ColorList {
+            list: ListName::parse("Friends").expect("a list name"),
+            color: ListColor::Pink,
+        },
+        Edit::MoveList {
+            list: ListName::parse("Watch").expect("a list name"),
+            to: 0,
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "{D2C4A6E8-1B3D}",
@@ -693,10 +1057,23 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
         Contents {
             labels: 2,
             notes: 1,
-            lists: 2
+            lists: 2,
+            saved_lists: 3
         }
     );
     let exported = read_back(&storage);
+    let saved = |name: &str, color| SavedList {
+        name: ListName::parse(name).expect("a list name"),
+        color,
+    };
+    assert_eq!(
+        exported.saved_lists,
+        [
+            saved("Watch", ListColor::Amber),
+            saved("Friends", ListColor::Pink),
+            saved("Empty", ListColor::Violet),
+        ]
+    );
     assert_eq!(
         NotebookFile::read_limited(export.text().as_bytes()),
         Ok(exported.clone())
@@ -726,6 +1103,11 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
                 kept: 0,
                 replaced: 0
             },
+            saved_lists: Counts {
+                added: 3,
+                kept: 0,
+                replaced: 0
+            },
         }
     );
     assert_eq!(read_back(&second_storage), exported);
@@ -751,7 +1133,116 @@ fn import_file() -> NotebookFile {
             IpAddr::from(FRIEND),
             BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]),
         )]),
+        saved_lists: Vec::new(),
     }
+}
+
+#[test]
+fn an_old_file_without_saved_lists_imports_each_list_from_its_members() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    let old = r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend"},"notes":{},"lists":{"203.0.113.7":["Watch","Friends"]}}"#;
+    let file = NotebookFile::read_limited(old.as_bytes()).expect("an old file reads");
+    let report = storage
+        .import(file, ImportMode::KeepExisting)
+        .expect("it imports");
+    assert_eq!(report.saved_lists, Counts::default());
+    assert_eq!(
+        report.lists,
+        Counts {
+            added: 2,
+            kept: 0,
+            replaced: 0
+        }
+    );
+    let imported = read_back(&storage);
+    assert_eq!(
+        imported.lists.get(&IpAddr::from(FRIEND)),
+        Some(&BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]))
+    );
+    assert_eq!(
+        imported
+            .saved_lists
+            .iter()
+            .map(|saved| (saved.name.text(), saved.color))
+            .collect::<Vec<_>>(),
+        [("Friends", ListColor::Blue), ("Watch", ListColor::Amber)]
+    );
+    assert_eq!(storage.stop(), Ok(()));
+}
+
+#[test]
+fn an_import_puts_new_lists_after_the_pcs_own_and_replace_takes_the_files_colors() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    for name in ["Own", "Friends"] {
+        storage
+            .edit(Edit::MakeList(ListName::parse(name).expect("a list name")))
+            .expect("the list is made");
+    }
+    let saved = |name: &str, color| SavedList {
+        name: ListName::parse(name).expect("a list name"),
+        color,
+    };
+    let file = NotebookFile {
+        saved_lists: vec![
+            saved("Crew", ListColor::Red),
+            saved("Friends", ListColor::Green),
+            saved("Empty", ListColor::Pink),
+        ],
+        ..NotebookFile::default()
+    };
+    let order = |opened: &StorageOnly| {
+        read_back(opened)
+            .saved_lists
+            .into_iter()
+            .map(|list| (list.name.text().to_owned(), list.color))
+            .collect::<Vec<_>>()
+    };
+    let kept = storage
+        .import(file.clone(), ImportMode::KeepExisting)
+        .expect("it imports");
+    assert_eq!(
+        kept.saved_lists,
+        Counts {
+            added: 2,
+            kept: 1,
+            replaced: 0
+        }
+    );
+    assert_eq!(
+        order(&storage),
+        [
+            ("Own".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Amber),
+            ("Crew".to_owned(), ListColor::Red),
+            ("Empty".to_owned(), ListColor::Pink),
+        ]
+    );
+    assert_eq!(
+        storage.check_import(&file, ImportMode::Replace),
+        Ok(super::ImportReport {
+            saved_lists: Counts {
+                added: 0,
+                kept: 2,
+                replaced: 1
+            },
+            ..super::ImportReport::default()
+        })
+    );
+    storage
+        .import(file, ImportMode::Replace)
+        .expect("it replaces");
+    assert_eq!(
+        order(&storage),
+        [
+            ("Own".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Green),
+            ("Crew".to_owned(), ListColor::Red),
+            ("Empty".to_owned(), ListColor::Pink),
+        ]
+    );
+    assert_eq!(storage.stop(), Ok(()));
 }
 
 #[test]
@@ -766,7 +1257,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
     ] {
         storage.edit(edit).expect("the edit is saved");
@@ -792,6 +1283,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
                 kept: 1,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     let kept = read_back(&storage);
@@ -834,6 +1326,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
                 kept: 2,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     let won = read_back(&storage);
@@ -881,6 +1374,7 @@ fn importing_one_file_twice_with_replace_reports_nothing_replaced() {
                 kept: 2,
                 replaced: 0
             },
+            saved_lists: Counts::default(),
         }
     );
     assert_eq!(read_back(&storage), before);
@@ -918,7 +1412,7 @@ fn a_check_reports_the_counts_its_import_then_makes() {
             },
             Edit::AddToList {
                 list: ListName::parse("Friends").expect("a list name"),
-                peer: FRIEND.into(),
+                peers: BTreeSet::from([FRIEND.into()]),
             },
         ] {
             storage.edit(edit).expect("the edit is saved");
@@ -951,7 +1445,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
     storage
         .edit(Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         })
         .expect("the peer is on the list");
     let before = read_back(&storage);
@@ -973,6 +1467,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
                 kept: 1,
                 replaced: 0,
             },
+            saved_lists: Counts::default(),
         })
     );
     assert_eq!(
@@ -993,6 +1488,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
                 kept: 1,
                 replaced: 0,
             },
+            saved_lists: Counts::default(),
         })
     );
     let checked = AddressList::check(Cursor::new(
@@ -1024,7 +1520,7 @@ fn adds_every_address_to_a_list_once_and_keeps_one_already_on_it() {
     storage
         .edit(Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         })
         .expect("the edit is saved");
     let friends = ListName::parse("Friends").expect("a list name");
@@ -1107,6 +1603,7 @@ fn an_import_that_fails_half_way_writes_nothing() {
         labels: BTreeMap::from([(IpAddr::from(FRIEND), "Friend".to_owned())]),
         notes: BTreeMap::from([(IpAddr::from(FRIEND), "Note".to_owned())]),
         lists: BTreeMap::from([(IpAddr::from(FRIEND), BTreeSet::from(["Friends".to_owned()]))]),
+        saved_lists: Vec::new(),
     };
     assert!(matches!(
         storage.import(file, ImportMode::KeepExisting),
@@ -1953,4 +2450,39 @@ fn stop_says_when_the_capture_had_panicked() {
     ));
     assert!(until(&broken, || broken.died().is_some()));
     assert!(matches!(broken.stop(), Err(StopError::Service(_))));
+}
+
+#[test]
+fn undoes_one_step_at_a_time_and_does_nothing_once_none_are_left() {
+    let scratch = Scratch::new();
+    let running = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let crew = ListName::parse("Crew").expect("a list name");
+    let label_of = |sniffer: &Sniffer| sniffer.notes(FRIEND.into()).expect("the notes read").label;
+    assert_eq!(running.edit(label("Friend")).wait(), Ok(()));
+    assert_eq!(
+        running
+            .edit_together(vec![
+                label("Old friend"),
+                Edit::AddToList {
+                    list: crew,
+                    peers: BTreeSet::from([FRIEND.into()]),
+                },
+            ])
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(
+        running
+            .edit(Edit::from(SettingValue::Lookups(false)))
+            .wait(),
+        Ok(())
+    );
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running).as_deref(), Some("Friend"));
+    assert_eq!(list_names(&running), Vec::<String>::new());
+    assert!(!running.storage_handle().read(Stored::is_lookups_enabled));
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running), None);
+    assert_eq!(running.undo().wait(), Ok(()));
+    assert_eq!(label_of(&running), None);
 }

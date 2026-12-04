@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use sniffer_engine::storage::{AddressList, AddressListFailure, Counts, Edit, ListName};
@@ -63,7 +64,7 @@ pub(super) fn list(
         (
             Edit::AddToList {
                 list: list_name,
-                peer,
+                peers: BTreeSet::from([peer]),
             },
             wording::added(peer, list),
         )
@@ -71,7 +72,7 @@ pub(super) fn list(
         (
             Edit::RemoveFromList {
                 list: list_name,
-                peer,
+                peers: BTreeSet::from([peer]),
             },
             wording::removed(peer, list),
         )

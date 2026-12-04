@@ -57,6 +57,8 @@ impl From<EditError> for Problem {
             EditError::Failed(reason) => Self::Failed(ProblemFailure::Refused(reason)),
             refusal @ (EditError::EmptyListName
             | EditError::NotOnList
+            | EditError::NoSuchList
+            | EditError::ListExists
             | EditError::DuplicateRule
             | EditError::NoSuchRule
             | EditError::TooLong { .. }
@@ -88,6 +90,16 @@ impl<T: Send + 'static> StorageReply<T> {
     }
 }
 
+#[derive(Debug)]
+#[must_use]
+pub struct Pending<T>(Receiver<Result<T, Problem>>);
+
+impl<T> Pending<T> {
+    pub fn wait(self) -> Result<T, Problem> {
+        self.0.recv().unwrap_or(Err(Problem::Stopped))
+    }
+}
+
 pub fn ask<T>(
     storage: &Handle<StorageService>,
     command: impl FnOnce(StorageReply<T>) -> Command,
@@ -95,7 +107,17 @@ pub fn ask<T>(
 where
     T: Send + 'static,
 {
+    send(storage, command).wait()
+}
+
+pub(crate) fn send<T>(
+    storage: &Handle<StorageService>,
+    command: impl FnOnce(StorageReply<T>) -> Command,
+) -> Pending<T>
+where
+    T: Send + 'static,
+{
     let (reply, answer) = StorageReply::channel();
     storage.has_sent(command(reply));
-    answer.recv().unwrap_or(Err(Problem::Stopped))
+    Pending(answer)
 }

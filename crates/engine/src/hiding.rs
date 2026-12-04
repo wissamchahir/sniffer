@@ -14,7 +14,7 @@ use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
 
 pub use kind::RuleKind;
-pub(crate) use proposal::approve;
+pub(crate) use proposal::{approve, warnings};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -178,6 +178,12 @@ pub enum Refusal {
         networks: Vec<CompanyNetwork>,
     },
     Stray(Target),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub target: Target,
+    pub networks: Vec<CompanyNetwork>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

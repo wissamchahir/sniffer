@@ -17,11 +17,11 @@ use sniffer_engine::sniffer::{Parts, Sniffer, StopError, StorageOnly};
 use sniffer_engine::storage::{SaveFailure, SavedFile};
 
 use crate::json::{JSON_FLAG, Json};
-use crate::toast::{Notice, Refusal};
 use crate::{
     alerts, capture, check, completion, devices, lists, logs, lookups, ping, recording, settings,
     storage, traceroute, wording,
 };
+use sniffer_engine::toast::{Notice, Refusal};
 
 pub(crate) use failure::{
     CommandFailure, Format, chosen_format, print, rendered, unwritable, write_text,

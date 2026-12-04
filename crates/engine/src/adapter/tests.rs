@@ -5,7 +5,7 @@ use super::list;
 use super::model::ReportedAddress;
 use super::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Link, ListFailure,
-    NetmaskProblem, Origin, Sharing, choose, chosen, find,
+    Medium, NetmaskProblem, Origin, Sharing, choose, chosen, find,
 };
 use crate::block::Subnet;
 #[cfg(not(windows))]
@@ -19,6 +19,7 @@ fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -
     let ipv4_address = Ipv4Addr::from(address);
     Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress {

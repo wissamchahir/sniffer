@@ -1,4 +1,5 @@
 pub mod recording_text;
+mod sentences;
 mod source;
 mod wait;
 
@@ -26,7 +27,7 @@ use proptest::test_runner::{Config, RngSeed};
 
 #[cfg(test)]
 use self::fixtures::{CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS};
-use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
+use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure, Medium};
 use crate::analysis::NetworkOwners;
 use crate::block::Subnet;
 #[cfg(test)]
@@ -78,6 +79,7 @@ pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
+pub use sentences::sentences;
 pub use source::{SourceFile, source_files};
 pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
 
@@ -1788,6 +1790,7 @@ pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
     let network = Subnet::new(address, PREFIX_LENGTH).unwrap_or(Subnet::MULTICAST);
     Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
@@ -1796,20 +1799,26 @@ pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
 
 #[must_use]
 pub fn wi_fi() -> Adapter {
-    adapter(
-        &format!("\\Device\\NPF_{WI_FI_ID}"),
-        WI_FI_DESCRIPTION,
-        THIS_COMPUTER,
-    )
+    Adapter {
+        medium: Medium::WiFi,
+        ..adapter(
+            &format!("\\Device\\NPF_{WI_FI_ID}"),
+            WI_FI_DESCRIPTION,
+            THIS_COMPUTER,
+        )
+    }
 }
 
 #[must_use]
 pub fn hotspot() -> Adapter {
-    adapter(
-        &format!("\\Device\\NPF_{HOTSPOT_ID}"),
-        "Microsoft Wi-Fi Direct Virtual Adapter #2",
-        HOTSPOT,
-    )
+    Adapter {
+        medium: Medium::WiFi,
+        ..adapter(
+            &format!("\\Device\\NPF_{HOTSPOT_ID}"),
+            "Microsoft Wi-Fi Direct Virtual Adapter #2",
+            HOTSPOT,
+        )
+    }
 }
 
 fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {

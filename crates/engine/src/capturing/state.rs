@@ -2,11 +2,13 @@
 mod tests;
 
 use std::mem;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
 use crate::capture::{Conclusion, Fault, Observation};
+use crate::charts::{Packets, SESSION_SECONDS, Second, Series, Timeline};
+use crate::clock::Clock;
 use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::{DeviceChoice, DeviceMatch, Devices};
 use crate::message::Message;
@@ -14,7 +16,7 @@ use crate::mirroring::Mirroring;
 use crate::npcap::{Defect, Npcap};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
-use crate::service::Cause;
+use crate::service::{Cause, Moment};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
 use super::run::{
@@ -32,6 +34,8 @@ struct RunTally {
     unread_ipv6: u64,
     unread_teredo: u64,
     other_processes: u64,
+    clock: Clock,
+    packets: Series<Packets, SESSION_SECONDS>,
 }
 
 impl Default for RunTally {
@@ -44,6 +48,8 @@ impl Default for RunTally {
             unread_ipv6: 0,
             unread_teredo: 0,
             other_processes: 0,
+            clock: Clock::default(),
+            packets: Series::default(),
         }
     }
 }
@@ -199,12 +205,29 @@ impl Capturing {
         self.paused_at
     }
 
-    pub(super) fn keep_time(&mut self, now: SystemTime) {
+    pub(super) fn keep_time(&mut self, now: Moment) {
         if matches!(self.state, CaptureState::Paused { .. }) {
-            self.paused_at.get_or_insert(now);
+            self.paused_at.get_or_insert(now.wall);
         } else {
             self.paused_at = None;
         }
+        if matches!(self.state, CaptureState::Capturing { .. }) {
+            self.tally.clock.resume(now.instant);
+        } else {
+            let reading = self.tally.clock.reading_at(now.instant);
+            self.tally.clock.freeze(reading);
+        }
+    }
+
+    #[must_use]
+    pub fn packet_seconds(&self, now: Instant) -> Timeline<Packets> {
+        self.tally
+            .packets
+            .until(self.second_at(now), Packets::default())
+    }
+
+    pub(crate) fn second_at(&self, now: Instant) -> Second {
+        Second::of(self.tally.clock.reading_at(now))
     }
 
     pub(super) fn sent_feed(&mut self) {
@@ -499,7 +522,7 @@ impl Capturing {
 
     #[cfg(test)]
     pub(crate) fn captured(&mut self, number: RunNumber, event: &Observation) -> Option<Admission> {
-        self.captured_from(number, event, None)
+        self.captured_from(number, event, None, Instant::now())
     }
 
     pub(crate) fn is_changed_by(&self, number: RunNumber, event: &Observation) -> bool {
@@ -523,6 +546,7 @@ impl Capturing {
         number: RunNumber,
         event: &Observation,
         owner: Option<&ProcessName>,
+        now: Instant,
     ) -> Option<Admission> {
         let CaptureState::Capturing { run, statistics } = &mut self.state else {
             return None;
@@ -533,7 +557,7 @@ impl Capturing {
         match event {
             Observation::Datagram(datagram) => {
                 let origin = run.adapter.origin;
-                self.admit_datagram(origin, datagram, owner)
+                self.admit_datagram(origin, datagram, owner, now)
             }
             Observation::Arp(claim) => {
                 self.tally.arp.record(*claim);
@@ -563,6 +587,7 @@ impl Capturing {
         origin: Origin,
         datagram: &Datagram,
         owner: Option<&ProcessName>,
+        now: Instant,
     ) -> Option<Admission> {
         if let Some(claim) = Claim::sent_by(datagram) {
             self.tally.arp.record(claim);
@@ -587,6 +612,15 @@ impl Capturing {
             return None;
         }
         let admission = self.tally.roster.record(*datagram);
+        if let Admission::Kept { .. } = admission {
+            let second = Second::of(self.tally.clock.heard(datagram.time, now));
+            self.tally.roster.count_second(datagram, second);
+            self.tally
+                .packets
+                .change(second, Packets::default(), |packets| {
+                    packets.count(datagram.direction);
+                });
+        }
         if let (Some(process_owner), Admission::Kept { .. }) = (owner, admission) {
             self.tally
                 .roster

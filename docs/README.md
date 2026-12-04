@@ -4,18 +4,18 @@ The user docs are on the website, [sniffer.rs](https://sniffer.rs/docs).
 
 ## Development
 
-| Doc                                                 | Covers                                                  |
-| --------------------------------------------------- | ------------------------------------------------------- |
-| [Architecture](development/architecture.md)         | The crates, the services, the threads and the state     |
-| [Engine API](development/engine-api.md)             | The rules a front end of the engine relies on           |
-| [Building](development/building.md)                 | The toolchain, what the build does and signing          |
-| [Testing](development/testing.md)                   | The tests, the checks, fuzzing and the benchmark        |
-| [Measurements](development/measurements.md)         | Every number Sniffer uses, and where it comes from      |
-| [Recording format](development/recording-format.md) | The lines of a recording and the session numbers file   |
-| [JSON output](development/json-output.md)           | The JSON each command prints, and its errors            |
-| [Mobile carriers](development/mobile-carriers.md)   | The networks that stay out of the Mobile table          |
-| [Rivals](development/rivals.md)                     | Sniffer measured beside Wireshark and Session Sniffer   |
-| [Glossary](GLOSSARY.md)                             | Sniffer's own words                                     |
+| Doc                                                 | Covers                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| [Architecture](development/architecture.md)         | The crates, the window, the services, the threads and the state |
+| [Engine API](development/engine-api.md)             | The rules a front end of the engine relies on                   |
+| [Building](development/building.md)                 | The toolchain, what the build does and signing                  |
+| [Testing](development/testing.md)                   | The tests, the checks, fuzzing and the benchmark                |
+| [Measurements](development/measurements.md)         | Every number Sniffer uses, and where it comes from              |
+| [Recording format](development/recording-format.md) | The lines of a recording and the session numbers file           |
+| [JSON output](development/json-output.md)           | The JSON each command prints, and its errors                    |
+| [Mobile carriers](development/mobile-carriers.md)   | The networks that stay out of the Mobile table                  |
+| [Rivals](development/rivals.md)                     | Sniffer measured beside Wireshark and Session Sniffer           |
+| [Glossary](GLOSSARY.md)                             | Sniffer's own words                                             |
 
 ## Decisions
 

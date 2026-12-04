@@ -9,6 +9,7 @@ mod reply;
 mod saved_file;
 mod service;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -16,7 +17,7 @@ use crate::adapter::Choice;
 use crate::alerts::{AlertSettings, switch_word};
 use crate::devices::DeviceChoice;
 use crate::mirroring::Mirroring;
-use crate::setting::{PlaceColumns, Setting};
+use crate::setting::{PlaceColumns, Setting, WindowWord};
 
 #[cfg(any(test, feature = "testing"))]
 use crate::folders::Folders;
@@ -29,17 +30,18 @@ pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
 pub use history::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
-use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
-    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
-    PeerNotes, SettingValue, TextKind, has_words,
+    Attention, Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListColor,
+    ListName, Mark, NonEmptyText, PeerNotes, SavedList, SettingValue, TextKind, has_words,
 };
+use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook_file::{
     Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,
-    ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, Section, VERSION,
-    read_bounded,
+    ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, SavedListProblem,
+    Section, VERSION, read_bounded,
 };
-pub use reply::{Problem, ProblemFailure, StorageReply, ask};
+pub(crate) use reply::send;
+pub use reply::{Pending, Problem, ProblemFailure, StorageReply, ask};
 pub use saved_file::{Policy, SaveFailure, SavedFile};
 pub use service::{Command, Event, StorageService};
 
@@ -128,6 +130,11 @@ impl Stored {
         self.settings.alerts()
     }
 
+    #[must_use]
+    pub fn window_choices(&self) -> BTreeMap<WindowWord, WindowWord> {
+        self.settings.window().clone()
+    }
+
     pub(crate) fn readable(&self) -> Result<(), Problem> {
         match &self.notebook_problem {
             Some(problem) => Err(problem.clone()),
@@ -142,6 +149,16 @@ impl Stored {
             note: self.notes.note(peer).map(str::to_owned),
             lists: self.lists.of(peer),
         })
+    }
+
+    pub fn saved_lists(&self) -> Result<Vec<SavedList>, Problem> {
+        self.readable()?;
+        Ok(self.lists.saved().to_vec())
+    }
+
+    pub fn list_attention(&self) -> Result<BTreeMap<String, Attention>, Problem> {
+        self.readable()?;
+        Ok(self.lists.attention().clone())
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
@@ -186,6 +203,7 @@ impl Stored {
                 .iter()
                 .map(|(peer, names)| (*peer, names.clone()))
                 .collect(),
+            saved_lists: self.lists.saved().to_vec(),
         })
     }
 

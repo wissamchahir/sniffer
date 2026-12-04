@@ -3,6 +3,8 @@ mod tests;
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::iter;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
@@ -23,11 +25,9 @@ use crate::{StaticText, time};
 const SESSION_FIRST_SEEN: &str = "session_first_seen";
 const SESSION_LAST_SEEN: &str = "session_last_seen";
 
+const ADDRESS: StaticText<'static> = "address";
+
 const LEADING_COLUMNS: &[Column] = &[
-    Column {
-        name: "address",
-        cell: |sighting| Cell::Text(sighting.address.to_string()),
-    },
     Column {
         name: "country",
         cell: |sighting| {
@@ -233,6 +233,14 @@ const TRAILING_COLUMNS: &[Column] = &[
         name: "session_stayed_seconds",
         cell: |sighting| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
     },
+    Column {
+        name: "note",
+        cell: |sighting| optional_text(sighting.note.as_deref()),
+    },
+    Column {
+        name: "seen_before",
+        cell: |sighting| number(sighting.seen_before),
+    },
 ];
 
 const SENT: DirectionNames = DirectionNames {
@@ -280,6 +288,9 @@ const LOCAL_PORTS: PortNames = PortNames {
     has_more: "local_ports_has_more",
     changes: "local_ports_changes",
 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fields(Vec<usize>);
 
 struct Column {
     name: StaticText<'static>,
@@ -331,6 +342,45 @@ impl Cell {
     }
 }
 
+impl Fields {
+    #[must_use]
+    pub fn all() -> Self {
+        Self((0..column_names().count()).collect())
+    }
+
+    #[must_use]
+    pub fn named<'name>(names: impl IntoIterator<Item = &'name str>) -> Self {
+        let mut places = Vec::new();
+        for name in names {
+            if let Some(place) = column_names().position(|known| known == name)
+                && !places.contains(&place)
+            {
+                places.push(place);
+            }
+        }
+        Self(places)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = StaticText<'static>> {
+        let names: Vec<StaticText<'static>> = column_names().collect();
+        self.0
+            .iter()
+            .filter_map(move |place| names.get(*place).copied())
+    }
+
+    fn picked(
+        &self,
+        sighting: &Sighting,
+        now: SystemTime,
+        address: &dyn Fn(IpAddr) -> String,
+    ) -> impl Iterator<Item = Named> {
+        let mut cells: Vec<Option<Named>> = row(sighting, now, address).map(Some).collect();
+        self.0
+            .iter()
+            .filter_map(move |place| cells.get_mut(*place).and_then(Option::take))
+    }
+}
+
 type Named = (StaticText<'static>, Cell);
 
 struct DirectionNames {
@@ -356,19 +406,21 @@ struct PortNames {
     changes: StaticText<'static>,
 }
 
-fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
+fn row<'row>(
+    sighting: &'row Sighting,
+    now: SystemTime,
+    address: &dyn Fn(IpAddr) -> String,
+) -> impl Iterator<Item = Named> + 'row {
     let cell = move |column: &Column| (column.name, (column.cell)(sighting));
-    LEADING_COLUMNS
-        .iter()
-        .map(cell)
+    iter::once((ADDRESS, Cell::Text(address(sighting.address))))
+        .chain(LEADING_COLUMNS.iter().map(cell))
         .chain(traffic_cells(sighting.traffic.as_ref(), now))
         .chain(TRAILING_COLUMNS.iter().map(cell))
 }
 
 fn column_names() -> impl Iterator<Item = StaticText<'static>> {
-    LEADING_COLUMNS
-        .iter()
-        .map(|column| column.name)
+    iter::once(ADDRESS)
+        .chain(LEADING_COLUMNS.iter().map(|column| column.name))
         .chain(traffic_column_names())
         .chain(TRAILING_COLUMNS.iter().map(|column| column.name))
 }
@@ -581,24 +633,51 @@ fn peak_start(peak: Option<Peak>) -> Cell {
     peak.map_or(Cell::Unknown, |present_peak| Cell::Time(present_peak.start))
 }
 
+fn real(address: IpAddr) -> String {
+    address.to_string()
+}
+
 #[must_use]
 pub fn csv(sightings: &Sightings, now: SystemTime) -> String {
+    csv_with(sightings, now, &Fields::all(), &real)
+}
+
+#[must_use]
+pub fn csv_with(
+    sightings: &Sightings,
+    now: SystemTime,
+    fields: &Fields,
+    address: &dyn Fn(IpAddr) -> String,
+) -> String {
     let mut text = String::new();
     write_record(
         &mut text,
-        column_names().map(|name| Cell::Text(name.to_owned())),
+        fields.names().map(|name| Cell::Text(name.to_owned())),
     );
     for sighting in shown(sightings) {
-        write_record(&mut text, row(sighting, now).map(|(_, cell)| cell));
+        write_record(
+            &mut text,
+            fields.picked(sighting, now, address).map(|(_, cell)| cell),
+        );
     }
     text
 }
 
 #[must_use]
 pub fn json(sightings: &Sightings, now: SystemTime) -> String {
+    json_with(sightings, now, &Fields::all(), &real)
+}
+
+#[must_use]
+pub fn json_with(
+    sightings: &Sightings,
+    now: SystemTime,
+    fields: &Fields,
+    address: &dyn Fn(IpAddr) -> String,
+) -> String {
     let mut text = String::from("[");
     write_separated(&mut text, shown(sightings), |output, sighting| {
-        write_json_row(sighting, now, output);
+        write_json_row(sighting, (now, fields, address), output);
     });
     text.push(']');
     text
@@ -607,13 +686,17 @@ pub fn json(sightings: &Sightings, now: SystemTime) -> String {
 #[must_use]
 pub fn json_row(sighting: &Sighting, now: SystemTime) -> String {
     let mut text = String::new();
-    write_json_row(sighting, now, &mut text);
+    write_json_row(sighting, (now, &Fields::all(), &real), &mut text);
     text
 }
 
-fn write_json_row(sighting: &Sighting, now: SystemTime, text: &mut String) {
+fn write_json_row(
+    sighting: &Sighting,
+    (now, fields, address): (SystemTime, &Fields, &dyn Fn(IpAddr) -> String),
+    text: &mut String,
+) {
     text.push('{');
-    write_members(row(sighting, now), text);
+    write_members(fields.picked(sighting, now, address), text);
     text.push('}');
 }
 

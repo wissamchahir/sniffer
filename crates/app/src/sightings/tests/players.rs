@@ -1,6 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
+use sniffer_engine::charts::Second;
 use sniffer_engine::location::{AsNumber, Country, NetworkName};
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::Rates;
@@ -117,6 +118,7 @@ fn in_session(mut row: Sighting, kind: Kind, state: Option<State>) -> Sighting {
         last_seen: now(),
         last_rejoin: None,
         stayed: Duration::ZERO,
+        stay_started: Second::default(),
     });
     row
 }

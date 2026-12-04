@@ -1,12 +1,15 @@
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker, switch_of, switch_word,
+    Alert, AlertKind, AlertSettings, Delivery, SHORTEST_LEAVING_SILENCE, Tracker, Volume, grouped,
+    switch_of, switch_word,
 };
 use crate::VariantArray as _;
 use crate::capture::Observation;
+use crate::charts::Second;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
 use crate::hiding::Target;
@@ -91,6 +94,62 @@ fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
     assert_eq!(one.with(AlertKind::NewDevice, false), off);
 }
 
+#[test]
+fn names_each_delivery_by_a_word_that_parses_back_to_it() {
+    let words: Vec<&str> = Delivery::VARIANTS
+        .iter()
+        .map(|delivery| delivery.word())
+        .collect();
+    assert_eq!(words, ["mark", "system", "badge", "sound"]);
+    for &delivery in Delivery::VARIANTS {
+        assert_eq!(Delivery::parse(delivery.word()), Some(delivery));
+    }
+    assert_eq!(Delivery::parse("Sound"), None);
+}
+
+#[test]
+fn delivers_every_way_only_once_its_kind_is_on_and_turns_one_way_off_alone() {
+    let off = AlertSettings::default();
+    for &kind in AlertKind::VARIANTS {
+        for &delivery in Delivery::VARIANTS {
+            assert!(off.is_delivery_on(kind, delivery), "{kind:?} {delivery:?}");
+            assert!(!off.delivers(kind, delivery), "{kind:?} {delivery:?}");
+        }
+    }
+    let on = off.with(AlertKind::LineLoss, true);
+    let quiet = on.with_delivery(AlertKind::LineLoss, Delivery::Sound, false);
+    for &kind in AlertKind::VARIANTS {
+        for &delivery in Delivery::VARIANTS {
+            assert_eq!(
+                quiet.delivers(kind, delivery),
+                kind == AlertKind::LineLoss && delivery != Delivery::Sound,
+                "{kind:?} {delivery:?}"
+            );
+        }
+    }
+    assert!(quiet.is_enabled(AlertKind::LineLoss));
+    assert_eq!(
+        quiet.with_delivery(AlertKind::LineLoss, Delivery::Sound, true),
+        on
+    );
+}
+
+#[test]
+fn holds_a_volume_from_silent_to_the_sound_file_s_own_level() {
+    assert_eq!(AlertSettings::default().volume(), Volume::LOUDEST);
+    assert_eq!(Volume::LOUDEST.percent(), 100);
+    assert_eq!(Volume::new(101), None);
+    assert_eq!(Volume::parse(" 40 ").map(Volume::percent), Some(40));
+    assert_eq!(Volume::parse("0").map(Volume::percent), Some(0));
+    assert_eq!(Volume::parse("loud"), None);
+    assert_eq!(Volume::parse("-1"), None);
+    let quieter = Volume::new(25).expect("25 is a volume");
+    assert_eq!(
+        AlertSettings::default().with_volume(quieter).volume(),
+        quieter
+    );
+}
+
 fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr)]) {
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     for &kind in kinds {
@@ -106,7 +165,7 @@ fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr
         assert_eq!(
             storage.edit(Edit::AddToList {
                 list: ListName::parse(list).expect("a list name"),
-                peer: peer.into()
+                peers: BTreeSet::from([peer.into()])
             }),
             Ok(())
         );
@@ -276,6 +335,46 @@ fn tells_when_a_peer_on_one_of_your_lists_joins_with_the_lists_it_is_on() {
         }]
     );
     heard(&sniffer, &capture, &clock, FRIEND, 3);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn names_only_unmuted_lists_and_tells_nothing_of_a_peer_whose_lists_are_all_muted() {
+    let scratch = Scratch::new();
+    switched_on(
+        &scratch,
+        &[AlertKind::ListedPeer],
+        &[
+            ("Friends", FRIEND),
+            ("Avoid", FRIEND),
+            ("Avoid", INTERNET_PEER),
+        ],
+    );
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    assert_eq!(
+        storage.edit(Edit::MuteList {
+            list: ListName::parse("Avoid").expect("a list name"),
+            is_muted: true,
+        }),
+        Ok(())
+    );
+    assert_eq!(storage.stop(), Ok(()));
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    heard(&sniffer, &capture, &clock, FRIEND, 1);
+    assert_eq!(
+        told(&sniffer),
+        [Alert::ListedPeer {
+            address: FRIEND.into(),
+            lists: vec!["Friends".to_owned()],
+        }]
+    );
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
     assert_eq!(told(&sniffer), []);
     assert_eq!(sniffer.stop(), Ok(()));
 }
@@ -487,7 +586,10 @@ fn at(seconds: u64) -> SystemTime {
 
 fn echoes(line: &mut Quality, from: u64, answers: &[bool]) {
     for (second, &is_answered) in (from..).zip(answers) {
-        line.record(at(second), is_answered.then_some(STEADY_DELAY));
+        line.record(
+            (at(second), Second(second)),
+            is_answered.then_some(STEADY_DELAY),
+        );
     }
 }
 
@@ -678,4 +780,48 @@ fn measurements_names_the_time_away_before_a_rejoin_alert() {
         measurement("Away before a rejoin alert"),
         u64::try_from(SHORTEST_LEAVING_SILENCE.as_millis()).ok()
     );
+}
+
+#[test]
+fn groups_the_alerts_by_kind_in_the_order_the_kinds_come_and_skips_a_kind_with_none() {
+    let lost = |sent, lost| Alert::LineLoss {
+        target: IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+        at: SystemTime::UNIX_EPOCH,
+        lost,
+        sent,
+    };
+    let listed = Alert::ListedPeer {
+        address: IpAddr::V4(FRIEND),
+        lists: vec!["Avoid".to_owned()],
+    };
+    let alerts = [
+        lost(3, 1),
+        Alert::NewPeer {
+            address: IpAddr::V4(GOOGLE),
+        },
+        listed.clone(),
+        Alert::NewPeer {
+            address: IpAddr::V4(FRIEND),
+        },
+        lost(6, 3),
+    ];
+    assert_eq!(
+        grouped(&alerts),
+        [
+            (
+                AlertKind::NewPeer,
+                vec![
+                    &Alert::NewPeer {
+                        address: IpAddr::V4(GOOGLE)
+                    },
+                    &Alert::NewPeer {
+                        address: IpAddr::V4(FRIEND)
+                    }
+                ]
+            ),
+            (AlertKind::ListedPeer, vec![&listed]),
+            (AlertKind::LineLoss, vec![&lost(3, 1), &lost(6, 3)]),
+        ]
+    );
+    assert_eq!(grouped(&[]), []);
 }

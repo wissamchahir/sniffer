@@ -1,4 +1,3 @@
-mod clock;
 mod game_ports;
 pub(crate) mod numbers;
 mod replay;
@@ -12,13 +11,14 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::VariantArray;
+use crate::charts::{SESSION_SECONDS, Second, Series, Timeline};
+use crate::clock::Clock;
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
 #[cfg(test)]
 use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
-use clock::Clock;
 pub(crate) use game_ports::{GamePorts, is_company};
 
 pub use numbers::{
@@ -84,15 +84,17 @@ pub enum Stay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
     pub first_packet: SystemTime,
+    pub first_second: Second,
     pub last_packet: SystemTime,
     pub sent: Traffic,
     pub received: Traffic,
 }
 
 impl Join {
-    fn starting(datagram: &Datagram) -> Self {
+    fn starting(datagram: &Datagram, now: Duration) -> Self {
         Self {
             first_packet: datagram.time,
+            first_second: Second::of(now),
             last_packet: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
@@ -246,7 +248,7 @@ impl Track {
             longest_wait: 0,
             stream: Stream::starting(now, datagram.direction, false),
             presence: Presence::Joined,
-            latest: Join::starting(datagram),
+            latest: Join::starting(datagram, now),
             earlier: Vec::new(),
             returning: None,
         }
@@ -282,13 +284,13 @@ impl Track {
             return Stay::Outside;
         }
         if self.presence.is_left() {
-            return self.returned(datagram);
+            return self.returned(datagram, now);
         }
         self.latest.hear(datagram);
         Stay::Kept
     }
 
-    fn returned(&mut self, datagram: &Datagram) -> Stay {
+    fn returned(&mut self, datagram: &Datagram, now: Duration) -> Stay {
         let heard = self
             .returning
             .map_or(Heard::Only(datagram.direction), |returning| {
@@ -299,11 +301,15 @@ impl Track {
             return Stay::Outside;
         }
         self.returning = None;
-        let ended = mem::replace(&mut self.latest, Join::starting(datagram));
+        let ended = mem::replace(&mut self.latest, Join::starting(datagram, now));
         self.earlier.push(ended);
         self.latest.hear(datagram);
         self.presence = Presence::Joined;
         Stay::Started
+    }
+
+    fn is_present_player(&self) -> bool {
+        self.kind() == Kind::Player && !self.presence.is_left()
     }
 
     fn is_two_way(&self) -> bool {
@@ -356,6 +362,8 @@ pub struct Session {
     lobby: LobbyStart,
     heard: u64,
     game_ports: GamePorts,
+    players: usize,
+    player_seconds: Series<usize, SESSION_SECONDS>,
 }
 
 impl Session {
@@ -372,6 +380,8 @@ impl Session {
             lobby: LobbyStart::default(),
             heard: 0,
             game_ports: GamePorts::default(),
+            players: 0,
+            player_seconds: Series::default(),
         }
     }
 
@@ -456,23 +466,43 @@ impl Session {
             self.arrival_order.push(remote);
             Track::starting(owner, &datagram, now)
         });
+        let was_present = track.is_present_player();
         track.owner = owner;
         track.has_game_port |=
             self.game_ports
                 .is_heard_on(owner, datagram.direction, datagram.ports);
         let has_left_before = track.presence.is_left();
         let stay = track.hear(&datagram, now, order, &self.numbers);
+        let is_present = track.is_present_player();
         let is_left = track.presence.is_left();
         let is_player = track.kind() == Kind::Player;
         let latest = track.latest;
         self.game_ports
             .learn(owner, track.is_two_way(), datagram.ports);
+        self.count_players(Second::of(now), was_present, is_present);
         match (has_left_before, is_left) {
             (false, true) => self.left(&latest),
             (_, false) if is_player => self.lobby.joined(&latest),
             _ => {}
         }
         stay
+    }
+
+    fn count_players(&mut self, second: Second, was_present: bool, is_present: bool) {
+        let before = self.players;
+        self.players = before
+            .saturating_add(usize::from(is_present))
+            .saturating_sub(usize::from(was_present));
+        let players = self.players;
+        self.player_seconds.change(second, before, |count| {
+            *count = players;
+        });
+    }
+
+    #[must_use]
+    pub(crate) fn player_seconds(&self, now: Instant) -> Timeline<usize> {
+        let second = Second::of(self.clock.reading_at(now));
+        self.player_seconds.until(second, self.players)
     }
 
     fn players(&self) -> impl Iterator<Item = &Track> {

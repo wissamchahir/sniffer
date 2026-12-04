@@ -330,6 +330,20 @@ fn the_lobby_follows_the_five_switches_of_the_day_recording_and_counts_its_playe
             hear(&mut session, *packet);
         }
         let lobby = session.lobby();
+        let present = session
+            .players()
+            .filter(|track| !track.presence.is_left())
+            .count();
+        assert_eq!(
+            session
+                .player_seconds(Instant::now())
+                .values
+                .last()
+                .copied()
+                .unwrap_or_default(),
+            present,
+            "at {moment} ms"
+        );
         if let Some(Lobby { since, .. }) = lobby
             && sinces.last() != Some(&since)
         {

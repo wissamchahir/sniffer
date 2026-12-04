@@ -277,6 +277,7 @@ impl Starter<'_> {
         pinger: Box<dyn Pinger>,
     ) -> Result<Handle<Monitor>, StartError> {
         let feed = self.capture.commands();
+        let capture = self.capture.view();
         start_wired(
             Quality::new(target),
             self.changes,
@@ -292,7 +293,7 @@ impl Starter<'_> {
                     feed.has_subscribed(Subscription::Peers(mailbox.sink(|_| line::Event::Peer))),
                     Step::LinePeers,
                 );
-                Monitor::new(publisher, pinger)
+                Monitor::new(publisher, pinger, capture)
             },
         )
     }

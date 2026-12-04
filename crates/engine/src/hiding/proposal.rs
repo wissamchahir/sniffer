@@ -1,4 +1,4 @@
-use super::{Approved, Refusal, Target};
+use super::{Approved, Refusal, Target, Warning};
 use crate::lists::ip_types::{self, CompanyNetwork};
 use crate::location::Locations;
 
@@ -22,6 +22,19 @@ pub(crate) fn approve(
     }
     refuse_stray(confirmations, &confirmed)?;
     Ok(approved)
+}
+
+pub(crate) fn warnings(targets: &[Target], locations: &Locations) -> Vec<Warning> {
+    targets
+        .iter()
+        .filter_map(|target| {
+            let networks = game_networks_hidden_by(target, locations);
+            (!networks.is_empty()).then(|| Warning {
+                target: target.clone(),
+                networks,
+            })
+        })
+        .collect()
 }
 
 fn refuse_stray(confirmations: &[Target], known: &[Target]) -> Result<(), Refusal> {

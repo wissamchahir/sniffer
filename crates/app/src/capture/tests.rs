@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, io, mem};
 
-use sniffer_engine::adapter::{Adapter, AdapterId, Choice, Link, ListFailure};
+use sniffer_engine::adapter::{Adapter, AdapterId, Choice, Link, ListFailure, Medium};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{
     Conclusion, Fault, NpcapError, Observation, STATISTICS_INTERVAL, Statistics, Unopened,
@@ -323,6 +323,7 @@ fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
 fn lists_every_adapter_with_the_one_automatic_picks() {
     let loopback = Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: "\\Device\\NPF_Loopback".to_owned(),
         description: "Adapter for loopback traffic capture".to_owned(),
         addresses: Vec::new(),
@@ -452,6 +453,7 @@ fn fails_when_the_named_adapter_is_not_there() {
 fn says_when_the_named_adapter_has_no_ipv4_address() {
     let bluetooth = Adapter {
         link: Link::Unread,
+        medium: Medium::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

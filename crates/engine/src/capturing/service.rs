@@ -116,7 +116,7 @@ pub struct CaptureService {
     missed: HashSet<u16>,
     next_reading: Option<Instant>,
     is_on_this_computer: bool,
-    now: SystemTime,
+    now: Moment,
     log: Log,
 }
 
@@ -160,7 +160,10 @@ impl CaptureService {
             missed: HashSet::new(),
             next_reading: None,
             is_on_this_computer: false,
-            now: SystemTime::UNIX_EPOCH,
+            now: Moment {
+                instant: Instant::now(),
+                wall: SystemTime::UNIX_EPOCH,
+            },
             log: Log::default(),
         }
     }
@@ -320,7 +323,7 @@ impl CaptureService {
             .update_if(
                 |capturing| capturing.is_changed_by(run, event),
                 |capturing| {
-                    let admission = capturing.captured_from(run, event, owner.as_ref());
+                    let admission = capturing.captured_from(run, event, owner.as_ref(), now);
                     if matches!(admission, Some(Admission::Kept { .. })) {
                         capturing.sent_feed();
                     }
@@ -427,12 +430,12 @@ impl Service for CaptureService {
     const IS_FLOODED: bool = true;
 
     fn begin(&mut self, now: Moment) {
-        self.now = now.wall;
+        self.now = now;
         self.check_npcap();
     }
 
     fn command(&mut self, command: Command, now: Moment) {
-        self.now = now.wall;
+        self.now = now;
         match command {
             Command::Choose(choice) => self.choose(|capturing| capturing.choose(choice)),
             Command::ChooseDevice(choice) => {
@@ -460,7 +463,7 @@ impl Service for CaptureService {
     }
 
     fn event(&mut self, event: Event, now: Moment) {
-        self.now = now.wall;
+        self.now = now;
         match event {
             Event::AddressesChanged => self.list_again(),
             Event::AddressWatchFailed(cause) => {
@@ -484,7 +487,7 @@ impl Service for CaptureService {
     }
 
     fn wake(&mut self, now: Moment) {
-        self.now = now.wall;
+        self.now = now;
         self.subscribers.send_heard();
         if self.is_reading_processes()
             && self
@@ -497,7 +500,7 @@ impl Service for CaptureService {
     }
 
     fn end(&mut self, now: Moment) {
-        self.now = now.wall;
+        self.now = now;
         self.apply(Capturing::stop);
         self.subscribers.send_heard();
     }

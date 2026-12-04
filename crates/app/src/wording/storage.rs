@@ -4,6 +4,7 @@ mod tests;
 use std::fmt::Display;
 use std::net::IpAddr;
 
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::folders::FolderError;
@@ -12,8 +13,8 @@ use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{
     AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
     EntryProblem, ExportFailure, FORMAT, FileFailure, ImportFailure, ImportReport, LONGEST_LABEL,
-    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, SaveFailure, Section, TextKind,
-    VERSION,
+    LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, Problem, ProblemFailure, SaveFailure,
+    SavedListProblem, Section, TextKind, VERSION,
 };
 
 use crate::command::{
@@ -361,15 +362,17 @@ pub(crate) fn exported(path: &str, contents: Contents) -> String {
     let parts = [
         counted(contents.labels, "label", "labels"),
         counted(contents.notes, "note", "notes"),
+        counted(contents.saved_lists, "list", "lists"),
         counted(contents.lists, "list entry", "list entries"),
     ];
-    format!("Exported {} to {path}.", and_list(parts))
+    format!("Exported {} to {path}.", and_list(&parts))
 }
 
 pub(crate) fn imported(report: &ImportReport, is_check: bool) -> String {
     [
         format!("Labels: {}.", counts_text(&report.labels, is_check)),
         format!("Notes: {}.", counts_text(&report.notes, is_check)),
+        format!("Lists: {}.", counts_text(&report.saved_lists, is_check)),
         format!("List entries: {}.", counts_text(&report.lists, is_check)),
     ]
     .join("\n")
@@ -397,8 +400,20 @@ fn counts_text(counts: &Counts, is_check: bool) -> String {
     }
 }
 
-fn and_list([first, second, third]: [String; 3]) -> String {
-    format!("{first}, {second} and {third}")
+fn and_list(parts: &[String]) -> String {
+    joined(parts, "and")
+}
+
+fn or_list(parts: &[String]) -> String {
+    joined(parts, "or")
+}
+
+fn joined(parts: &[String], last_word: &str) -> String {
+    match parts.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, before)) => format!("{} {last_word} {last}", before.join(", ")),
+        None => String::new(),
+    }
 }
 
 pub(crate) fn storage_problem(problem: &Problem) -> String {
@@ -501,6 +516,8 @@ pub(crate) fn edit_error(error: &EditError) -> String {
     match error {
         EditError::EmptyListName => "A list needs a name.".to_owned(),
         EditError::NotOnList => "That peer isn't on that list.".to_owned(),
+        EditError::NoSuchList => "There is no list by that name.".to_owned(),
+        EditError::ListExists => "A list by that name already exists.".to_owned(),
         EditError::DuplicateRule => "That hide rule already exists.".to_owned(),
         EditError::NoSuchRule => "There is no such hide rule.".to_owned(),
         EditError::TooLong { kind, longest } => {
@@ -550,6 +567,31 @@ pub(crate) fn import_failure(failure: &ImportFailure) -> String {
             shown(&said(address)),
             entry_problem(*problem)
         ),
+        ImportFailure::SavedListsNotOrdered => "its saved_lists aren't an array".to_owned(),
+        ImportFailure::SavedList { place, problem } => format!(
+            "saved list {} {}",
+            place.saturating_add(1),
+            saved_list_problem(*problem)
+        ),
+    }
+}
+
+fn saved_list_problem(problem: SavedListProblem) -> String {
+    match problem {
+        SavedListProblem::NotObject => "isn't an object".to_owned(),
+        SavedListProblem::NotText => "has a name that isn't text".to_owned(),
+        SavedListProblem::Empty => "has an empty name".to_owned(),
+        SavedListProblem::NameTooLong => {
+            format!("has a name longer than {LONGEST_LIST_NAME} bytes")
+        }
+        SavedListProblem::UnknownColor => {
+            let words: Vec<String> = ListColor::VARIANTS
+                .iter()
+                .map(|color| color.word().to_owned())
+                .collect();
+            format!("has a color that isn't {}", or_list(&words))
+        }
+        SavedListProblem::Twice => "has the name of a list before it".to_owned(),
     }
 }
 

@@ -12,10 +12,11 @@ use sniffer_bindings::{
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::sniffer::Parts;
 use sniffer_engine::storage::SavedFile;
+use sniffer_engine::toast;
 
 use self::terminal::Terminal;
 use crate::command::{self, Host};
-use crate::{interrupt, recording, toast};
+use crate::{interrupt, recording};
 
 static FINISH: Finish = Finish::new();
 

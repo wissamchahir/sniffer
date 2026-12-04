@@ -3,11 +3,12 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Cell, Rendered, column_names, csv, json as json_text, kind_key, matched_kind, matched_name,
-    matched_network, row, shown, state_key, write_csv_field,
+    Cell, Fields, Rendered, column_names, csv, csv_with, json as json_text, json_with, kind_key,
+    matched_kind, matched_name, matched_network, real, row, shown, state_key, write_csv_field,
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
+use crate::charts::Second;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::hops::HopTrail;
 use crate::json;
@@ -93,6 +94,7 @@ fn sighting(address: IpAddr) -> Sighting {
                 last: 50,
                 changes: 1,
             }),
+            first_packet: at(1_762_527_385),
             last_packet: at(1_762_527_385),
         }),
         country: Some(Country {
@@ -122,8 +124,8 @@ fn sighting(address: IpAddr) -> Sighting {
         hostname: Some(ResolvedHostname::Verified("one.one.one.one".to_owned())),
         hostname_source: Some(source()),
         label: Some("Friend".to_owned()),
-        note: None,
-        seen_before: None,
+        note: Some("Met in a lobby".to_owned()),
+        seen_before: Some(3),
         hidden_by: None,
         session: Some(SessionSighting {
             kind: Kind::Player,
@@ -133,6 +135,7 @@ fn sighting(address: IpAddr) -> Sighting {
             last_seen: at(1_762_527_385),
             last_rejoin: Some(at(1_762_527_300)),
             stayed: Duration::from_secs(90),
+            stay_started: Second::default(),
         }),
         process: None,
         rate_factors: None,
@@ -183,6 +186,20 @@ fn writes_the_header_of_the_one_column_list() {
             .map(|record| record.iter().map(String::as_str).collect::<Vec<_>>()),
         Some(header)
     );
+}
+
+#[test]
+fn writes_each_address_as_the_given_writer_writes_it_in_both_formats() {
+    let sightings = with(vec![sighting(address(7))]);
+    let now = at(1_762_527_386);
+    let covered = |_: IpAddr| "covered".to_owned();
+    let saved = csv_with(&sightings, now, &Fields::all(), &covered);
+    assert_eq!(cell(&saved, 1, "address"), "covered");
+    assert!(!saved.contains("203.0.113.7"));
+    let written = json_with(&sightings, now, &Fields::all(), &covered);
+    assert!(written.starts_with("[{\"address\":\"covered\","));
+    assert!(!written.contains("203.0.113.7"));
+    assert_eq!(cell(&csv(&sightings, now), 1, "address"), "203.0.113.7");
 }
 
 #[test]
@@ -258,6 +275,8 @@ fn writes_every_cell_of_a_row_from_the_one_column_list() {
         ("session_stayed_seconds", "90"),
         ("session_first_seen", first_seen.as_str()),
         ("session_last_rejoin", last_rejoin.as_str()),
+        ("note", "Met in a lobby"),
+        ("seen_before", "3"),
     ];
     for (name, value) in expected {
         assert_eq!(cell(&saved, 1, name), value, "{name}");
@@ -401,7 +420,7 @@ fn reference_text(content: &str) -> String {
 fn reference_json(sightings: &Sightings, now: SystemTime) -> String {
     let rows: Vec<String> = shown(sightings)
         .map(|sighting| {
-            let members: Vec<String> = row(sighting, now)
+            let members: Vec<String> = row(sighting, now, &real)
                 .map(|(name, cell)| {
                     let value = match cell.rendered() {
                         Rendered::Null => "null".to_owned(),
@@ -501,6 +520,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
     row.hostname = None;
     row.hostname_source = None;
     row.label = None;
+    row.note = None;
+    row.seen_before = None;
     row.session = None;
     let sightings = with(vec![row]);
     let saved = csv(&sightings, at(1_762_527_386));
@@ -573,6 +594,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
         "session_last_seen",
         "session_last_rejoin",
         "session_stayed_seconds",
+        "note",
+        "seen_before",
     ] {
         assert_eq!(cell(&saved, 1, name), "", "{name}");
     }
@@ -589,6 +612,8 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
     assert_eq!(saved_row.member("received_gap_median"), Some(&Json::Null));
     assert_eq!(saved_row.member("network_number"), Some(&Json::Null));
     assert_eq!(saved_row.member("label"), Some(&Json::Null));
+    assert_eq!(saved_row.member("note"), Some(&Json::Null));
+    assert_eq!(saved_row.member("seen_before"), Some(&Json::Null));
     assert_eq!(
         saved_row.member("session_last_rejoin").map(Json::text),
         Some(None)
@@ -860,9 +885,42 @@ fn names_a_relay_session() {
         last_seen: at(1_762_527_385),
         last_rejoin: None,
         stayed: Duration::ZERO,
+        stay_started: Second::default(),
     });
     let saved = csv(&with(vec![row]), at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "session_kind"), "relay");
     assert_eq!(cell(&saved, 1, "session_state"), "joined");
     assert_eq!(cell(&saved, 1, "session_last_rejoin"), "");
+}
+
+#[test]
+fn writes_only_the_named_fields_in_the_order_given() {
+    let mut hidden = sighting(address(9));
+    hidden.hidden_by = Some(Rule {
+        id: RuleId(1),
+        target: Target::Address(address(9)),
+        is_on: true,
+    });
+    let mut friend = sighting(address(7));
+    friend.label = Some("a,b".to_owned());
+    let sightings = with(vec![friend, hidden]);
+    let fields = Fields::named(["note", "address", "label", "sent_bytes"]);
+    assert_eq!(
+        csv_with(&sightings, at(1_762_527_386), &fields, &real),
+        "note,address,label,sent_bytes\r\nMet in a lobby,203.0.113.7,\"a,b\",96\r\n"
+    );
+    assert_eq!(
+        json_with(&sightings, at(1_762_527_386), &fields, &real),
+        "[{\"note\":\"Met in a lobby\",\"address\":\"203.0.113.7\",\"label\":\"a,b\",\"sent_bytes\":96}]"
+    );
+}
+
+#[test]
+fn leaves_out_a_name_the_engine_doesnt_write_and_a_name_given_twice() {
+    let fields = Fields::named(["city", "flag", "city", "region"]);
+    assert_eq!(fields.names().collect::<Vec<_>>(), ["city", "region"]);
+    assert_eq!(
+        csv_with(&with(Vec::new()), at(1), &Fields::named(["traffic"]), &real),
+        "\r\n"
+    );
 }

@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use foldhash::{HashMap, HashSet};
 
+use crate::charts::{PEER_SECONDS, Packets, Second, Series};
 use crate::datagram::Datagram;
 use crate::devices::Devices;
 pub use crate::gaps::{Gaps, Ring};
@@ -152,7 +153,9 @@ impl Flow {
 pub struct Peer {
     pub address: IpAddr,
     pub flow: Flow,
+    pub first_packet: SystemTime,
     pub last_packet: SystemTime,
+    pub seconds: Series<Packets, PEER_SECONDS>,
 }
 
 impl Peer {
@@ -160,7 +163,9 @@ impl Peer {
         let mut peer = Self {
             address: datagram.remote,
             flow: Flow::starting(&datagram),
+            first_packet: datagram.time,
             last_packet: datagram.time,
+            seconds: Series::default(),
         };
         peer.add(datagram);
         peer
@@ -168,6 +173,7 @@ impl Peer {
 
     fn add(&mut self, datagram: Datagram) {
         self.flow.add(&datagram);
+        self.first_packet = self.first_packet.min(datagram.time);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
@@ -201,6 +207,15 @@ impl Peers {
             self.chunks.push(Arc::from(mem::take(&mut self.newest)));
         }
         Admission::Kept { is_new: true }
+    }
+
+    pub fn count_second(&mut self, datagram: &Datagram, second: Second) {
+        let position = self.positions.get(&datagram.remote).copied();
+        if let Some(peer) = position.and_then(|known| self.peer_mut(known)) {
+            peer.seconds.change(second, Packets::default(), |packets| {
+                packets.count(datagram.direction);
+            });
+        }
     }
 
     fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
@@ -333,6 +348,10 @@ impl Default for Roster {
 impl Roster {
     pub(crate) fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
         self.peers.name_process(address, process);
+    }
+
+    pub(crate) fn count_second(&mut self, datagram: &Datagram, second: Second) {
+        self.peers.count_second(datagram, second);
     }
 
     pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {

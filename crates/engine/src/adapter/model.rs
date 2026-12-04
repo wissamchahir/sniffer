@@ -66,12 +66,22 @@ pub enum Link {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Medium {
+    #[default]
+    Unread,
+    Ethernet,
+    WiFi,
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub name: String,
     pub description: String,
     pub addresses: Vec<InterfaceAddress>,
     pub link: Link,
+    pub medium: Medium,
 }
 
 impl Adapter {
@@ -171,6 +181,7 @@ impl Adapter {
             description,
             addresses,
             link: Link::Unread,
+            medium: Medium::Unread,
         })
     }
 }
@@ -312,15 +323,18 @@ fn console_netmask_problem(
 pub fn list(loaded: &NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
     let devices = libpcap::Device::list(loaded)
         .map_err(|error| ListFailure::Npcap(NpcapError::from(error)))?;
-    let links = super::windows::links();
+    let interfaces = super::windows::interfaces();
     devices
         .into_iter()
         .map(|device| {
             let mut adapter = Adapter::try_from(device)?;
-            adapter.link = links
+            if let Some(interface) = interfaces
                 .iter()
-                .find(|(id, _)| *id == adapter.id())
-                .map_or(Link::Unread, |(_, link)| *link);
+                .find(|interface| interface.id == adapter.id())
+            {
+                adapter.link = interface.link;
+                adapter.medium = interface.medium;
+            }
             Ok(adapter)
         })
         .collect()

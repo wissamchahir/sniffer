@@ -1,12 +1,13 @@
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use crate::VariantArray as _;
 use crate::adapter::Choice;
-use crate::alerts::{AlertKind, AlertSettings, switch_of, switch_word};
+use crate::alerts::{AlertKind, AlertSettings, Delivery, Volume, switch_of, switch_word};
 use crate::devices::DeviceChoice;
 use crate::line::DEFAULT_TARGET;
 use crate::mirroring::Mirroring;
-use crate::setting::{PlaceColumn, PlaceColumns};
+use crate::setting::{PlaceColumn, PlaceColumns, WindowWord};
 use crate::storage::database::{Database, DatabaseError, Value};
 
 use super::{EditError, read};
@@ -17,7 +18,9 @@ const LINE_TARGET: &str = "line-target";
 const MIRRORING: &str = "mirroring";
 const LOOKUPS: &str = "lookups-enabled";
 const ALERT_PREFIX: &str = "alert-";
+const VOLUME: &str = "alert-volume";
 const COLUMN_PREFIX: &str = "column-";
+const WINDOW_PREFIX: &str = "window-";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -28,6 +31,7 @@ pub(crate) struct Settings {
     is_lookups_enabled: bool,
     alerts: AlertSettings,
     columns: PlaceColumns,
+    window: BTreeMap<WindowWord, WindowWord>,
 }
 
 impl Default for Settings {
@@ -40,6 +44,7 @@ impl Default for Settings {
             is_lookups_enabled: true,
             alerts: AlertSettings::default(),
             columns: PlaceColumns::default(),
+            window: BTreeMap::new(),
         }
     }
 }
@@ -51,8 +56,24 @@ pub enum SettingValue {
     Mirroring(Mirroring),
     LineTarget(IpAddr),
     Lookups(bool),
-    Alert { kind: AlertKind, is_enabled: bool },
-    Column { column: PlaceColumn, is_shown: bool },
+    Alert {
+        kind: AlertKind,
+        is_enabled: bool,
+    },
+    Delivery {
+        kind: AlertKind,
+        delivery: Delivery,
+        is_on: bool,
+    },
+    Volume(Volume),
+    Column {
+        column: PlaceColumn,
+        is_shown: bool,
+    },
+    Window {
+        name: WindowWord,
+        value: WindowWord,
+    },
 }
 
 impl SettingValue {
@@ -64,7 +85,12 @@ impl SettingValue {
             Self::LineTarget(_) => LINE_TARGET.to_owned(),
             Self::Lookups(_) => LOOKUPS.to_owned(),
             Self::Alert { kind, .. } => format!("{ALERT_PREFIX}{}", kind.word()),
+            Self::Delivery { kind, delivery, .. } => {
+                format!("{ALERT_PREFIX}{}-{}", kind.word(), delivery.word())
+            }
+            Self::Volume(_) => VOLUME.to_owned(),
             Self::Column { column, .. } => format!("{COLUMN_PREFIX}{}", column_word(*column)),
+            Self::Window { name, .. } => format!("{WINDOW_PREFIX}{}", name.text()),
         }
     }
 
@@ -76,10 +102,15 @@ impl SettingValue {
             Self::LineTarget(target) => target.to_string(),
             Self::Lookups(is_enabled)
             | Self::Alert { is_enabled, .. }
+            | Self::Delivery {
+                is_on: is_enabled, ..
+            }
             | Self::Column {
                 is_shown: is_enabled,
                 ..
             } => switch_word(*is_enabled).to_owned(),
+            Self::Window { value, .. } => value.text().to_owned(),
+            Self::Volume(volume) => volume.percent().to_string(),
         }
     }
 
@@ -90,6 +121,7 @@ impl SettingValue {
             MIRRORING => Mirroring::parse(text).map(Self::Mirroring),
             LINE_TARGET => text.parse().ok().map(Self::LineTarget),
             LOOKUPS => switch_of(text).map(Self::Lookups),
+            VOLUME => Volume::parse(text).map(Self::Volume),
             _ if name.starts_with(COLUMN_PREFIX) => {
                 let word = name.strip_prefix(COLUMN_PREFIX)?;
                 let column = PlaceColumn::VARIANTS
@@ -98,9 +130,25 @@ impl SettingValue {
                     .find(|&column| column_word(column) == word)?;
                 switch_of(text).map(|is_shown| Self::Column { column, is_shown })
             }
+            _ if name.starts_with(WINDOW_PREFIX) => Some(Self::Window {
+                name: WindowWord::parse(name.strip_prefix(WINDOW_PREFIX)?)?,
+                value: WindowWord::parse(text)?,
+            }),
             _ => {
-                let kind = AlertKind::parse(name.strip_prefix(ALERT_PREFIX)?)?;
-                switch_of(text).map(|is_enabled| Self::Alert { kind, is_enabled })
+                let word = name.strip_prefix(ALERT_PREFIX)?;
+                let is_on = switch_of(text)?;
+                if let Some(kind) = AlertKind::parse(word) {
+                    return Some(Self::Alert {
+                        kind,
+                        is_enabled: is_on,
+                    });
+                }
+                let (kind_word, delivery_word) = word.rsplit_once('-')?;
+                Some(Self::Delivery {
+                    kind: AlertKind::parse(kind_word)?,
+                    delivery: Delivery::parse(delivery_word)?,
+                    is_on,
+                })
             }
         }
     }
@@ -110,9 +158,10 @@ impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let alerts = format!("{ALERT_PREFIX}%");
         let columns = format!("{COLUMN_PREFIX}%");
+        let window = format!("{WINDOW_PREFIX}%");
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ?",
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ? OR name LIKE ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(DEVICE),
@@ -121,6 +170,7 @@ impl Settings {
                 Value::Text(LOOKUPS),
                 Value::Text(&alerts),
                 Value::Text(&columns),
+                Value::Text(&window),
             ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
@@ -143,8 +193,19 @@ impl Settings {
             SettingValue::Alert { kind, is_enabled } => {
                 self.alerts = self.alerts.with(kind, is_enabled);
             }
+            SettingValue::Delivery {
+                kind,
+                delivery,
+                is_on,
+            } => {
+                self.alerts = self.alerts.with_delivery(kind, delivery, is_on);
+            }
+            SettingValue::Volume(volume) => self.alerts = self.alerts.with_volume(volume),
             SettingValue::Column { column, is_shown } => {
                 self.columns = self.columns.with(column, is_shown);
+            }
+            SettingValue::Window { name, value: word } => {
+                self.window.insert(name, word);
             }
         }
     }
@@ -175,6 +236,10 @@ impl Settings {
 
     pub(crate) fn columns(&self) -> PlaceColumns {
         self.columns
+    }
+
+    pub(crate) fn window(&self) -> &BTreeMap<WindowWord, WindowWord> {
+        &self.window
     }
 }
 

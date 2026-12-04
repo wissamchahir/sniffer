@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
+use crate::charts::Second;
 use crate::devices::{Device, Devices};
 use crate::hiding::Rule;
 use crate::hops::HopTrail;
@@ -33,6 +34,7 @@ pub struct SessionSighting {
     pub last_seen: SystemTime,
     pub last_rejoin: Option<SystemTime>,
     pub stayed: Duration,
+    pub stay_started: Second,
 }
 
 impl SessionSighting {
@@ -46,6 +48,7 @@ impl SessionSighting {
             last_seen: times.last_seen,
             last_rejoin: times.last_rejoin,
             stayed: times.stayed,
+            stay_started: member.latest.first_second,
         }
     }
 }
@@ -61,6 +64,7 @@ pub struct TrafficSighting {
     pub remote_players: usize,
     pub received_gaps: Option<Spread>,
     pub hops: Option<HopTrail>,
+    pub first_packet: SystemTime,
     pub last_packet: SystemTime,
 }
 
@@ -76,6 +80,7 @@ impl TrafficSighting {
             remote_players: peer.flow.remote_players.count(),
             received_gaps: peer.flow.received_gaps.spread(),
             hops: peer.flow.hops,
+            first_packet: peer.first_packet,
             last_packet: peer.last_packet,
         }
     }

@@ -341,13 +341,18 @@ fn lists_peers_in_the_order_they_first_appeared() {
 }
 
 #[test]
-fn keeps_the_latest_packet_time_when_packets_arrive_out_of_order() {
+fn keeps_the_earliest_and_latest_packet_times_when_packets_arrive_out_of_order() {
     let mut roster = Roster::default();
     roster.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 20));
     roster.record(datagram([1, 1, 1, 1], Direction::Received, 32, 19));
+    roster.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 21));
     assert_eq!(
-        roster.peers().iter().next().map(|peer| peer.last_packet),
-        Some(at(20))
+        roster
+            .peers()
+            .iter()
+            .next()
+            .map(|peer| (peer.first_packet, peer.last_packet)),
+        Some((at(19), at(21)))
     );
 }
 

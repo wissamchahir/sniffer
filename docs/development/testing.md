@@ -14,6 +14,7 @@ The `capture::tests` that replay a recording, the `libpcap::bindings` tests and 
 | A test names the error kind or the value it expects     | An `is_err()` alone passes on the wrong error                                                      |
 | No test checks only something trivial                   | A test fails when behavior a user sees breaks                                                      |
 | Every sentence the program shows comes from `wording/`  | `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal elsewhere            |
+| Every sentence the window shows comes from `wording.rs` | `every_sentence_the_window_shows_comes_from_wording` finds a sentence literal elsewhere in `crates/window` |
 | The engine builds no sentence a user reads              | `displays_only_the_values_a_file_or_a_format_holds`, `builds_no_error_or_message_from_words_of_its_own` and `keeps_the_code_of_every_io_error_instead_of_its_sentence` |
 | An engine failure holds values and never bare text      | `holds_text_in_a_failure_only_where_it_names_a_value` and `fails_with_a_type_and_never_with_bare_text` |
 | A relative link in the docs names a file that exists    | `every_relative_link_in_the_docs_names_a_file_that_exists` reads the docs, the README, `SECURITY.md` and `AGENTS.md` |
@@ -31,7 +32,7 @@ A property test takes its configuration from `testing::fixed(cases)`, with a fix
   A test adapter that changes what a test waits on rings the test's `Changes`.
 - A test needing the engine ready waits through `Sniffer::ready`, as a command does, and a test that starts a capture uses `testing::has_started`.
 - A test crosses `Sniffer`'s interface and never a service's handle.
-  It stops, flushes or measures a capture with the test-only `stop_capture`, `has_flushed_capture` and `queues`, and holds a service at a point no intent reaches with `hold_storage_until_asked_to_stop` or `hold_capture_at_its_next_feed`.
+  It flushes or measures a capture with the test-only `has_flushed_capture` and `queues`, and holds a service at a point no intent reaches with `hold_storage_until_asked_to_stop` or `hold_capture_at_its_next_feed`.
 - A test of the whole engine builds it with `testing::TestEngine`, whose services run on a `ManualClock` that steps itself when every service is idle, so the clock moves only when nothing else can happen.
 | `testing::TestCapture`                            | The capture system, with scripted adapters, Npcap detection and openings           |
 | `testing::ScriptedSurvey`                         | The uplink survey                                                                  |
@@ -41,6 +42,8 @@ A property test takes its configuration from `testing::fixed(cases)`, with a fix
   A test builds its engine with `TestEngine::build`, never with `Sniffer::assemble`, and `every_app_test_builds_its_engine_through_test_engine` fails when an app test assembles one from its parts.
   A test adapter that holds on purpose waits inside `testing::waiting_outside`, so the stepped clock counts it as idle.
   The opening gate of `TestCapture` waits without it, so the capture stays busy and the clock can't pass a deadline before the test opens the gate.
+- A window test opens the window in GPUI's `TestAppContext` on a `TestEngine`, clicks what a user clicks, and asserts the text the window draws.
+  It moves the window's timer with GPUI's test clock, and waits for the engine with the test-only `Engine::wait_for`, which waits on the engine's rings through `testing::until`.
 - A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
 - `service/probe.rs` holds every hook a test needs in a service's loop, and a build without tests compiles `service/unprobed.rs` in its place, so the loop a test drives is the loop a release runs.
 - `Handle::has_flushed` answers once the service handled every letter queued before it, so a second flush answers only after the service came round its loop.
@@ -95,6 +98,7 @@ The lints themselves are in `Cargo.toml` under `[workspace.lints]` and in `clipp
 It can't ban Npcap's own send functions, which Windows loads by name, so a test reads the capture's source for them.
 `.cargo/config.toml` sets `CLIPPY_CONF_DIR` to the repository's root, so Clippy reads this `clippy.toml` even when a caller points elsewhere.
 `multiple_crate_versions` allows `syn` twice, because `strum_macros` asks for `syn` 2 while `serde_derive` and `thiserror-impl` ask for `syn` 3.
+`sniffer-window` expects `multiple_crate_versions`, because GPUI and its dependencies ask for several versions of the same crates.
 
 ## Fuzzing
 
@@ -117,7 +121,7 @@ A mutant no test on real hardware can kill, such as one that replaces `main`'s e
 
 `cargo run --release -p sniffer-benchmark -- FILE` replays a recording made with `sniffer record` and prints one table with the rate of each mode, the memory it holds, its time to the first unit, and the size of `sniffer.exe`.
 The modes are `floor`, which reads the input and counts its lines, `parse`, which reads each line through the recording reader, `parse and table`, which also records each datagram in the peer table, and `whole engine`.
-`whole engine` replays the datagrams through the engine with `Parts::offline`, which has no folder, network, lookups, list downloads or echoes, and leaves out the session model.
+`whole engine` replays the datagrams through the engine with the engine's `replay::Replay` and `Parts::offline`, which has no folder, network, lookups, list downloads or echoes, and leaves out the session model.
 Every mode's rate counts only the time after its first unit, and the first unit of `whole engine` also waits for the engine to start and be ready.
 The replay waits for room in the capture service's queue and keeps at most `WINDOW` datagrams, half of `DATAGRAM_CEILING`, ahead of the engine, and the benchmark fails with the count when the engine left any datagram behind.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository.

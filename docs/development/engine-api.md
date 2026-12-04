@@ -19,6 +19,10 @@ A front end starts the engine, waits for a change, reads what it shows, and acts
 `Parts` holds the operating system pieces, and `Parts::windows()` gives the real ones.
 Its fields are public so tests and previews can build fake ones.
 `Parts::offline(capture)` runs the engine on the capture it is given and nothing else, as the benchmark replays a recording.
+`replay::Replay` is that capture: it lists one adapter, described by the caller, and plays the datagrams it was given into each run it opens.
+`Replay::new` plays them as fast as the engine takes them, for the benchmark.
+`Replay::as_recorded` plays each one at its recorded offset from the first run's start and dates it from that start, so rates and last packets read as they did live.
+A run it opens after a pause skips the datagrams the pause missed, as a live capture does.
 `Parts.owners` is the one `session::Owners` the whole `Sniffer` asks, so a session's peer kind, each sighting's owner and `Answered.owner` always agree.
 `assemble` takes `Some(numbers)` to start the session model, or `None` to leave every peer unmeasured.
 It fails with `service::StartError { thread, failure }` when a thread can't start or a service stops before `assemble` joins its feeds.
@@ -66,6 +70,9 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - `Sniffer::choose(choice)` sets the adapter for the next start without restarting a run.
   `assemble` copies the saved choice into the capture once, so a front end saves a choice through `StorageOnly::edit` and calls `choose` too.
 - `Sniffer::choose_device`, `choose_process` and `choose_mirroring` set which device, which program and which mirroring the capture counts, without restarting a run.
+- `Sniffer::adapters()` gives each adapter its `adapter::Medium`, read from the physical medium that `GetIfTable2` reports.
+  An 802.3 medium is `Ethernet`, a native 802.11 or wireless LAN medium is `WiFi`, and every other medium is `Other`.
+  An adapter with no interface row, such as a replay's, keeps `Unread`.
   `assemble` copies the saved device choice and mirroring once, as it does the adapter.
 - `Sniffer::pause()` closes the run, and `Sniffer::resume()` opens a new one on the paused adapter.
   Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
@@ -75,6 +82,7 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - A capture that fails mid-run sends `Paused` and keeps its peers, but its state is `Failed`, so `resume` answers `NotPaused`.
   When the adapter list next changes, it reopens on its adapter if the list holds it, and otherwise pauses with reason `Adapter`.
 - A resume while the paused adapter is missing answers `NoAdapter` and keeps the capture paused.
+- `Sniffer::stop_capture()` closes the run without waiting for an answer, and the next start opens a run with an empty peer list.
 - A stop while paused closes the paused run, so the feed sends `Closed`.
 
 `DeviceChoice` and `ProcessName` narrow what counts, and a new choice applies to the packets after it and never clears the table.
@@ -106,6 +114,27 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - A tie between two peak seconds keeps the earlier one.
 - Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64.
 - `HopTrail` is live only and never stored in history.
+- Each peer keeps its packets received and sent in each second of capture time for its latest `charts::PEER_SECONDS`, and `Sniffer::peer_seconds` reads them as a `Timeline`.
+- A peer's seconds move only when it sends or receives, so a peer who left keeps them as they were, and a return adds the quiet seconds between, up to the limit.
+- `SessionSighting::stay_started` is the second of capture time when the peer's present stay began, or its last stay for a peer who left.
+- `TrafficSighting::first_packet` is the capture time of the earliest packet this capture holds for the peer, and `last_packet` is the latest.
+  The session's clock runs on the same packet times and resumes as the capture's, so this second matches the peer's seconds.
+- `Timeline::since` drops the seconds before a stay, so a peer who returns starts a new chart.
+- `Sniffer::busiest_received` gives the most packets any of the given peers received in one second of the span its chart shows.
+  That span starts no earlier than `Shown::since`, and ends at the second `Until::Now` names or at the peer's last packet with `Until::LastPacket`.
+  The rows then share one scale without the window reading every peer.
+
+## Charts
+
+`Sniffer::charts` reads the capture's packets received and sent in each second, and the session's joined players in each second, each for its latest `charts::SESSION_SECONDS`.
+Each `Timeline` ends at its clock's current second, so a quiet second counts no packets and keeps the players of the second before.
+Capture time starts at the first packet of a capture and stops at a pause.
+A resume starts it again at once, from where it stopped, as the session model's clock does, so a pause adds no seconds.
+The capture's clock and the session's clock each hear only the packets the peer table keeps.
+The players are the count `Lobby.players` gives, and `players` is `None` without session numbers.
+A new capture starts every timeline over.
+Each `line::Echo` holds the second of capture time it was sent in, read from the capture's clock.
+`Quality::capture_echoes` gives the echoes of the current capture, so the Ping chart shares the time axis of the other two.
 
 ## Saving the peer table
 
@@ -116,6 +145,9 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - CSV follows RFC 4180 with CRLF line ends and a header row.
 - A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label can't run as a spreadsheet formula.
 - JSON writes every number with all its digits.
+- `export::csv_with` and `export::json_with` write only the `export::Fields` asked for, in the order asked, under the engine's own names.
+  `Fields::named` leaves out a name the engine doesn't write and a name given twice, and `csv` and `json` are the same writers with `Fields::all()`.
+- `export::csv_with` and `export::json_with` also write each address through a function the caller passes, so the window can cover addresses while Hide addresses is on.
 - `export::json_row` is the one writer of a row, so every `--json` output writes a value as `watch --save FILE.json` does.
 - `storage::SavedFile` first deletes the parts a killed run left beside the file, and only those whose lock it can take.
   `Policy::Replace` replaces the path so a reader sees the old file or the new one, and `Policy::KeepExisting` publishes with a hard link, so the file system refuses a path already taken.
@@ -124,6 +156,8 @@ The engine reports a kind for every refusal and failure and never the words a pe
 
 Every value from a list or a lookup comes with a `source::Source`: an origin, which is a list's provider, RDAP or reverse DNS, and the `as_of` time the list or answer is from.
 A value no list or lookup matched is `None` and has no source.
+`Country::name` gives the English name that the built-in DB-IP Country Lite file holds for the country's code, whichever list gave the code.
+The engine reads the names from that file on the first call, and a code the file doesn't name has no name.
 `source::built_at()` is the build date written by `crates/engine/build.rs`, and it dates every built-in list.
 `Lists::zone(address)` gives the IANA zone of the GeoNames place nearest to the point DB-IP City Lite gives, and `Sniffer::local_time` reads that zone's clock through `Parts.zones`, which loads `icu.dll` on first use.
 
@@ -153,6 +187,17 @@ A value no list or lookup matched is `None` and has no source.
 
 `setting::Setting` lists the settings a user can change by name, and a new version adds settings and never renames or removes one.
 `Setting::edit(text)` turns a value into the `storage::Edit` that saves it, or `None` when the text isn't of the setting's kind.
+`Sniffer::is_lookups_enabled`, `alert_settings`, `columns`, `line_target`, `choice`, `device_choice` and `mirroring` read the saved values, so a window shows them while it runs a `Sniffer`.
+A window keeps its own choices, such as its theme, as `SettingValue::Window` pairs of `WindowWord`s, and `Sniffer::window_choices` reads them back.
+`effects::motion` says whether Windows asks apps to animate, from `SystemParametersInfoW` with `SPI_GETCLIENTAREAANIMATION`, the switch Settings > Accessibility > Visual effects > Animation effects turns.
+It answers `Motion::Animated` or `Motion::Reduced`, or a `Message` when Windows refuses the call.
+On any other system it answers `Motion::Animated`.
+`effects::text_scale` reads the size Settings > Accessibility > Text size sets, from `UISettings.TextScaleFactor`.
+It answers a `TextScale`, a percent from 100 to 225, the range Microsoft Learn gives for that factor, or a `Message` when Windows refuses the call.
+`TextScale::scaled` gives the whole number of points a size becomes at that scale.
+`effects::TextScaleWatch` listens to `UISettings.TextScaleFactorChanged`, and its `changed` answers the new scale once after each change.
+On any other system the scale is `TextScale::NORMAL`, 100 percent, and the watch never reports a change.
+The engine stores each pair under its name and never reads its meaning, and `sniffer settings` doesn't list them.
 
 ## Storage
 
@@ -163,7 +208,37 @@ A value no list or lookup matched is `None` and has no source.
 - An export is valid by construction: the engine reads its own text back as an import would.
 - An import's file is untrusted, and `NotebookFile::read_limited` bounds its size and names the entry it refuses.
   An import is one transaction and never removes an entry, and `ImportMode::Replace` makes the file win where both hold one and they differ.
+- A notebook file holds `format`, `version`, then `labels`, `notes` and `lists` keyed by address, then `saved_lists`.
+  `saved_lists` is an array of every saved list in the user's order, each an object with its `name` and its `color` word, so an empty list, the colors and the order survive an export.
+  A file without `saved_lists`, as files written before it are, reads with no saved lists, and its import makes each list from its members as before.
+  The part only adds to version 1, and an older Sniffer skips it and still imports the members.
+  An import refuses a `saved_lists` that isn't an array with `ImportFailure::SavedListsNotOrdered`.
+  It refuses a bad entry with `ImportFailure::SavedList`, which names the entry's place and its `SavedListProblem`, such as a name that is empty, too long or given twice, or an unknown color.
+- An import makes each list in `saved_lists` that the notebook lacks, after the notebook's own lists and in the file's order, with the file's color.
+  A list the notebook already has keeps its place, and keeps its color unless `ImportMode::Replace` gives it the file's.
+  `ImportReport::saved_lists` and `Contents::saved_lists` count the lists, apart from `lists`, which counts list entries.
 - `StorageOnly::check_import` and `check_add_to_list` answer the same report without changing the notebook.
+- A `StorageOnly` can't open a notebook that a running `Sniffer` holds, so a front end that runs a `Sniffer` uses its notebook intents instead.
+- `Sniffer::edit`, `Sniffer::import` and `Sniffer::everyone` queue their command at once and answer a `Pending`, and `Pending::wait` blocks until storage answers, so a window waits off its own thread.
+- `Sniffer::notebook_file`, `check_import` and `export` read storage's snapshot and never wait for a command.
+- `Sniffer::saved_lists` reads the saved lists in the user's order, and a list stays saved when it holds nobody.
+  `Edit::MakeList` adds an empty list at the end, and `Edit::MoveList` moves a list to a new place.
+- Each saved list has a `ListColor`, a new list takes the next of the six in turn, and `Edit::ColorList` changes it.
+- `Edit::RenameList` renames a list and keeps its people, place and color.
+- `Edit::AddToList` and `Edit::RemoveFromList` change several peers in one transaction, and a removal refuses them all when one isn't on the list.
+- `Edit::DeleteList` deletes a list and takes everyone off it, and their labels, notes and other lists stay.
+- `Sniffer::list_attention` reads each saved list's `Attention` by name.
+  An `Attention` says whether the list is muted and whether it is marked unseen, and holds `seen_through`, the latest arrival the user has seen in it.
+  `Edit::MuteList` mutes or unmutes a list, and `Edit::MarkList` with `Mark::Unseen` marks it unseen.
+  `Mark::Seen` clears that mark and moves `seen_through` forward to its time, and never back.
+  With no time, `Mark::Seen` only clears the mark and leaves `seen_through` as it was.
+  `seen_through` keeps every microsecond, so an arrival read again after a restart compares equal to the one the user saw.
+  A list keeps its attention through a restart and a rename, and attention stays out of a notebook file, because it belongs to this PC.
+- `Sniffer::edit_together` saves several edits in one transaction or none, as one step to undo.
+- `Sniffer::undo` reverses the last step that changed a label, a note or a list, one step at a time, and does nothing when no step is left.
+  Storage reads each edit's inverse from the notebook in the edit's own transaction, so a front end never builds one.
+  A deleted list comes back with its people, its color and its place, and the steps last until the engine stops.
+- An edit that changes nothing, `Edit::Set`, `Edit::MuteList` and `Edit::MarkList` leave no step to undo, and a deleted list Undo brings back keeps its mute and marks.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
 - A `History.sqlite` a development build left without the gap columns gets them when it opens.
@@ -215,6 +290,8 @@ Hiding changes only what a window lists, and hidden peers are still captured, co
 - `hiding::Target::parse` is the one grammar, shared by the command line, the saved row and `sniffer rules --json`.
 - `Sniffer::hide(targets, confirmations)` is the one way to hide.
   It refuses a confirmation of no given target, then each target that would hide a Game server network without its own confirmation, then a confirmation of a target that warns of nothing.
+- `Sniffer::warnings(&[Target])` answers each given target that would hide a Game server network, with those networks, in the order given, and saves nothing.
+  A front end asks it before `hide` to name every warned target in one question.
 - Storage writes a whole plan in one transaction and publishes it once, so a failure partway changes no rule, and a plan that only keeps rules writes nothing.
 
 ## One read of a peer
@@ -232,6 +309,7 @@ The engine remembers each address's place, network and type until the lists publ
 - A peer is new the first time this `Sniffer`'s table shows its address, so history isn't read.
   A peer a hide rule hides raises no alert while the rule hides it, and raises one once the rule goes.
 - `ListedPeer` comes beside `NewPeer` for the same address when both are on, and each answers to its own switch.
+- `ListedPeer` and `ListedRejoin` name only the peer's lists that aren't muted, and stay silent when all of them are.
 - `ListedRejoin` tells a listed peer that comes back to the session after a goodbye, and holds how long it was away.
   It stays silent when the peer was away for less than `SHORTEST_LEAVING_SILENCE`, because that peer reconnected and never left.
   [Measurements](measurements.md) gives that time and its source.
@@ -239,6 +317,19 @@ The engine remembers each address's place, network and type until the lists publ
 - Neighbours are read only while `NewDevice` is on and a capture runs on an adapter other than this PC's own.
 - A line loses packets at an echo with no answer after an answered echo, so a line that never answered has no start to tell.
 - No alert has a threshold, and every alert is off in a notebook that has never saved one.
+- `AlertSettings` also holds, for each kind, a switch for each `Delivery`: the sidebar mark, the system notification, the taskbar badge and the sound.
+  Every delivery of a kind is on until you turn it off, and `delivers` answers whether a kind is on and reaches you that way.
+- `AlertSettings::volume` is the sound's `Volume`, a percent from 0 to 100 of the sound file's own level, and 100 until you change it.
+  No source gives a level louder than the file, so the volume stops there.
+- `toast::show` sends a notification with Windows' own sound, for the command line.
+  `toast::show_opening` sends a silent one and keeps its tag, and `toast::activated` hands each tag of a notification you selected over once, so a window opens what it names.
+  Windows keeps 20 notifications for each app in the notification center and drops the oldest first.
+  `toast::show_opening` listens only to the 20 newest, so it drops the oldest listener past them.
+- `sound::play` plays the sound Windows plays for a notification, read from `HKEY_CURRENT_USER\AppEvents\Schemes\Apps\.Default\Notification.Default\.Current`, at the alert volume, and plays nothing at 0 or when you chose no sound.
+  `sound::scaled` scales each 8-bit or 16-bit PCM sample by the volume, and a wave in any other format plays at its own level.
+  On the PC on 2026-12-03, that sound was `C:\WINDOWS\media\Windows Notify System Generic.wav`, a 248,092-byte 16-bit stereo PCM wave at 48 kHz.
+- `badge::show` puts a count on the window's taskbar button as an overlay icon through `ITaskbarList3::SetOverlayIcon`, and takes it off for no count.
+  `badge::pixels` draws the count's digits and plus sign 3 by 5 dots each on a 16 by 16 icon, twice as large when they fit.
 
 ## The watch view
 

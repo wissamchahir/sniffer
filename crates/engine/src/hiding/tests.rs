@@ -1,7 +1,9 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use super::{Approved, Protocol, Refusal, Rule, RuleBook, RuleId, Step, Target, approve};
+use super::{
+    Approved, Protocol, Refusal, Rule, RuleBook, RuleId, Step, Target, Warning, approve, warnings,
+};
 use crate::block::Subnet;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
@@ -447,6 +449,29 @@ fn approves_a_warned_rule_only_with_its_confirmation_and_refuses_the_first_stray
         approve(Vec::new(), &[relay()], &locations),
         Err(Refusal::Stray(relay()))
     );
+}
+
+#[test]
+fn warns_of_every_target_that_hides_a_game_company_network_in_the_order_given() {
+    let locations = Locations::built_in();
+    let relay = Target::Address(Ipv4Addr::new(155, 133, 224, 10).into());
+    let quiet = Target::Address(GOOGLE.into());
+    let network = Target::Network(AsNumber(32_590));
+    let valve = vec![company_network("Valve", AsNumber(32_590))];
+    assert_eq!(
+        warnings(&[relay.clone(), quiet.clone(), network.clone()], &locations),
+        vec![
+            Warning {
+                target: relay,
+                networks: valve.clone(),
+            },
+            Warning {
+                target: network,
+                networks: valve,
+            },
+        ]
+    );
+    assert_eq!(warnings(&[quiet], &locations), Vec::new());
 }
 
 #[test]

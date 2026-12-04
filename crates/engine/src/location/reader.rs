@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
@@ -29,6 +30,7 @@ pub(super) const PLAIN_NETWORKS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));
 static BUILT_IN_COUNTRIES: BuiltIn = BuiltIn::packed(PACKED_COUNTRIES);
 static BUILT_IN_NETWORKS: BuiltIn = BuiltIn::plain(PLAIN_NETWORKS);
+static COUNTRY_NAMES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
 const COUNTRIES_KIND: &str = "DBIP-Country-Lite";
 const NETWORKS_KIND: &str = "ASN (compat=GeoLite2-ASN)";
 const CITIES: &str = "DBIP-City-Lite";
@@ -301,6 +303,13 @@ impl Opened {
         }
     }
 
+    fn country_names(&self) -> BTreeMap<String, String> {
+        match self {
+            Self::Loaded(reader) => country_names(reader),
+            Self::Mapped(reader) => country_names(reader),
+        }
+    }
+
     fn has_a_record(&self) -> bool {
         match self {
             Self::Loaded(reader) => has_a_record(reader),
@@ -489,6 +498,36 @@ where
         .ok()?
         .decode::<geoip2::City<'_>>()
         .ok()?
+}
+
+pub(super) fn country_name(code: &str) -> Option<&'static str> {
+    COUNTRY_NAMES
+        .get_or_init(|| {
+            BUILT_IN_COUNTRIES
+                .opened()
+                .map_or_else(BTreeMap::new, Opened::country_names)
+        })
+        .get(code)
+        .map(String::as_str)
+}
+
+fn country_names<S>(reader: &Reader<S>) -> BTreeMap<String, String>
+where
+    S: AsRef<[u8]>,
+{
+    let mut decoded = HashSet::new();
+    reader
+        .networks(WithinOptions::default())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|lookup| lookup.offset().is_some_and(|offset| decoded.insert(offset)))
+        .filter_map(|lookup| {
+            let record = lookup.decode::<geoip2::Country<'_>>().ok()??.country;
+            let code = record.iso_code.filter(|code| *code != NO_COUNTRY)?;
+            Some((code.to_owned(), record.names.english?.trim().to_owned()))
+        })
+        .collect()
 }
 
 fn country<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::Country<'_>>

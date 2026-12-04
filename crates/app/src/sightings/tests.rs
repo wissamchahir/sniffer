@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
+use sniffer_engine::charts::Second;
 use sniffer_engine::devices::{Device, DeviceChoice};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -85,6 +86,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             remote_players: 1,
             received_gaps: None,
             hops: None,
+            first_packet: before(now(), Duration::from_secs(120)),
             last_packet: before(now(), Duration::from_secs(120)),
         }),
         country: None,
@@ -313,6 +315,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         last_seen: now() - Duration::from_secs(60),
         last_rejoin: Some(now() - Duration::from_secs(120)),
         stayed: Duration::from_secs(90),
+        stay_started: Second::default(),
     });
     let sightings = Sightings {
         rows: vec![row],

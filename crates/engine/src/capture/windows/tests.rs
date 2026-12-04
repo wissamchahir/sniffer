@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{opened, start, start_on};
 use crate::adapter::{
-    Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure, Origin, find, internet_address,
-    list,
+    Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure, Medium, Origin, find,
+    internet_address, list,
 };
 use crate::block::Subnet;
 use crate::capture::{
@@ -196,6 +196,7 @@ impl LoadedCapture for Flood {
         let address = Ipv4Addr::LOCALHOST;
         Ok(vec![Adapter {
             link: Link::Unread,
+            medium: Medium::Unread,
             name: "\\Device\\NPF_Loopback".to_owned(),
             description: "Adapter for loopback traffic capture".to_owned(),
             addresses: vec![InterfaceAddress {

@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
+use sniffer_engine::charts::{PEER_SECONDS, Second};
 use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
 use sniffer_engine::devices::Devices;
 use sniffer_engine::lock::Recovered as _;
@@ -18,9 +19,9 @@ static MEASURING: Mutex<()> = Mutex::new(());
 static ALLOCATOR: Counting = Counting;
 
 #[cfg(windows)]
-const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 15_272_112;
+const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 16_232_096;
 #[cfg(windows)]
-const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 774;
+const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 822;
 #[cfg(windows)]
 const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
 #[cfg(windows)]
@@ -124,6 +125,28 @@ fn measures_the_memory_each_peer_holds() {
         println!("{count:>5}  {held:>10}  {per_peer:>14}  {most:>23}  {with_snapshot:>16}");
         assert_eq!(snapshot.count(), usize::try_from(count).expect("a count"));
     }
+}
+
+#[test]
+#[ignore = "a measurement, run by hand with --ignored --nocapture"]
+#[expect(clippy::print_stdout, reason = "the test reports by printing")]
+fn measures_the_memory_of_every_peer_with_full_seconds() {
+    let _measuring = MEASURING.lock().recovered();
+    let before = HELD.load(Ordering::Relaxed);
+    let mut peers = filled(u32::try_from(PEER_LIMIT).expect("the limit fits"));
+    let without_seconds = HELD.load(Ordering::Relaxed) - before;
+    for host in 0..u32::try_from(PEER_LIMIT).expect("the limit fits") {
+        for second in 0..u64::try_from(PEER_SECONDS).expect("the length fits") {
+            peers.count_second(&datagram(host, Direction::Received, 0), Second(second));
+        }
+    }
+    let with_seconds = HELD.load(Ordering::Relaxed) - before;
+    println!("peers  without seconds  with {PEER_SECONDS} seconds each  added");
+    println!(
+        "{PEER_LIMIT:>5}  {without_seconds:>15}  {with_seconds:>24}  {:>5}",
+        with_seconds - without_seconds
+    );
+    assert_eq!(peers.count(), PEER_LIMIT);
 }
 
 #[cfg(windows)]

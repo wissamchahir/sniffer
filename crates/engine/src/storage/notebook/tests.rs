@@ -1,12 +1,13 @@
-use crate::alerts::{AlertKind, AlertSettings};
+use crate::alerts::{AlertKind, AlertSettings, Delivery, Volume};
 use crate::mirroring::Mirroring;
+use crate::setting::WindowWord;
 use crate::storage::database::DatabaseFailure;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule,
-    hide, load, remove_rule,
+    Edit, EditError, ListColor, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply,
+    change_rule, hide, load, remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::Subnet;
@@ -83,11 +84,11 @@ fn keeps_every_kind_of_change_across_a_reopen() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::AddToList {
             list: ListName::parse("Watch").expect("a list name"),
-            peer: STRANGER,
+            peers: BTreeSet::from([STRANGER]),
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "\\Device\\NPF_{D2C4A6E8-1B3D}",
@@ -167,7 +168,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         },
         Edit::AddToList {
             list: ListName::parse("Friends").expect("a list name"),
-            peer: FRIEND.into(),
+            peers: BTreeSet::from([FRIEND.into()]),
         },
         Edit::Label {
             peer: FRIEND.into(),
@@ -195,7 +196,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             &database,
             &Edit::RemoveFromList {
                 list: ListName::parse("Friends").expect("a list name"),
-                peer: FRIEND.into()
+                peers: BTreeSet::from([FRIEND.into()])
             }
         ),
         Ok(())
@@ -313,7 +314,7 @@ fn refuses_to_remove_a_peer_that_is_not_on_the_list() {
             &database,
             &Edit::RemoveFromList {
                 list: ListName::parse("Never").expect("a list name"),
-                peer: FRIEND.into()
+                peers: BTreeSet::from([FRIEND.into()])
             }
         ),
         Err(EditError::NotOnList)
@@ -363,7 +364,10 @@ fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
         .expect("old rules");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     assert_eq!(
         read_integer(&upgraded, "PRAGMA application_id"),
         Ok(File::Notebook.application())
@@ -429,7 +433,10 @@ fn drops_the_rule_change_time_from_a_saved_layout_two() {
         .expect("a layout two rule");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     assert_eq!(
         read_integer(
             &upgraded,
@@ -482,7 +489,10 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
         .expect("a layout three notebook");
     drop(database);
     let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
+    assert_eq!(
+        read_integer(&upgraded, "PRAGMA user_version"),
+        Ok(i64::try_from(super::LAYOUTS.len()).expect("a count"))
+    );
     for column in ["label_changed", "note_changed"] {
         assert_eq!(
             read_integer(
@@ -505,6 +515,47 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
 }
 
 #[test]
+fn places_and_colors_the_lists_of_a_layout_five_notebook_in_name_order_before_a_new_one() {
+    let scratch = Scratch::new();
+    let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+    for layout in &super::LAYOUTS[..5] {
+        database.execute(layout).expect("an older layout");
+    }
+    database
+        .execute(
+            "PRAGMA user_version = 5; \
+             INSERT INTO lists(name) VALUES ('Watch'); \
+             INSERT INTO lists(name) VALUES ('Crew'); \
+             INSERT INTO lists(name) VALUES ('Friends');",
+        )
+        .expect("a layout five notebook");
+    drop(database);
+    let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
+    assert_eq!(
+        edit(
+            &upgraded,
+            &Edit::MakeList(ListName::parse("Avoid").expect("a list name"))
+        ),
+        Ok(())
+    );
+    let colored: Vec<(String, ListColor)> = opened(&upgraded)
+        .lists
+        .saved()
+        .iter()
+        .map(|saved| (saved.name.text().to_owned(), saved.color))
+        .collect();
+    assert_eq!(
+        colored,
+        [
+            ("Crew".to_owned(), ListColor::Blue),
+            ("Friends".to_owned(), ListColor::Amber),
+            ("Watch".to_owned(), ListColor::Violet),
+            ("Avoid".to_owned(), ListColor::Red),
+        ]
+    );
+}
+
+#[test]
 fn skips_and_counts_a_bad_row_in_every_table() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");
@@ -514,15 +565,17 @@ fn skips_and_counts_a_bad_row_in_every_table() {
              INSERT INTO peers(address, label) VALUES ('not an address', 'Bad'); \
              INSERT INTO lists(name) VALUES ('Friends'); \
              INSERT INTO lists(name) VALUES (CAST(x'FF' AS TEXT)); \
+             INSERT INTO lists(name) VALUES (' '); \
+             INSERT INTO lists(name, color) VALUES ('Painted', 'plaid'); \
              INSERT INTO members(list, address) VALUES ('Friends', '203.0.113.7'); \
              INSERT INTO members(list, address) VALUES ('Friends', '-1'); \
              INSERT INTO rules(id, kind, value, note, is_on) VALUES (1, 'address', '203.0.113.7', NULL, 1); \
              INSERT INTO rules(id, kind, value, note, is_on) VALUES (2, 'colour', 'red', NULL, 1); \
              INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'FF' AS TEXT));",
         )
-        .expect("one bad row in each of the five tables");
+        .expect("bad rows in each of the five tables");
     let loaded = load(&database).expect("it reads the good rows");
-    assert_eq!(loaded.skipped, 5);
+    assert_eq!(loaded.skipped, 7);
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {
@@ -571,6 +624,71 @@ fn reads_each_alert_as_off_unless_its_row_says_on() {
 }
 
 #[test]
+fn keeps_each_delivery_switch_and_the_volume_and_skips_a_row_it_cannot_read() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    let quieter = Volume::new(30).expect("30 is a volume");
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::Set(vec![
+                SettingValue::Alert {
+                    kind: AlertKind::NewPeer,
+                    is_enabled: true,
+                },
+                SettingValue::Delivery {
+                    kind: AlertKind::NewPeer,
+                    delivery: Delivery::Badge,
+                    is_on: false,
+                },
+                SettingValue::Volume(quieter),
+            ])
+        ),
+        Ok(())
+    );
+    let names = read_settings(&database);
+    assert!(names.contains(&("alert-new-peer-badge".to_owned(), "off".to_owned())));
+    assert!(names.contains(&("alert-volume".to_owned(), "30".to_owned())));
+    for (name, value) in [
+        ("alert-line-loss-sound", "OFF"),
+        ("alert-line-loss-chime", "off"),
+        ("alert-lost-sound", "off"),
+        ("alert-new-device-mark", "maybe"),
+    ] {
+        database
+            .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+            .expect("an insert")
+            .run(&[Value::Text(name), Value::Text(value)])
+            .expect("SQLite stores the row");
+    }
+    assert_eq!(
+        opened(&database).settings.alerts(),
+        AlertSettings::default()
+            .with(AlertKind::NewPeer, true)
+            .with_delivery(AlertKind::NewPeer, Delivery::Badge, false)
+            .with_delivery(AlertKind::LineLoss, Delivery::Sound, false)
+            .with_volume(quieter)
+    );
+    database
+        .prepare("UPDATE settings SET value = ? WHERE name = ?")
+        .expect("an update")
+        .run(&[Value::Text("101"), Value::Text("alert-volume")])
+        .expect("SQLite stores the row");
+    assert_eq!(
+        opened(&database).settings.alerts().volume(),
+        Volume::LOUDEST
+    );
+}
+
+fn read_settings(database: &Database) -> Vec<(String, String)> {
+    super::read(database, "SELECT name, value FROM settings", &[], |row| {
+        Ok((row.required_text(0)?, row.required_text(1)?))
+    })
+    .expect("the settings read")
+    .rows
+}
+
+#[test]
 fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");
@@ -610,6 +728,32 @@ fn reads_the_line_target_or_the_default() {
         Ok(())
     );
     assert_eq!(opened(&database).settings.line_target(), ipv6);
+}
+
+#[test]
+fn keeps_each_window_choice_by_name_and_skips_one_it_cannot_read() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    let word = |text| WindowWord::parse(text).expect("a word");
+    for (name, value) in [("theme", "light"), ("rows", "compact"), ("theme", "dark")] {
+        let choice = SettingValue::Window {
+            name: word(name),
+            value: word(value),
+        };
+        assert_eq!(edit(&database, &Edit::from(choice)), Ok(()));
+    }
+    database
+        .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+        .expect("an insert")
+        .run(&[Value::Text("window-accent"), Value::Text("Bright Red")])
+        .expect("SQLite stores the row");
+    assert_eq!(
+        opened(&database).settings.window(),
+        &BTreeMap::from([
+            (word("rows"), word("compact")),
+            (word("theme"), word("dark"))
+        ])
+    );
 }
 
 #[test]

@@ -1,3 +1,5 @@
+mod charts;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -5,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
 use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
+use crate::alerts::AlertKind;
 use crate::block::Subnet;
 use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::{
@@ -14,11 +17,11 @@ use crate::capturing::{
 use crate::connectivity::Reach;
 use crate::datagram::Datagram;
 use crate::devices::{DeviceChoice, NeighbourRow, NeighbourState};
-use crate::hiding::{Outcome, Protocol, RuleId, Target};
+use crate::hiding::{Outcome, Protocol, RuleId, Target, Warning};
 use crate::lists::Lists;
-use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
+use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
 use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
-use crate::location::Zone;
+use crate::location::{AsNumber, Zone};
 use crate::lock::Recovered as _;
 use crate::log::LOG_FILE;
 use crate::lookups::Command as LookupCommand;
@@ -31,22 +34,26 @@ use crate::service::{
     self, Cause, Changes, FinishError, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::Owner;
-use crate::setting::Setting;
+use crate::setting::{Setting, WindowWord};
 use crate::sizes::Sizes;
 use crate::special::Registry;
 use crate::storage::{
-    Command as StorageCommand, DatabaseFailure, Edit, NonEmptyText, Problem, ProblemFailure,
-    SettingValue, ask,
+    Command as StorageCommand, Contents, Counts, DatabaseFailure, Edit, ImportMode, NonEmptyText,
+    NotebookFile, Problem, ProblemFailure, SettingValue, ask,
 };
 use crate::testing::fixtures::{self, CITIES_ZONES};
-use crate::testing::{self, Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
+use crate::testing::{
+    self, Computer, FRIEND, GOOGLE, ManualClock, Opening, TestCapture, TestEngine,
+};
 use crate::testing::{PATIENCE, has_started, refuse_joins, settle, until};
 use crate::testing::{Page, Scratch, ScriptedNeighbours, ScriptedPinger, ServedPages};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::iter;
+use std::thread;
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
@@ -888,6 +895,29 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
 }
 
 #[test]
+fn warns_of_a_game_server_address_without_saving_a_rule() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the services start");
+    let relay = Target::Address(Ipv4Addr::new(155, 133, 224, 10).into());
+    let quiet = Target::Address(GOOGLE.into());
+    assert_eq!(
+        sniffer.warnings(&[quiet, relay.clone()]),
+        [Warning {
+            target: relay,
+            networks: vec![CompanyNetwork {
+                company: "Valve".to_owned(),
+                network: AsNumber(32_590),
+            }],
+        }]
+    );
+    assert_eq!(sniffer.rules(), Ok(Vec::new()));
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
 fn a_port_rule_hides_the_peer_that_used_that_port_and_a_protocol_rule_it_never_saw_hides_none() {
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
@@ -1186,6 +1216,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
     assert!(
         again
             .everyone()
+            .wait()
             .expect("everyone reads")
             .iter()
             .any(|peer| peer.address == IpAddr::from(GOOGLE))
@@ -1286,4 +1317,134 @@ fn reads_the_same_sightings_again_without_placing_or_classifying_the_peer_again(
         )
     );
     assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn saves_an_edit_that_another_thread_waits_for() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the engine starts");
+    let pending = sniffer.edit(Edit::Label {
+        peer: FRIEND.into(),
+        text: NonEmptyText::parse("Rival"),
+    });
+    let saved = thread::spawn(move || pending.wait())
+        .join()
+        .expect("the waiting thread ends");
+    assert_eq!(saved, Ok(()));
+    assert_eq!(
+        sniffer.notes(FRIEND.into()).map(|notes| notes.label),
+        Ok(Some("Rival".to_owned()))
+    );
+    assert_eq!(
+        sniffer.notebook_file().map(|notebook| notebook.labels),
+        Ok(BTreeMap::from([(IpAddr::V4(FRIEND), "Rival".to_owned())]))
+    );
+    drop(sniffer.stop());
+}
+
+#[test]
+fn reads_the_switches_and_window_choices_its_edits_saved() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the engine starts");
+    assert!(sniffer.is_lookups_enabled());
+    assert!(!sniffer.alert_settings().has_any());
+    assert_eq!(sniffer.window_choices(), BTreeMap::new());
+    let theme = WindowWord::parse("theme").expect("a word");
+    let dark = WindowWord::parse("dark").expect("a word");
+    let saved = sniffer.edit(Edit::Set(vec![
+        SettingValue::Lookups(false),
+        SettingValue::Alert {
+            kind: AlertKind::LineLoss,
+            is_enabled: true,
+        },
+        SettingValue::Window {
+            name: theme.clone(),
+            value: dark.clone(),
+        },
+    ]));
+    assert_eq!(saved.wait(), Ok(()));
+    assert!(!sniffer.is_lookups_enabled());
+    assert!(sniffer.alert_settings().is_enabled(AlertKind::LineLoss));
+    assert!(!sniffer.alert_settings().is_enabled(AlertKind::NewPeer));
+    assert_eq!(sniffer.window_choices(), BTreeMap::from([(theme, dark)]));
+    drop(sniffer.stop());
+}
+
+#[test]
+fn checks_an_import_then_imports_it_into_a_notebook_that_exports_it_again() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the engine starts");
+    let rival = Edit::Label {
+        peer: FRIEND.into(),
+        text: NonEmptyText::parse("Rival"),
+    };
+    assert_eq!(sniffer.edit(rival).wait(), Ok(()));
+    let file = NotebookFile {
+        labels: BTreeMap::from([
+            (IpAddr::V4(FRIEND), "Teammate".to_owned()),
+            (IpAddr::V4(GOOGLE), "Resolver".to_owned()),
+        ]),
+        notes: BTreeMap::new(),
+        lists: BTreeMap::from([(IpAddr::V4(GOOGLE), BTreeSet::from(["Servers".to_owned()]))]),
+        saved_lists: Vec::new(),
+    };
+    let checked = sniffer
+        .check_import(&file, ImportMode::KeepExisting)
+        .expect("the notebook reads");
+    assert_eq!(
+        (checked.labels, checked.lists),
+        (
+            Counts {
+                added: 1,
+                kept: 1,
+                replaced: 0
+            },
+            Counts {
+                added: 1,
+                kept: 0,
+                replaced: 0
+            }
+        )
+    );
+    assert_eq!(
+        sniffer.notes(GOOGLE.into()).map(|notes| notes.label),
+        Ok(None),
+        "a check changes nothing"
+    );
+    let imported = sniffer
+        .import(file, ImportMode::Replace)
+        .wait()
+        .expect("the import saves");
+    assert_eq!(
+        imported.labels,
+        Counts {
+            added: 1,
+            kept: 0,
+            replaced: 1
+        }
+    );
+    let export = sniffer.export().expect("the notebook exports");
+    assert_eq!(
+        export.contents(),
+        Contents {
+            labels: 2,
+            notes: 0,
+            lists: 1,
+            saved_lists: 1
+        }
+    );
+    assert_eq!(
+        NotebookFile::read_limited(export.text().as_bytes()).ok(),
+        sniffer.notebook_file().ok()
+    );
+    drop(sniffer.stop());
 }

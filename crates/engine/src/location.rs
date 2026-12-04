@@ -31,6 +31,13 @@ pub struct Country {
     pub code: String,
 }
 
+impl Country {
+    #[must_use]
+    pub fn name(&self) -> Option<&'static str> {
+        reader::country_name(&self.code)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AsNumber(pub u32);
 

@@ -19,7 +19,7 @@ use crate::command::{CommandFailure, Format, Host, Shortfall, deadline_at, rende
 use crate::export::Save;
 use crate::json::Json;
 use crate::sightings::{self, ColumnSet, Layout, Places, WatchTable};
-use crate::{display, toast, waiting, wording};
+use crate::{display, waiting, wording};
 
 pub(super) enum Typed {
     Pause,
@@ -336,7 +336,7 @@ fn json_frame(view: &View) -> Json {
 
 fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {
     let mut refusals: Vec<String> = Vec::new();
-    for notice in toast::notices(alerts) {
+    for notice in wording::notices(alerts) {
         if let Err(refusal) = (host.notify)(&notice) {
             let sentence = wording::notice_refused(&refusal);
             if !refusals.contains(&sentence) {
