@@ -8,8 +8,8 @@ use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem, Modifiers,
-    OperatingSystem,
+    Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem,
+    Modifiers, OperatingSystem,
 };
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
@@ -28,7 +28,7 @@ const OURS: &str = "sniffer::";
 pub(crate) const WINDOW_CONTEXT: &str = "window";
 pub(crate) const RECORDING_CONTEXT: &str = RECORDING;
 
-const PLAIN: [Keys; 40] = [
+const PLAIN: [Keys; 42] = [
     Keys::Palette,
     Keys::GoTo,
     Keys::Settings,
@@ -69,6 +69,8 @@ const PLAIN: [Keys; 40] = [
     Keys::CheckCaptureSetup,
     Keys::CopyVersion,
     Keys::CopyDebug,
+    Keys::ListNext,
+    Keys::ListPrevious,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,6 +116,8 @@ pub(crate) enum Keys {
     CheckCaptureSetup,
     CopyVersion,
     CopyDebug,
+    ListNext,
+    ListPrevious,
     Category(Category),
 }
 
@@ -169,6 +173,8 @@ impl Keys {
             Self::CheckCaptureSetup => "check-capture-setup",
             Self::CopyVersion => "copy-version",
             Self::CopyDebug => "copy-debug",
+            Self::ListNext => "list-next",
+            Self::ListPrevious => "list-previous",
             Self::Page(page) => return format!("page-{}", page.number()),
             Self::Category(category) => return format!("category-{}", category_word(category)),
         };
@@ -215,6 +221,8 @@ impl Keys {
             (Self::RowMenu, System::Windows) => &["shift-f10", "menu"],
             (Self::GoTo, System::Mac) => &["cmd-k"],
             (Self::GoTo, System::Windows) => &["ctrl-k"],
+            (Self::ListNext, _) => &["ctrl-n", "ctrl-j"],
+            (Self::ListPrevious, _) => &["ctrl-p", "ctrl-k"],
             (Self::Page(page), System::Mac) => page.keys().0,
             (Self::Page(page), System::Windows) => page.keys().1,
             (
@@ -307,15 +315,71 @@ impl Keys {
             | Self::Sidebar
             | Self::Details
             | Self::Charts
-            | Self::Addresses => return None,
+            | Self::Addresses
+            | Self::ListNext
+            | Self::ListPrevious => return None,
         })
     }
 
-    fn context(self) -> &'static str {
-        if matches!(self, Self::Copy | Self::Undo) {
-            "window && !recording"
-        } else {
-            "!recording"
+    fn step(self) -> Option<Step> {
+        match self {
+            Self::ListNext => Some(Step::Next),
+            Self::ListPrevious => Some(Step::Previous),
+            Self::Palette
+            | Self::GoTo
+            | Self::Settings
+            | Self::Find
+            | Self::Filter
+            | Self::Capture
+            | Self::Pause
+            | Self::Copy
+            | Self::Undo
+            | Self::Sidebar
+            | Self::Dismiss
+            | Self::Zoom
+            | Self::Larger
+            | Self::Smaller
+            | Self::ResetText
+            | Self::Back
+            | Self::Forward
+            | Self::Reveal
+            | Self::Page(_)
+            | Self::ClearFilters
+            | Self::Columns
+            | Self::Source
+            | Self::Import
+            | Self::Export
+            | Self::ExportCsv
+            | Self::ExportJson
+            | Self::NewList
+            | Self::AddToList
+            | Self::CopyRow
+            | Self::Label
+            | Self::Hide
+            | Self::RowMenu
+            | Self::Details
+            | Self::Charts
+            | Self::Addresses
+            | Self::SwitchAppearance
+            | Self::ChangeColorway
+            | Self::OpenFirstRun
+            | Self::CheckCaptureSetup
+            | Self::CopyVersion
+            | Self::CopyDebug
+            | Self::Category(_) => None,
+        }
+    }
+
+    fn actions(self) -> Vec<(Box<dyn Action>, &'static str)> {
+        match self.step() {
+            Some(step) => Step::CONTEXTS
+                .into_iter()
+                .map(|context| (step.action(), context))
+                .collect(),
+            None if matches!(self, Self::Copy | Self::Undo) => {
+                vec![(Box::new(Press(self)), "window && !recording")]
+            }
+            None => vec![(Box::new(Press(self)), "!recording")],
         }
     }
 }
@@ -454,7 +518,7 @@ impl Keymap {
         let own = self.combinations(keys, system);
         Keys::all()
             .into_iter()
-            .filter(|other| *other != keys)
+            .filter(|other| *other != keys && other.step().is_some() == keys.step().is_some())
             .filter(|other| {
                 self.combinations(*other, system)
                     .iter()
@@ -537,19 +601,20 @@ pub(crate) fn bind(app: &mut App, keymap: Keymap) {
         .into_iter()
         .partition(|keys| keymap.source(*keys) == Source::Changed);
     for keys in first.into_iter().chain(changed) {
-        let predicate = KeyBindingContextPredicate::parse(keys.context())
-            .ok()
-            .map(Rc::new);
-        for combination in keymap.combinations(keys, System::CURRENT) {
-            let loaded = KeyBinding::load(
-                combination.text(),
-                Box::new(Press(keys)),
-                predicate.clone(),
-                true,
-                None,
-                app,
-            );
-            if let Ok(binding) = loaded {
+        for (action, context) in keys.actions() {
+            let predicate = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
+            for combination in keymap.combinations(keys, System::CURRENT) {
+                let loaded = KeyBinding::load(
+                    combination.text(),
+                    action.boxed_clone(),
+                    predicate.clone(),
+                    true,
+                    None,
+                    app,
+                );
+                let Ok(binding) = loaded else {
+                    continue;
+                };
                 if let Some(keystroke) = binding.keystrokes().first() {
                     shown.entry(keys).or_insert_with(|| {
                         written(*keystroke.modifiers(), keystroke.key(), System::CURRENT)
@@ -559,8 +624,8 @@ pub(crate) fn bind(app: &mut App, keymap: Keymap) {
             }
         }
     }
-    app.bind_keys(ours);
     app.bind_keys(Step::bindings());
+    app.bind_keys(ours);
     app.set_global(Bound {
         keymap,
         written: shown,

@@ -19,9 +19,9 @@ use crate::trail::Way;
 use crate::transfer::Format;
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FocusHandle, KeyBinding, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred, div,
-    prelude::*, px,
+    Action, AnyElement, App, Context, ElementId, Entity, FocusHandle, KeyBinding, Keystroke,
+    Modifiers, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Toggled, deferred,
+    div, prelude::*, px,
 };
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::storage::ListName;
@@ -97,8 +97,8 @@ impl Step {
 
     pub(crate) fn keys(self, system: System) -> &'static [&'static str] {
         match (self, system) {
-            (Self::Next, _) => &["down", "tab", "ctrl-n", "ctrl-j"],
-            (Self::Previous, _) => &["up", "shift-tab", "ctrl-p", "ctrl-k"],
+            (Self::Next, _) => &["down", "tab"],
+            (Self::Previous, _) => &["up", "shift-tab"],
             (Self::PageDown, _) => &["alt-down"],
             (Self::PageUp, _) => &["alt-up"],
             (Self::First, System::Mac) => &["cmd-up"],
@@ -121,6 +121,20 @@ impl Step {
                 })
             })
             .collect()
+    }
+
+    pub(crate) const CONTEXTS: [&'static str; 3] =
+        [FIELD_CONTEXT, PICKER_FIELD_CONTEXT, menu::CONTEXT];
+
+    pub(crate) fn action(self) -> Box<dyn Action> {
+        match self {
+            Self::Next => Box::new(ListNext),
+            Self::Previous => Box::new(ListPrevious),
+            Self::PageDown => Box::new(ListPageDown),
+            Self::PageUp => Box::new(ListPageUp),
+            Self::First => Box::new(ListFirst),
+            Self::Last => Box::new(ListLast),
+        }
     }
 
     fn binding(self, keys: &'static str, field: &'static str) -> KeyBinding {

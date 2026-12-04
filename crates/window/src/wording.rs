@@ -2016,6 +2016,8 @@ pub(crate) fn shortcut(keys: Keys) -> String {
         (Keys::Details, _) => "Move details".to_owned(),
         (Keys::Charts, _) => "Show or hide charts".to_owned(),
         (Keys::Addresses, _) => "Show or hide addresses".to_owned(),
+        (Keys::ListNext, _) => "Highlight the next row in a list".to_owned(),
+        (Keys::ListPrevious, _) => "Highlight the previous row in a list".to_owned(),
         (_, Some(command)) => self::command(&command),
         (_, None) => String::new(),
     }

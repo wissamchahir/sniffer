@@ -29,6 +29,12 @@ const PALETTE_AT_FIRST: &str = if cfg!(target_os = "macos") {
 } else {
     "Command palette Ctrl+Shift+P"
 };
+const NEXT_ROW_AT_FIRST: &str = if cfg!(target_os = "macos") {
+    "Highlight the next row in a list \u{2303}N"
+} else {
+    "Highlight the next row in a list Ctrl+N"
+};
+const NEXT_ROW_CHANGED: &str = "Highlight the next row in a list F2";
 const PALETTE_CHANGED: &str = if cfg!(target_os = "macos") {
     "Command palette \u{2325}\u{2318}["
 } else {
@@ -174,6 +180,49 @@ fn two_commands_on_one_key_name_each_other() {
     assert_eq!(keymap.sharing(Keys::Columns, System::Windows), [Keys::GoTo]);
     assert_eq!(keymap.sharing(Keys::GoTo, System::Windows), [Keys::Columns]);
     assert_eq!(keymap.sharing(Keys::GoTo, System::Mac), []);
+}
+
+#[test]
+fn a_list_key_shares_its_key_only_with_the_other_list_key() {
+    let mut keymap = Keymap::default();
+    assert_eq!(keymap.sharing(Keys::ListPrevious, System::Windows), []);
+    assert_eq!(keymap.sharing(Keys::GoTo, System::Windows), []);
+    keymap.set(
+        Keys::ListNext,
+        Some(Choice::Changed(combination("ctrl-p"))),
+        System::Windows,
+    );
+    assert_eq!(
+        keymap.sharing(Keys::ListNext, System::Windows),
+        [Keys::ListPrevious]
+    );
+}
+
+#[gpui::test]
+fn a_key_recorded_for_the_next_row_moves_the_palette_highlight(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    type_into(window, "Field Search settings", "next row");
+    assert!(is_drawn(window, NEXT_ROW_AT_FIRST));
+    click(window, "Record Highlight the next row in a list");
+    window.simulate_keystrokes("f2");
+    window.run_until_parked();
+    assert!(is_drawn(window, NEXT_ROW_CHANGED));
+    for (pressed, expected) in [("ctrl-n", Place::History), ("f2", Place::Devices)] {
+        window.simulate_keystrokes(PALETTE_KEYS);
+        window.run_until_parked();
+        window.simulate_input("open");
+        window.run_until_parked();
+        window.simulate_keystrokes(pressed);
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
+        assert_eq!(
+            shell.read_with(window, |view, _| view.place().clone()),
+            expected,
+            "{pressed}"
+        );
+    }
 }
 
 #[test]

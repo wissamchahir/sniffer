@@ -395,6 +395,8 @@ The sidebar's edge hides while the window is under 1008 pixels wide, so a drag c
 `Keys` in `crates/window/src/keymap.rs` gives every command that can have a key the default keys this table lists, in the same order.
 A command with empty key cells has no default key, and Settings > Shortcuts can give it one.
 A test in `crates/window/src/keymap/tests.rs` fails when a row here and `Keys` differ.
+The two list keys act only in the palette, menus and pickers, so they share a key only with each other.
+Up, Down, Tab and Shift+Tab move the highlight there too, whatever the list keys are set to.
 
 | Command | Mac | Windows |
 | --- | --- | --- |
@@ -438,6 +440,8 @@ A test in `crates/window/src/keymap/tests.rs` fails when a row here and `Keys` d
 | Check capture setup… |  |  |
 | Copy version info |  |  |
 | Copy debug info |  |  |
+| Highlight the next row in a list | ⌃N, ⌃J | Ctrl+N, Ctrl+J |
+| Highlight the previous row in a list | ⌃P, ⌃K | Ctrl+P, Ctrl+K |
 | Go to page 1 | ⌘1 | Ctrl+1 |
 | Go to page 2 | ⌘2 | Ctrl+2 |
 | Go to page 3 | ⌘3 | Ctrl+3 |
