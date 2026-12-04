@@ -85,6 +85,28 @@ pub(super) fn interfaces() -> Vec<Interface> {
         .collect()
 }
 
+#[must_use]
+pub fn packet_counts() -> Vec<(AdapterId, u64)> {
+    let mut interfaces = Table::<MIB_IF_TABLE2>(ptr::null_mut());
+    if !succeeded(unsafe { GetIfTable2(&raw mut interfaces.0) }) {
+        return Vec::new();
+    }
+    interface_rows(&interfaces)
+        .iter()
+        .map(|row| {
+            let packets = [
+                row.InUcastPkts,
+                row.InNUcastPkts,
+                row.OutUcastPkts,
+                row.OutNUcastPkts,
+            ]
+            .into_iter()
+            .fold(0, u64::saturating_add);
+            (AdapterId::of(&braced(row.InterfaceGuid)), packets)
+        })
+        .collect()
+}
+
 fn succeeded(status: NTSTATUS) -> bool {
     status.0 == NO_ERROR
 }

@@ -12,7 +12,7 @@ pub use model::{
 };
 pub use origin::{Origin, Sharing};
 #[cfg(windows)]
-pub use windows::internet_address;
+pub use windows::{internet_address, packet_counts};
 
 #[cfg(test)]
 mod tests;
