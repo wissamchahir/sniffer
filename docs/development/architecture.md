@@ -244,7 +244,7 @@ Otherwise it selects the peer on the first session page that holds it, or on All
 Go to…, on Command or Ctrl with K and in the palette, shows the palette as `Scope::GoTo`: the pages and lists in sidebar order, then every peer, with "Search peers, lists and pages" in the field.
 The same key closes it, and from the palette it's a step that Escape leaves.
 Go to page 1 to Go to page 9, on Command or Ctrl with 1 to 9, open the page at that place in the sidebar, counted from Everyone through the lists to History, Devices and Settings by `Place::in_order`.
-The arrows, Tab, Shift and Tab, Ctrl and N or P, and Ctrl and J or K move the choice.
+The arrows, Tab, Shift and Tab, List Next and List Previous move the choice.
 Alt with an arrow moves a page, and Command or Ctrl with an arrow goes to the first or last command.
 Zoom table, on Command and Shift and Return or Ctrl+Shift+Enter, hides the charts and the details so the table fills the window, and the same key brings them back.
 Move details and Show or Hide charts end the zoom, and the zoom isn't saved.
@@ -291,7 +291,9 @@ While first run shows, the focus stays inside first run's page and wraps at its 
 While an import's preview shows, the focus stays inside the preview the same way, even over first run.
 In a list of choices, the arrows move the focus to the next or the previous choice and stop at the ends, through `parts::choice`.
 The lists are a setting's segments, themes and accents, the Settings categories, the Devices page's Watch buttons and first run's steps.
-The keyboard focus draws one mark, a border in the text color from `Tokens::focus_ring`.
+A control with a border draws the keyboard focus as a border in the text color from `Tokens::focus_ring`.
+An entry in a menu, the picker, Filter, Columns or the details draws it as the `selected` fill instead.
+So do a button from `parts::frame` and every title bar button but the main one.
 A control without a border of its own keeps a clear one at rest through `parts::ringed`, so the mark moves nothing.
 A chosen segment, category, sidebar row or switch keeps its fill, and a chosen theme, accent or device keeps its accent border, so the focus mark never looks like a choice.
 Return or Space acts on the focused control, as GPUI clicks a focused element, and first run's Return and Space go on to the next page only when no control has the focus.
@@ -320,7 +322,7 @@ The strip is a `WindowControlArea::Drag`, and it also calls `start_window_move` 
 Show on hover floats the title bar over the top of the window while the pointer is on the strip or the bar, and Hidden floats it in only for Reveal title bar, ⌥⌘T on the Mac and Ctrl+Shift+T on Windows.
 Windows reads Ctrl+Alt as AltGr on some keyboards, so the Windows key leaves out Ctrl+Alt.
 While the title bar is away on the Mac, `set_native_titlebar_visibility` hides the window buttons too.
-Interface also holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the table's scroll thumb from 5 to 10 pixels.
+Interface also holds Stronger rules, which draws every rule in the `strong` token through `Tokens::stronger`, and Wider scrollbars, which doubles the scroll thumb of the table and the sidebar from 5 to 10 pixels.
 Interface holds Sidebar position, which puts the sidebar on the left or the right with its edge facing the table, and Sidebar text size, which sets the sidebar's text to 13, 14 or 15 points and scales its rows and gaps to match, rounded to whole pixels.
 Sidebar text size starts at System, which follows the text size in Settings > Accessibility > Text size through `effects::TextScaleWatch`.
 System scales the 13-point default by Windows' factor, as Microsoft Learn's Text scaling page asks custom frameworks to, and draws the nearest of 13, 14 and 15.
@@ -410,7 +412,7 @@ The widths are Microsoft's breakpoints from [Screen sizes and breakpoints](https
 - The sidebar shows every row as its icon while the window is under 1008 pixels, as NavigationView's pane does.
 - The charts hide, as Zoom table hides them, while the window is in the Small class of 640 pixels or less.
 
-A part below the table shows only while the rest of the window keeps the 500-pixel minimum height, and the charts give way before the details pane.
+The charts show below the table only while the rest of the window keeps the 500-pixel minimum height, and they give way before the details pane.
 A details pane below the table moves beside it while it fits only there, and a pane that fits neither way shows below the table.
 Each part comes back as the window grows.
 The window draws these parts from the saved choices without saving anything, so the details placement, the sidebar width and the charts choice stay as you set them.
