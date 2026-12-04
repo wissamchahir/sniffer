@@ -1,3 +1,4 @@
+use crate::hover::Measure;
 use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
@@ -5,8 +6,9 @@ use crate::sidebar::Place;
 use crate::tests::{
     click, drag_edge, engine_keeping, hover, is_drawn, listed, open_on, refresh, right_click, save,
 };
+use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    Entity, FontWeight, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext, point, px,
 };
 use sniffer_engine::effects::TextScale;
@@ -282,6 +284,46 @@ fn double_click(window: &mut VisualTestContext, text: &'static str) {
         });
     }
     window.run_until_parked();
+}
+
+#[gpui::test]
+fn a_name_cut_by_a_pixel_at_the_largest_sidebar_text_shows_in_full_in_a_tooltip(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Interface");
+    click(window, "Sidebar text size 15");
+    leave_settings(window);
+    let room = width_of(window, "Name Joined");
+    let tokens = Tokens::of(Appearance::Light, Accent::default());
+    let measure = Measure::of(tokens.sans, FontWeight::NORMAL, 15.0, 0.0);
+    let mut shorter = "Friends from the".to_owned();
+    let mut longer = shorter.clone();
+    while window.update(|drawn, _| measure.width(&longer, drawn)) <= room {
+        shorter.clone_from(&longer);
+        longer.push('i');
+    }
+    let fitting: &'static str = shorter.leak();
+    let name: &'static str = longer.leak();
+    save(
+        &shell,
+        window,
+        [fitting, name]
+            .map(|list| Edit::MakeList(ListName::parse(list).expect("a list name")))
+            .to_vec(),
+    );
+    rest_on(window, fitting);
+    assert!(
+        !is_drawn(window, format!("Tooltip {fitting}").leak()),
+        "{fitting} fits"
+    );
+    rest_on(window, name);
+    assert!(
+        is_drawn(window, format!("Tooltip {name}").leak()),
+        "{name} is cut"
+    );
 }
 
 #[gpui::test]

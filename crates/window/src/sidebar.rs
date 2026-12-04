@@ -574,6 +574,7 @@ fn item(
         .map(|people| (people.to_string(), format!("{name} {people}")))
         .filter(|_| !is_icons);
     let is_cut = is_icons || {
+        let gap = size.sized(tokens::GAP);
         let count_room = counted.as_ref().map_or(0.0, |(text, _)| {
             Measure::of(
                 tokens.mono,
@@ -582,22 +583,19 @@ fn item(
                 0.0,
             )
             .width(text, window)
-                + tokens::GAP
+                + gap
         });
-        let muted_room = if held.is_muted {
-            icon_side + tokens::GAP
-        } else {
-            0.0
-        };
+        let muted_room = if held.is_muted { icon_side + gap } else { 0.0 };
         let unseen_room = if held.is_unseen {
-            tokens::UNSEEN_MARK + tokens::GAP
+            tokens::UNSEEN_MARK + gap
         } else {
             0.0
         };
         let room = shown.width.pixels(size)
-            - 4.0 * tokens::GAP
+            - 4.0 * gap
+            - 2.0 * tokens::RULE_WIDTH
             - icon_side
-            - tokens::GAP
+            - gap
             - count_room
             - muted_room
             - unseen_room;
@@ -610,6 +608,7 @@ fn item(
         .is_cut(&name, window)
     };
     let refusal = renamed.and_then(|renaming| renaming.refusal.clone());
+    let name_selector = format!("Name {name}");
     let is_renamed = renamed.is_some();
     let row = parts::ringed(
         div()
@@ -650,7 +649,14 @@ fn item(
                         .appearance(false),
                 ),
         ),
-        None => named.child(div().flex_1().min_w_0().truncate().child(name.clone())),
+        None => named.child(
+            div()
+                .debug_selector(|| name_selector)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(name.clone()),
+        ),
     })
     .when(held.is_muted && !is_icons, |item| {
         let muted_selector = format!("Muted {name}");
