@@ -1,10 +1,10 @@
 use crate::tests::{
-    capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, label, listed,
-    refresh, save,
+    activate, capturing, click, engine, engine_keeping, hearing, is_drawn, is_painted, label,
+    listed, refresh, save,
 };
 use gpui::{
-    Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext, point, px, size,
+    Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point, px, size,
 };
 use sniffer_engine::hiding::Target;
 use sniffer_engine::location::AsNumber;
@@ -699,17 +699,6 @@ fn the_column_chooser_scrolls_under_its_buttons(app: &mut TestAppContext) {
     assert!(is_inside_popup(window, "Column Note Off"));
 }
 
-fn activate(window: &mut VisualTestContext, key: &'static str) {
-    let keystroke = Keystroke::parse(key).expect("a key GPUI reads");
-    window.simulate_event(KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(KeyUpEvent { keystroke });
-    window.run_until_parked();
-}
-
 fn press(window: &mut VisualTestContext, keys: &str) {
     window.simulate_keystrokes(keys);
     window.run_until_parked();
@@ -735,7 +724,7 @@ fn typed_letters_jump_through_the_entries_that_start_with_them(app: &mut TestApp
 }
 
 #[gpui::test]
-fn the_arrows_and_the_list_keys_move_through_a_menu(app: &mut TestAppContext) {
+fn the_arrows_tab_and_the_list_keys_move_through_a_menu(app: &mut TestAppContext) {
     let (_, window) = capturing(app, engine(hearing(&[RESOLVER])), 1);
     right_click(window, ROW);
     for (keys, highlighted) in [
@@ -743,6 +732,8 @@ fn the_arrows_and_the_list_keys_move_through_a_menu(app: &mut TestAppContext) {
         ("down", "Highlighted Copy row"),
         ("ctrl-n", "Highlighted Label"),
         ("ctrl-p", "Highlighted Copy row"),
+        ("tab", "Highlighted Label"),
+        ("shift-tab", "Highlighted Copy row"),
         ("up", "Highlighted Copy address"),
         ("end", "Highlighted Hide this network"),
         ("home", "Highlighted Copy address"),

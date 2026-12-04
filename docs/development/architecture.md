@@ -279,7 +279,10 @@ Each right-click menu is a `menu::Listing` that `Shell::listing` builds from the
 Every entry with a shortcut shows it, as the palette writes it, and pressing that shortcut while the menu is open picks the entry.
 In a sidebar row's menu, the entry that shows the row also takes that row's Go to page shortcut.
 A menu, the picker, Filter or Columns that is taller than the window scrolls its rows, while the field or the buttons above them stay, and the arrows keep the highlighted row of the picker and Filter in view.
-In a menu or in Columns, the arrows, Home, End, Page Up, Page Down, List Next and List Previous move the keyboard focus through the entries, and Return or Space picks the focused one.
+In a menu or in Columns, the arrows, Tab, Shift and Tab, Home, End, Page Up, Page Down, List Next and List Previous move the keyboard focus through the entries, and Return or Space picks the focused one.
+Outside a text field and with no layer open, Tab and Shift and Tab move the keyboard focus through the window's controls in drawing order, through `Window::focus_next` and `Window::focus_prev`.
+While first run shows, the focus stays inside first run's page and wraps at its ends.
+Return or Space acts on the focused control, as GPUI clicks a focused element, and first run's Return and Space go on to the next page only when no control has the focus.
 A typed letter or digit moves the focus to the next entry whose name starts with it and wraps at the end, as the [Menu and Menubar Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/) of the ARIA Authoring Practices Guide describes.
 Opening a menu takes the keyboard from a text field, and closing it gives the keyboard back to the field or the table that had it.
 If that field is no longer drawn, the keyboard goes to the table.

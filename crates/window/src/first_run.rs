@@ -7,8 +7,8 @@ use crate::shell::Shell;
 use crate::tokens::{self, Tokens};
 use crate::wording;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, MouseButton, Role, SharedString,
-    Stateful, deferred, div, prelude::*, px,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
+    SharedString, Stateful, deferred, div, prelude::*, px,
 };
 use sniffer_engine::adapter::{Absence, Origin};
 use sniffer_engine::capturing::{Snapshot, Source};
@@ -76,6 +76,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) imported: Option<SharedString>,
     pub(crate) body: Option<AnyElement>,
     pub(crate) icon_side: f32,
+    pub(crate) scope: &'shell FocusHandle,
 }
 
 pub(crate) fn checklist(capture: &Snapshot) -> Vec<Line> {
@@ -144,6 +145,7 @@ pub(crate) fn layer(shown: Shown<'_>, tokens: Tokens, context: &Context<'_, Shel
     };
     let page = div()
         .id("first-run")
+        .track_focus(shown.scope)
         .flex()
         .flex_col()
         .w_full()

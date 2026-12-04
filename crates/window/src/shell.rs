@@ -161,6 +161,7 @@ pub(crate) struct Shell {
     sort: Option<Sort>,
     pins: Pins,
     focus: FocusHandle,
+    first_run_scope: FocusHandle,
     recorder: FocusHandle,
     fields: Fields,
     overlay: Option<Overlay>,
@@ -461,6 +462,7 @@ impl Shell {
                 ..Pins::default()
             },
             focus: context.focus_handle(),
+            first_run_scope: context.focus_handle(),
             recorder: context.focus_handle(),
             fields,
             overlay: None,
@@ -1654,8 +1656,11 @@ impl Shell {
         let can_step = !is_typing && self.overlay.is_none() && self.import.is_none();
         let is_bare = !keystroke.modifiers.modified();
         if self.first_run.is_some() && self.overlay.is_none() && self.import.is_none() {
+            let is_on_control = window
+                .focused(context)
+                .is_some_and(|focused| focused != self.focus && focused != self.first_run_scope);
             match key {
-                "enter" | "space" if is_bare => self.next_step(window, context),
+                "enter" | "space" if is_bare && !is_on_control => self.next_step(window, context),
                 "escape" if is_bare => self.close_first_run(window, context),
                 _ => return,
             }
@@ -1778,6 +1783,28 @@ impl Shell {
             window.focus(&self.focus, context);
         }
         true
+    }
+
+    fn move_focus(&mut self, step: Step, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.overlay.is_some() {
+            self.move_highlight(step, window, context);
+            return;
+        }
+        let scope = self.first_run.map(|_| &self.first_run_scope);
+        let mut passed = Vec::new();
+        loop {
+            if step == Step::Previous {
+                window.focus_prev(context);
+            } else {
+                window.focus_next(context);
+            }
+            let focused = window.focused(context);
+            let is_inside = scope.is_none_or(|inside| inside.contains_focused(window, context));
+            if is_inside || passed.contains(&focused) {
+                return;
+            }
+            passed.push(focused);
+        }
     }
 
     fn move_highlight(&mut self, step: Step, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -4786,6 +4813,7 @@ impl Render for Shell {
                         .map(|told| told.text.clone()),
                     body,
                     icon_side,
+                    scope: &self.first_run_scope,
                 },
                 tokens,
                 context,
@@ -4917,6 +4945,16 @@ impl Render for Shell {
             .key_context(context_of_window.as_str())
             .track_focus(&self.focus)
             .capture_key_down(context.listener(Self::capture_key))
+            .on_action(context.listener(
+                |shell, _: &palette::FocusNext, step_window, shell_context| {
+                    shell.move_focus(Step::Next, step_window, shell_context);
+                },
+            ))
+            .on_action(context.listener(
+                |shell, _: &palette::FocusPrevious, step_window, shell_context| {
+                    shell.move_focus(Step::Previous, step_window, shell_context);
+                },
+            ))
             .on_action(context.listener(
                 |shell, _: &palette::ListNext, step_window, shell_context| {
                     shell.move_highlight(Step::Next, step_window, shell_context);

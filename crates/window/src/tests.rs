@@ -1,8 +1,8 @@
 use crate::engine::Engine;
 use crate::shell::Shell;
 use gpui::{
-    AppContext as _, Background, Entity, Hsla, Modifiers, MouseButton, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, Background, Entity, Hsla, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
 use gpui_component::Root;
 use sniffer_engine::capture::Observation;
@@ -185,6 +185,17 @@ pub(crate) fn search(window: &mut VisualTestContext, text: &str) {
     window.simulate_keystrokes("end");
     window.simulate_keystrokes(&["backspace"; 16].join(" "));
     window.simulate_input(text);
+    window.run_until_parked();
+}
+
+pub(crate) fn activate(window: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key GPUI reads");
+    window.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(KeyUpEvent { keystroke });
     window.run_until_parked();
 }
 

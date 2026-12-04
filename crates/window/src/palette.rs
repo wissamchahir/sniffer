@@ -29,7 +29,8 @@ use std::net::IpAddr;
 use strum::VariantArray as _;
 
 pub(crate) use action::{
-    ListFirst, ListLast, ListNext, ListPageDown, ListPageUp, ListPrevious, Press, Quit,
+    FocusNext, FocusPrevious, ListFirst, ListLast, ListNext, ListPageDown, ListPageUp,
+    ListPrevious, Press, Quit,
 };
 pub(crate) use question::{
     Choice, Item, One, Palette, Picked, Prompt, Row, Several, Shortcut, Shown, Text, matches,
@@ -45,6 +46,7 @@ const ITEM_ROW_HEIGHT: f32 = 44.0;
 const CONTEXT: &str = "palette";
 const FIELD_CONTEXT: &str = "palette > Input";
 const PICKER_FIELD_CONTEXT: &str = "picker > Input";
+const MOVING_CONTEXT: &str = "window && !recording";
 const ROWS_SHOWN: u16 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +137,14 @@ impl Step {
             Self::First => Box::new(ListFirst),
             Self::Last => Box::new(ListLast),
         }
+    }
+
+    pub(crate) fn focus_bindings() -> [KeyBinding; 2] {
+        let context = Some(MOVING_CONTEXT);
+        [
+            KeyBinding::new("tab", FocusNext, context),
+            KeyBinding::new("shift-tab", FocusPrevious, context),
+        ]
     }
 
     fn binding(self, keys: &'static str, field: &'static str) -> KeyBinding {

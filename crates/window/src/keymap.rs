@@ -626,6 +626,7 @@ pub(crate) fn bind(app: &mut App, keymap: Keymap) {
     }
     app.bind_keys(Step::bindings());
     app.bind_keys(ours);
+    app.bind_keys(Step::focus_bindings());
     app.set_global(Bound {
         keymap,
         written: shown,

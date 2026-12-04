@@ -2,7 +2,9 @@ use crate::engine::Engine;
 use crate::keymap::Keys;
 use crate::palette::System;
 use crate::shell::Shell;
-use crate::tests::{click, engine_keeping, is_drawn, open_first, open_on, past_first_run};
+use crate::tests::{
+    activate, click, engine_keeping, is_drawn, open_first, open_on, past_first_run,
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::devices::{DeviceChoice, NeighbourRow, NeighbourState};
@@ -102,6 +104,22 @@ fn every_page_can_be_skipped_and_its_steps_go_back_and_forth(app: &mut TestAppCo
     key(again, "escape");
     assert!(!is_drawn(again, "Current step Capture"));
     assert_eq!(saved_first_run(&other, again).as_deref(), Some("seen"));
+}
+
+#[gpui::test]
+fn tab_moves_through_first_run_alone_and_return_or_space_acts_on_the_focused_control(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_first(app, engine_keeping(&scratch, TestCapture::opened()));
+    key(window, "tab tab tab");
+    activate(window, "enter");
+    assert!(is_drawn(window, "Current step Console"));
+    key(window, "shift-tab shift-tab shift-tab shift-tab shift-tab");
+    activate(window, "space");
+    assert!(!is_drawn(window, "Current step Console"));
+    assert!(!is_drawn(window, "Current step Appearance"));
+    assert_eq!(saved_first_run(&shell, window).as_deref(), Some("seen"));
 }
 
 #[gpui::test]
