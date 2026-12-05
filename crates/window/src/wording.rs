@@ -29,6 +29,7 @@ use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
 use sniffer_engine::devices::{DeviceChoice, NeighbourProblem};
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::formats::{Clock, DateStyle, Formats, Numbers};
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
@@ -48,13 +49,16 @@ use sniffer_engine::watch::View;
 use std::env::consts;
 use std::io;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 mod tests;
 
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3_600;
+const SAMPLE_DAY_SECONDS: u64 = 1_795_824_000;
+const SAMPLE_WHOLE: u64 = 1_234_567;
+const SAMPLE_TENTHS: u64 = 8;
 
 pub(crate) const NAME: &str = "Sniffer";
 pub(crate) const SESSION: &str = "Session";
@@ -148,6 +152,26 @@ pub(crate) const FILTER_COLORWAYS: &str = "Filter colorways";
 pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";
 pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
+pub(crate) const CLOCK: &str = "Clock";
+pub(crate) const CLOCK_DOES: &str =
+    "Sets the clock that times use, or follows Windows\u{2019} Region settings with Windows.";
+pub(crate) const DATES: &str = "Dates";
+pub(crate) const DATES_DOES: &str = "Sets how dates look, as a style or a Windows date pattern.";
+pub(crate) const FILTER_DATES: &str = "Filter date styles";
+pub(crate) const CUSTOM_DATES: &str = "Custom pattern";
+pub(crate) const CUSTOM_DATES_DOES: &str = "A Windows date pattern you type";
+pub(crate) const DATE_PATTERN: &str = "Date pattern";
+pub(crate) const DATE_PATTERN_EXAMPLE: &str = "dddd d MMMM yyyy";
+pub(crate) const USE_PATTERN: &str = "Use pattern";
+pub(crate) const NOT_A_DATE_PATTERN: &str =
+    "A date pattern needs a day, a month or a year, holds no time and has at most 79 characters.";
+pub(crate) const NUMBERS: &str = "Numbers";
+pub(crate) const NUMBERS_DOES: &str =
+    "Sets the thousands and decimal separators in counts and sizes.";
+pub(crate) const FILTER_NUMBERS: &str = "Filter number styles";
+pub(crate) const USE_UTC: &str = "Use UTC";
+pub(crate) const USE_UTC_DOES: &str =
+    "Shows dates and times in UTC instead of the PC\u{2019}s time zone.";
 pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open and its groups fold, and Off also stops notices from sliding in.";
@@ -1204,6 +1228,25 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
+        Key::Clock => &["time", "12-hour", "24-hour", "am", "pm", "region", "format"],
+        Key::Dates => &[
+            "date format",
+            "day",
+            "month",
+            "year",
+            "pattern",
+            "region",
+            "locale",
+        ],
+        Key::Numbers => &[
+            "thousands",
+            "decimal",
+            "separator",
+            "comma",
+            "point",
+            "region",
+        ],
+        Key::DateZone => &["utc", "local time", "time zone", "gmt", "offset"],
         Key::Font(FontRole::Interface) => &[
             "typeface",
             "family",
@@ -1432,6 +1475,50 @@ pub(crate) fn font_does(role: FontRole) -> &'static str {
 
 pub(crate) fn font_missing(family: &str, shipped: &str) -> String {
     format!("Uses {shipped} until {family} is installed.")
+}
+
+pub(crate) const fn clock(clock: Clock) -> &'static str {
+    match clock {
+        Clock::Windows => "Windows",
+        Clock::TwelveHour => "12-hour",
+        Clock::TwentyFourHour => "24-hour",
+    }
+}
+
+pub(crate) const fn date_style(style: DateStyle) -> &'static str {
+    match style {
+        DateStyle::WindowsShort => "Windows short date",
+        DateStyle::WindowsLong => "Windows long date",
+        DateStyle::YearMonthDay => "Year, month and day",
+        DateStyle::DayMonthYear => "Day, month and year",
+        DateStyle::MonthDayYear => "Month, day and year",
+        DateStyle::DayMonthName => "Day and month name",
+        DateStyle::MonthNameDay => "Month name and day",
+        DateStyle::Weekday => "Weekday",
+    }
+}
+
+pub(crate) const fn numbers(numbers: Numbers) -> &'static str {
+    match numbers {
+        Numbers::Windows => "Windows",
+        Numbers::CommaPoint => "Comma and point",
+        Numbers::PointComma => "Point and comma",
+        Numbers::SpaceComma => "Space and comma",
+        Numbers::ApostrophePoint => "Apostrophe and point",
+        Numbers::Plain => "No separator",
+    }
+}
+
+pub(crate) fn sample_date(formats: &Formats) -> String {
+    formats.calendar_date(
+        SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(SAMPLE_DAY_SECONDS))
+            .unwrap_or(SystemTime::UNIX_EPOCH),
+    )
+}
+
+pub(crate) fn sample_number(formats: &Formats) -> String {
+    formats.tenths(SAMPLE_WHOLE, SAMPLE_TENTHS)
 }
 
 pub(crate) fn choose_setting(name: &str) -> String {

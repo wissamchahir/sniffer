@@ -324,6 +324,9 @@ Settings replaces the sidebar with Back, a search field and the categories Gener
 Settings opens on General, which holds Adapter and device, Look up peers and Hide addresses.
 Appearance draws each theme and colorway as a small window built from the `Tokens` it would apply, and System draws the light and the dark theme side by side.
 Appearance also chooses the Interface font and the Figures font in a palette list of the fonts GPUI's text system reports plus the two that ship, with the shipped font first and, for figures, monospaced fonts next, found by comparing the advance of i and M.
+Appearance also holds Clock, Dates, Numbers and Use UTC, which save the engine's `formats.clock`, `formats.dates`, `formats.numbers` and `formats.zone` settings, so `sniffer set` and the window change the same values.
+Dates and Numbers open a palette list that writes 28 November 2026 or 1,234,567.8 in each style, and the Custom pattern row asks for a Windows date pattern and refuses one without a date.
+Each frame, the shell compares the engine's `Formats` with the ones it holds and adopts them on the window's thread when they differ, so every count, size and date the window draws follows the next frame.
 Each `Tokens` carries the two family names, so every element that sets a font reads `tokens.sans` or `tokens.mono`.
 A chosen font that isn't installed draws the shipped font, raises a notice when the window opens and stays saved, and the window stores a name as its UTF-8 bytes in hexadecimal because a `WindowWord` holds only lowercase letters, digits and hyphens.
 Interface holds Animation, which slides the sidebar open over gpui-component's `duration_fast` and `easing_enter` for Snappy or `duration_slow` and `easing_move` for Natural.

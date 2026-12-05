@@ -312,8 +312,8 @@ pub(crate) fn remembered(history: &PeerHistory) -> Vec<FactRow> {
         (Fact::PastWeek, wording::sniffs(summary.seen.week)),
         (Fact::PastMonth, wording::sniffs(summary.seen.month)),
         (Fact::PastYear, wording::sniffs(summary.seen.year)),
-        (Fact::FirstSeen, text::date(summary.first_seen)),
-        (Fact::LastSeen, text::date(summary.last_seen)),
+        (Fact::FirstSeen, text::date_time(summary.first_seen)),
+        (Fact::LastSeen, text::date_time(summary.last_seen)),
     ]
     .into_iter()
     .map(|(fact, value)| FactRow {

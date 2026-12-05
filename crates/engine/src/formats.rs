@@ -406,6 +406,8 @@ impl PartialEq for Formats {
     }
 }
 
+impl Eq for Formats {}
+
 impl Formats {
     #[must_use]
     pub fn new(choices: FormatChoices, locale: Arc<dyn Locale>) -> Self {

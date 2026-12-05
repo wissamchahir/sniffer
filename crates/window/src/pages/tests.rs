@@ -152,8 +152,8 @@ fn a_peer_opened_from_history_shows_its_sniffs_over_time(app: &mut TestAppContex
         "Details Past week: 2 sniffs",
         "Details Past month: 2 sniffs",
         "Details Past year: 2 sniffs",
-        "Details First seen: 2026-11-09",
-        "Details Last seen: 2026-11-11",
+        "Details First seen: 2026-11-09 12:00",
+        "Details Last seen: 2026-11-11 12:00",
     ] {
         assert!(is_drawn(window, fact), "{fact} is drawn");
     }
