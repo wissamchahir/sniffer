@@ -90,7 +90,11 @@ Right-clicking one of the first 3 headings opens Pin up to that column unless th
 On a page with the table, the palette offers Pin up to for each of the first 3 columns that isn't where the pinned columns end, and Unpin all while columns are pinned.
 The same menu ends with Zoom table and the three text size commands, each with its shortcut, and pressing one of those shortcuts while the menu is open runs it and closes the menu.
 A column past the third says that 3 is the limit instead.
-The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
+The header's Filter, Columns and Clear are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
+Clear opens a menu, in `crates/window/src/clearing.rs`, with Clear left peers while any peer has left and Clear table while a capture runs with rows, and says there's nothing to clear when neither applies.
+Clear left peers drops each left peer from the window's view until that peer joins again, so a peer that comes back shows, and one that leaves again shows until the next clear.
+The window keeps each cleared address with its number of rejoins, changes nothing in the engine, and forgets them all when a new list starts.
+Clear table starts the capture again on the same adapter, which closes the run and opens a new list as Start does, so the sniff before it stays in history.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
 Type, Received, Sent and Note start hidden, as in the prototype.
 Reset returns every column to that start and to its first order, pins only Address again, clears the sort and keeps the widths.
@@ -107,6 +111,7 @@ The status reads as the prototype's status hint does, such as "Left 3 min ago", 
 Each row waits its own delay, so moving to the next row waits again, and the card draws inside the window, so it never brings a background window to the front.
 An address, label or network name too long for its cell shows in full in a tooltip, and hovering that text shows the tooltip instead of the card.
 The card and these tooltips show the address as the table does, so Hide addresses covers them too.
+While a menu or other layer is open the rows offer no card, so a right-click's menu never sits under a card that was already showing.
 Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
@@ -142,6 +147,9 @@ Hovering it names one second's capture time and its packets in and out, and a le
 While the details sit to the right and the columns don't fit, the table leaves out Seen before and then Last packet, as the prototype does.
 Escape closes the details and keeps the selection, and the details' close button closes them and clears it.
 Return or a click on a selected row opens the details again.
+While a row is selected the table holds its order, in `crates/window/src/held.rs`, so a sort by a changing column such as Received rate doesn't move the selected row away.
+The values keep updating, peers that arrive meanwhile go below the held rows in sorted order, and clicking a heading takes a fresh hold in the new order.
+The table sorts live again once the selection clears.
 Your notes in the details edit the peer's label, note and lists through the `Sniffer`'s notebook intents, and the window waits for each answer off its own thread.
 Under Your notes, the details' History section shows the peer's sniffs in all, in the past day, week, month and year, and the dates it was first and last seen, from `Sniffer::history` read when the details open.
 The periods are the engine's `SeenCounts` windows of 1, 7, 30 and 365 days, and the dates are in UTC.
@@ -448,6 +456,8 @@ Up, Down, Tab and Shift+Tab move the highlight there too, whatever the list keys
 | Hide this address |  |  |
 | Open row menu | ⇧F10 | Shift+F10, Menu |
 | Clear filters |  |  |
+| Clear left peers |  |  |
+| Clear table |  |  |
 | Choose columns |  |  |
 | Show or hide sidebar | ⌘/ | Ctrl+/ |
 | Move details |  |  |

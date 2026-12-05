@@ -8,6 +8,7 @@ use crate::choices::{
     Resize, Rules, Sidebar, SidebarSide, SidebarSize, SidebarWidth, TextSize, Toward, WheelText,
     column_saved, section_saved,
 };
+use crate::clearing::{self, Clear};
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
 use crate::empty::{self, Empty, Next};
@@ -16,6 +17,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::fit::{self, Arrangement};
 use crate::flags::Flag;
+use crate::held::Held;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
@@ -107,6 +109,7 @@ pub(crate) enum Overlay {
     Filter(FilterMenu),
     Columns,
     Heading(Column, Point<Pixels>),
+    Clear,
     Arrange(ListName, Point<Pixels>),
     Place(Place, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
@@ -122,6 +125,7 @@ impl Overlay {
             | Self::Filter(_)
             | Self::Columns
             | Self::Heading(..)
+            | Self::Clear
             | Self::Arrange(..)
             | Self::Place(..)
             | Self::Fact(..) => true,
@@ -163,6 +167,7 @@ pub(crate) struct Shell {
     renaming: Option<sidebar::Renaming>,
     selected: Option<Selection>,
     sort: Option<Sort>,
+    held: Option<Held>,
     pins: Pins,
     focus: FocusHandle,
     first_run_scope: FocusHandle,
@@ -175,6 +180,7 @@ pub(crate) struct Shell {
     filters: Filters,
     filter_area: Area,
     columns_area: Area,
+    clear_area: Area,
     width: f32,
     height: f32,
     history: Option<History>,
@@ -472,6 +478,7 @@ impl Shell {
             renaming: None,
             selected: None,
             sort: kept.sort,
+            held: None,
             pins: Pins {
                 pinned: kept.pinned,
                 ..Pins::default()
@@ -487,6 +494,7 @@ impl Shell {
             filters: kept.filters.clone(),
             filter_area: Area::default(),
             columns_area: Area::default(),
+            clear_area: Area::default(),
             width: f32::from(window.viewport_size().width),
             height: f32::from(window.viewport_size().height),
             history: None,
@@ -599,6 +607,7 @@ impl Shell {
 
     pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
         let controls = self.offered();
+        let clears = self.clears();
         let lists = self.list_places();
         let pins = if self.place.is_session() {
             columns::pins(&self.layout_across(self.width), self.pins.pinned).collect()
@@ -611,6 +620,7 @@ impl Shell {
             controls: &controls,
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
+            clears: &clears,
             sidebar: self.choices.sidebar,
             bar: self.choices.bar,
             details: self.choices.details,
@@ -1188,7 +1198,7 @@ impl Shell {
     ) {
         match self.overlay {
             Some(Overlay::Palette(_)) if !command.asks() => self.close_palette(window, context),
-            Some(Overlay::Heading(..)) => self.overlay = None,
+            Some(Overlay::Heading(..) | Overlay::Clear) => self.overlay = None,
             Some(_) | None => {}
         }
         match command {
@@ -1233,6 +1243,7 @@ impl Shell {
                 self.open_filter(None, window, context);
             }
             Command::ClearFilters => self.clear_filter(None, context),
+            Command::Clear(clear) => self.clear(clear, context),
             Command::Columns => {
                 if !self.place.is_session() {
                     self.place = Place::Everyone;
@@ -1343,6 +1354,12 @@ impl Shell {
             Overlay::Heading(column, position) => {
                 columns::heading_menu((*column, *position), &self.layout(window), self.pins.pinned)
             }
+            Overlay::Clear => clearing::menu(
+                self.clear_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left()),
+                &self.clears(),
+            ),
             Overlay::Picker(_)
             | Overlay::Palette(_)
             | Overlay::Filter(_)
@@ -1495,12 +1512,36 @@ impl Shell {
     }
 
     fn peer_rows_shown(&self, view: &View, query: &Query) -> Vec<usize> {
-        table::rows(
+        let rows = table::rows(
             view,
             (&self.place, self.sort),
             query,
             (self.engine.notebook().ok(), &self.filters),
-        )
+        );
+        match self
+            .held
+            .as_ref()
+            .filter(|held| self.selected.is_some() && held.is_for(&self.place, self.sort))
+        {
+            Some(held) => held.arrange(rows, |index| {
+                view.sightings
+                    .rows
+                    .get(index)
+                    .map(|sighting| sighting.address)
+            }),
+            None => rows,
+        }
+    }
+
+    fn hold_order(&mut self) {
+        self.held = self.engine.view().map(|view| {
+            let order: Vec<IpAddr> = peers::rows(&view.sightings, &self.place, self.sort, view.now)
+                .into_iter()
+                .filter_map(|index| view.sightings.rows.get(index))
+                .map(|sighting| sighting.address)
+                .collect();
+            Held::of(self.place.clone(), self.sort, &order)
+        });
     }
 
     fn selected_text(&self, address: IpAddr, window: &Window, context: &App) -> String {
@@ -2586,6 +2627,9 @@ impl Shell {
 
     pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
         self.sort = Sort::after_click(self.sort, column);
+        if self.selected.is_some() {
+            self.hold_order();
+        }
         context.notify();
     }
 
@@ -2619,6 +2663,14 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         self.save_all(context);
+        let is_held = self.selected.is_some()
+            && self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.is_for(&self.place, self.sort));
+        if !is_held {
+            self.hold_order();
+        }
         let address = selection.focus();
         self.selected = Some(selection);
         self.remembered = match self
@@ -3010,6 +3062,11 @@ impl Shell {
 
     pub(crate) fn open_columns(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.open_popup(Overlay::Columns, window, context);
+        context.notify();
+    }
+
+    pub(crate) fn open_clear(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.open_popup(Overlay::Clear, window, context);
         context.notify();
     }
 
@@ -3953,6 +4010,7 @@ impl Shell {
         if self.place.is_session() {
             let tracked = Rc::clone(&self.filter_area);
             let columns_tracked = Rc::clone(&self.columns_area);
+            let clear_tracked = Rc::clone(&self.clear_area);
             return vec![
                 parts::icon_button(wording::FILTER, Icon::Filter, icon_side, tokens)
                     .tooltip(parts::tooltip(
@@ -3990,6 +4048,21 @@ impl Shell {
                     )
                     .on_click(context.listener(|shell, _, window, shell_context| {
                         shell.open_columns(window, shell_context);
+                    }))
+                    .into_any_element(),
+                parts::icon_button(wording::CLEAR, Icon::Trash, icon_side, tokens)
+                    .tooltip(parts::tooltip(wording::CLEAR, None, tokens))
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| clear_tracked.set(Some(bounds)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(context.listener(|shell, _, window, shell_context| {
+                        shell.open_clear(window, shell_context);
                     }))
                     .into_any_element(),
             ];
@@ -4141,6 +4214,7 @@ impl Shell {
                     index,
                     place: &self.place,
                     is_selected,
+                    has_card: self.overlay.is_none(),
                     addresses: self.choices.addresses,
                     sparkline,
                     lists: lists_of(sighting.address, notebook, self.engine.lists()),
@@ -4160,6 +4234,15 @@ impl Shell {
     pub(crate) fn act(&mut self, control: Control, context: &mut Context<'_, Self>) {
         self.engine.act(control);
         context.notify();
+    }
+
+    pub(crate) fn clear(&mut self, clear: Clear, context: &mut Context<'_, Self>) {
+        self.engine.clear(clear);
+        context.notify();
+    }
+
+    fn clears(&self) -> Vec<Clear> {
+        self.engine.view().map_or_else(Vec::new, clearing::offered)
     }
 
     fn follow_system(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -4900,7 +4983,8 @@ impl Render for Shell {
                 | Overlay::Fact(..)
                 | Overlay::Place(..)
                 | Overlay::Arrange(..)
-                | Overlay::Heading(..) => {
+                | Overlay::Heading(..)
+                | Overlay::Clear => {
                     menu::layer(listing.as_ref()?, room, (tokens, icon_side), context)
                 }
                 Overlay::Hide(hiding, position) => menu::hide_layer(

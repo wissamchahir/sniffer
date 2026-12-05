@@ -1,5 +1,6 @@
 use crate::choices::Resize;
 use crate::choices::{hex, unhex};
+use crate::clearing::Clear;
 use crate::menu;
 use crate::palette::{Command, PageNumber, Press, Quit, Step, System};
 use crate::settings::Category;
@@ -28,7 +29,7 @@ const OURS: &str = "sniffer::";
 pub(crate) const WINDOW_CONTEXT: &str = "window";
 pub(crate) const RECORDING_CONTEXT: &str = RECORDING;
 
-const PLAIN: [Keys; 42] = [
+const PLAIN: [Keys; 44] = [
     Keys::Palette,
     Keys::GoTo,
     Keys::Settings,
@@ -44,6 +45,8 @@ const PLAIN: [Keys; 42] = [
     Keys::Hide,
     Keys::RowMenu,
     Keys::ClearFilters,
+    Keys::ClearLeft,
+    Keys::ClearTable,
     Keys::Columns,
     Keys::Sidebar,
     Keys::Details,
@@ -95,6 +98,8 @@ pub(crate) enum Keys {
     Reveal,
     Page(PageNumber),
     ClearFilters,
+    ClearLeft,
+    ClearTable,
     Columns,
     Source,
     Import,
@@ -152,6 +157,8 @@ impl Keys {
             Self::Forward => "forward",
             Self::Reveal => "reveal",
             Self::ClearFilters => "clear-filters",
+            Self::ClearLeft => "clear-left",
+            Self::ClearTable => "clear-table",
             Self::Columns => "columns",
             Self::Source => "source",
             Self::Import => "import",
@@ -227,6 +234,8 @@ impl Keys {
             (Self::Page(page), System::Windows) => page.keys().1,
             (
                 Self::ClearFilters
+                | Self::ClearLeft
+                | Self::ClearTable
                 | Self::Columns
                 | Self::Source
                 | Self::Import
@@ -291,6 +300,8 @@ impl Keys {
             Self::Reveal => Command::RevealTitleBar,
             Self::Page(page) => Command::GoToPage(page),
             Self::ClearFilters => Command::ClearFilters,
+            Self::ClearLeft => Command::Clear(Clear::Left),
+            Self::ClearTable => Command::Clear(Clear::Table),
             Self::Columns => Command::Columns,
             Self::Source => Command::Source,
             Self::Import => Command::Import,
@@ -345,6 +356,8 @@ impl Keys {
             | Self::Reveal
             | Self::Page(_)
             | Self::ClearFilters
+            | Self::ClearLeft
+            | Self::ClearTable
             | Self::Columns
             | Self::Source
             | Self::Import
