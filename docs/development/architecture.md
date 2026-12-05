@@ -367,6 +367,7 @@ Both save the engine's `privacy.addresses` and `privacy.own-addresses` settings,
 The engine takes them from the window's older `addresses` and `own-addresses` words until the shared settings are saved.
 The terminal covers the same addresses through `text::address`, `text::own_address`, `text::block` and `text::hostname`, which read the formats each command speaks with.
 Its tables, history, peer lines, saved sentences, rules, alerts and lookups cover a peer's address, and `sniffer adapters` and the device lines cover this PC's and the console's addresses.
+The table file that `watch --save` writes covers them through `export::csv_with` and `export::json_with`, as the window's exported tables do.
 JSON output keeps the real addresses, as the window's Copy address does.
 `Choices::own` is `Addresses::Hidden` only while both are on, so a local address reaches `wording::address` the same way a peer's does, and the second choice is kept while Hide addresses is off.
 It covers the hostname in the details too, through `wording::hostname`.

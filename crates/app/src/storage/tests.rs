@@ -2576,6 +2576,19 @@ fn hide_addresses_covers_peers_in_every_line_and_own_addresses_only_with_both_on
         ],
     );
     assert!(again.output.contains(COVERED), "{}", again.output);
+    let table = scratch.path().join("table.csv");
+    let saved = run_on(
+        &scratch,
+        &["watch", "--for", "1", "--save", &table.to_string_lossy()],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert_eq!(saved.code, 0, "{}", saved.errors);
+    let written = fs::read_to_string(&table).expect("the table file");
+    assert!(written.contains(COVERED), "{written}");
+    assert!(!written.contains(OLDER_PEER), "{written}");
     for outcome in [&history, &peer, &again.output] {
         assert!(!outcome.contains(OLDER_PEER), "{outcome}");
     }
