@@ -254,6 +254,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) index: usize,
     pub(crate) place: &'view Place,
     pub(crate) is_selected: bool,
+    pub(crate) has_card: bool,
     pub(crate) addresses: Addresses,
     pub(crate) sparkline: Option<Sparkline>,
     pub(crate) lists: Vec<&'view SavedList>,
@@ -851,7 +852,9 @@ pub(crate) fn row(
             })
             .children(band(layout, across, [left, middle]))
             .on_drag(Dragged::of(peer.carried.clone()), lists::carry(tokens))
-            .hoverable_tooltip(card.shown())
+            .when(peer.has_card, |carded| {
+                carded.hoverable_tooltip(card.shown())
+            })
             .on_click(context.listener(
                 move |shell, event: &ClickEvent, event_window, shell_context| {
                     let click = Click::of(event.modifiers(), shell_context);

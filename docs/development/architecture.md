@@ -111,6 +111,7 @@ The status reads as the prototype's status hint does, such as "Left 3 min ago", 
 Each row waits its own delay, so moving to the next row waits again, and the card draws inside the window, so it never brings a background window to the front.
 An address, label or network name too long for its cell shows in full in a tooltip, and hovering that text shows the tooltip instead of the card.
 The card and these tooltips show the address as the table does, so Hide addresses covers them too.
+While a menu or other layer is open the rows offer no card, so a right-click's menu never sits under a card that was already showing.
 Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
