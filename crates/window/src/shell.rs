@@ -17,6 +17,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::fit::{self, Arrangement};
 use crate::flags::Flag;
+use crate::held::Held;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
@@ -166,6 +167,7 @@ pub(crate) struct Shell {
     renaming: Option<sidebar::Renaming>,
     selected: Option<Selection>,
     sort: Option<Sort>,
+    held: Option<Held>,
     pins: Pins,
     focus: FocusHandle,
     first_run_scope: FocusHandle,
@@ -476,6 +478,7 @@ impl Shell {
             renaming: None,
             selected: None,
             sort: kept.sort,
+            held: None,
             pins: Pins {
                 pinned: kept.pinned,
                 ..Pins::default()
@@ -1509,12 +1512,36 @@ impl Shell {
     }
 
     fn peer_rows_shown(&self, view: &View, query: &Query) -> Vec<usize> {
-        table::rows(
+        let rows = table::rows(
             view,
             (&self.place, self.sort),
             query,
             (self.engine.notebook().ok(), &self.filters),
-        )
+        );
+        match self
+            .held
+            .as_ref()
+            .filter(|held| self.selected.is_some() && held.is_for(&self.place, self.sort))
+        {
+            Some(held) => held.arrange(rows, |index| {
+                view.sightings
+                    .rows
+                    .get(index)
+                    .map(|sighting| sighting.address)
+            }),
+            None => rows,
+        }
+    }
+
+    fn hold_order(&mut self) {
+        self.held = self.engine.view().map(|view| {
+            let order: Vec<IpAddr> = peers::rows(&view.sightings, &self.place, self.sort, view.now)
+                .into_iter()
+                .filter_map(|index| view.sightings.rows.get(index))
+                .map(|sighting| sighting.address)
+                .collect();
+            Held::of(self.place.clone(), self.sort, &order)
+        });
     }
 
     fn selected_text(&self, address: IpAddr, window: &Window, context: &App) -> String {
@@ -2600,6 +2627,9 @@ impl Shell {
 
     pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
         self.sort = Sort::after_click(self.sort, column);
+        if self.selected.is_some() {
+            self.hold_order();
+        }
         context.notify();
     }
 
@@ -2633,6 +2663,14 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         self.save_all(context);
+        let is_held = self.selected.is_some()
+            && self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.is_for(&self.place, self.sort));
+        if !is_held {
+            self.hold_order();
+        }
         let address = selection.focus();
         self.selected = Some(selection);
         self.remembered = match self

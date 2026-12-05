@@ -19,6 +19,7 @@ mod filters;
 mod first_run;
 mod fit;
 mod flags;
+mod held;
 mod hover;
 mod keymap;
 mod lists;
