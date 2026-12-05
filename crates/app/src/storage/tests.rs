@@ -1923,8 +1923,8 @@ fn peer_prints_last_session_beside_all_time() {
         .lines()
         .find(|line| line.starts_with("Time stayed"))
         .expect("a Time stayed line");
-    assert!(stayed.contains("10 seconds"), "{stayed}");
-    assert!(stayed.contains("30 seconds"), "{stayed}");
+    assert!(stayed.contains("  10 s "), "{stayed}");
+    assert!(stayed.ends_with("  30 s"), "{stayed}");
 }
 
 #[test]

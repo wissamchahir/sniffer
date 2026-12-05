@@ -8,7 +8,7 @@ use sniffer_engine::times::Overview;
 
 use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted, packets_text};
 use super::sightings::NEVER;
-use super::{UNKNOWN, date_time, duration, shown, traffic};
+use super::{UNKNOWN, date_time, shown, traffic};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
 pub(crate) const EMPTY_HISTORY: &str = "Your history is empty.";
@@ -125,12 +125,12 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
             or_text(
                 times.last_session.map(|present_times| present_times.stayed),
                 UNKNOWN,
-                duration,
+                text::stay,
             ),
             or_text(
                 times.all_time.map(|present_times| present_times.stayed),
                 UNKNOWN,
-                duration,
+                text::stay,
             ),
         ],
     ]
