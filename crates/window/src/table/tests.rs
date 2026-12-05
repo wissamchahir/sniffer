@@ -836,3 +836,28 @@ fn right_clicking_a_row_puts_the_menu_in_place_of_its_card(app: &mut TestAppCont
     window.run_until_parked();
     assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
 }
+
+#[gpui::test]
+fn a_selected_row_holds_the_order_until_the_selection_ends(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_keeping(app, &scratch);
+    let player = "Address of 203.0.113.10: 203.0.113.10";
+    let unanswered = "Address of 203.0.113.30: 203.0.113.30";
+    save(&shell, window, vec![label(IpAddr::V4(UNANSWERED), "Zed")]);
+    click(window, "heading Label");
+    click(window, "Network of 203.0.113.30: ");
+    assert!(top(window, unanswered) < top(window, player));
+    save(&shell, window, vec![label(IpAddr::V4(PLAYER), "Ana")]);
+    assert!(
+        top(window, unanswered) < top(window, player),
+        "the rows stay where they were while one is selected"
+    );
+    shell.update_in(window, |view, view_window, view_context| {
+        view.close_details(view_window, view_context);
+    });
+    window.run_until_parked();
+    assert!(
+        top(window, player) < top(window, unanswered),
+        "the table sorts again once nothing is selected"
+    );
+}
