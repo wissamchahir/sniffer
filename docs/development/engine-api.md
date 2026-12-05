@@ -174,6 +174,7 @@ It holds at most 79 characters, because `LOCALE_SSHORTDATE` and `LOCALE_SLONGDAT
 `StorageOnly::formats(locale)` gives the same to a command that opens only the storage.
 A source's `as_of` is a calendar day, so `Formats::calendar_date` writes it in the chosen style without moving it to the PC's time zone.
 Without Windows, `formats::FallbackLocale` writes year-month-day dates, a 24-hour clock and commas between thousands, in UTC.
+`text::age` writes how long ago a packet came in its largest whole unit, such as 2 min, and `text::stay` writes how long a peer stayed in its two largest units, such as 3 min 56 s, so the terminal and the window write them the same way.
 
 Each thread keeps its own current `Formats`, and `text::grouped`, `text::size`, `text::date`, `text::local_date` and `text::date_time` write with it.
 A command sets them with `formats::speaking` for as long as it holds the engine or the storage, because the app writes every line on the command's own thread.

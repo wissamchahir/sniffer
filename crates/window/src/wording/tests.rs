@@ -1,6 +1,6 @@
 use super::{
     address, arp_warning, city_and_region, hide_anyway, hostname, import_failure, notice,
-    notice_refused, rule_target, status_hint, unhidden,
+    notice_refused, rule_target, status_hint, times, unhidden,
 };
 use crate::choices::{Addresses, Developer, FontRole};
 use crate::keymap::{Keys, Listed, Source};
@@ -470,4 +470,11 @@ fn writes_the_city_then_its_region_and_either_one_alone() {
     assert_eq!(place(Some("Helsinki"), None).as_deref(), Some("Helsinki"));
     assert_eq!(place(None, Some("Uusimaa")).as_deref(), Some("Uusimaa"));
     assert_eq!(place(None, None), None);
+}
+
+#[test]
+fn counts_the_times_a_peer_was_seen_before_in_grouped_figures() {
+    assert_eq!(times(1), "1 time");
+    assert_eq!(times(4), "4 times");
+    assert_eq!(times(12_500), "12,500 times");
 }

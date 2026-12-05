@@ -1,10 +1,10 @@
 use std::fmt::Write as _;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use std::{fmt, str};
 
 use crate::formats;
 use crate::sizes::Average;
-use crate::time::{utc_of, write_decimals};
+use crate::time::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, utc_of, write_decimals};
 
 pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
 pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
@@ -86,6 +86,45 @@ pub fn local_date(time: SystemTime) -> String {
 #[must_use]
 pub fn date_time(time: SystemTime) -> String {
     formats::with_current(|formats| formats.date_time(time))
+}
+
+#[must_use]
+pub fn age(since: Duration) -> String {
+    let seconds = since.as_secs();
+    if seconds == 0 {
+        return "now".to_owned();
+    }
+    short_units(seconds).next().unwrap_or_default()
+}
+
+#[must_use]
+pub fn stay(stayed: Duration) -> String {
+    let parts: Vec<String> = short_units(stayed.as_secs()).take(2).collect();
+    if parts.is_empty() {
+        "0 s".to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn short_units(seconds: u64) -> impl Iterator<Item = String> {
+    let units = [
+        (SECONDS_PER_DAY, "d"),
+        (SECONDS_PER_HOUR, "h"),
+        (SECONDS_PER_MINUTE, "min"),
+        (1, "s"),
+    ];
+    let mut left = seconds;
+    units
+        .into_iter()
+        .filter_map(move |(unit_seconds, symbol)| {
+            let unit = u64::try_from(unit_seconds).ok()?;
+            let count = left.checked_div(unit)?;
+            left = left.checked_rem(unit)?;
+            Some((count, symbol))
+        })
+        .skip_while(|&(count, _)| count == 0)
+        .map(|(count, symbol)| format!("{} {symbol}", grouped(count)))
 }
 
 #[must_use]
@@ -355,5 +394,24 @@ mod tests {
         assert_eq!(grouped(1_000), "1,000");
         assert_eq!(grouped(123_456), "123,456");
         assert_eq!(grouped(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn writes_an_age_in_its_largest_whole_unit_and_a_stay_in_its_two_largest() {
+        let age_of = |seconds| super::age(Duration::from_secs(seconds));
+        let stay_of = |seconds| super::stay(Duration::from_secs(seconds));
+        assert_eq!(super::age(Duration::from_millis(900)), "now");
+        assert_eq!(age_of(59), "59 s");
+        assert_eq!(age_of(60), "1 min");
+        assert_eq!(age_of(3_599), "59 min");
+        assert_eq!(age_of(7_200), "2 h");
+        assert_eq!(age_of(86_399), "23 h");
+        assert_eq!(age_of(172_800), "2 d");
+        assert_eq!(stay_of(0), "0 s");
+        assert_eq!(stay_of(45), "45 s");
+        assert_eq!(stay_of(236), "3 min 56 s");
+        assert_eq!(stay_of(4_500), "1 h 15 min");
+        assert_eq!(stay_of(3_600), "1 h 0 min");
+        assert_eq!(stay_of(97_200), "1 d 3 h");
     }
 }

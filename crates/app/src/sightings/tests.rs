@@ -339,8 +339,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     assert!(header.contains("Session"), "{header}");
     assert!(
         text.lines()
-            .any(|line| line.contains("Player, joined, 2 rejoins")
-                && line.ends_with("1 minute 30 seconds")),
+            .any(|line| line.contains("Player, joined, 2 rejoins") && line.ends_with("1 min 30 s")),
         "{text}"
     );
     let types = render(&capture(), &sightings, now(), Layout::Types);
@@ -431,14 +430,11 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
 #[test]
 fn writes_the_seconds_since_the_last_packet() {
     let ago = |seconds| since(Some(now()), now() + Duration::from_secs(seconds));
-    assert_eq!(ago(0), "0 seconds ago");
-    assert_eq!(
-        since(Some(now() + Duration::from_secs(2)), now()),
-        "0 seconds ago"
-    );
-    assert_eq!(ago(1), "1 second ago");
-    assert_eq!(ago(95), "1 minute ago");
-    assert_eq!(ago(7_300), "2 hours ago");
+    assert_eq!(ago(0), "now");
+    assert_eq!(since(Some(now() + Duration::from_secs(2)), now()), "now");
+    assert_eq!(ago(1), "1 s");
+    assert_eq!(ago(95), "1 min");
+    assert_eq!(ago(7_300), "2 h");
     assert_eq!(since(None, now()), "Unknown");
 }
 

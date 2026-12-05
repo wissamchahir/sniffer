@@ -278,23 +278,20 @@ pub(crate) fn facts(
         ),
         row(
             Fact::LastPacket,
-            traffic.map(|known| {
-                wording::since_text(now.duration_since(known.last_packet).unwrap_or_default())
-            }),
+            traffic
+                .map(|known| text::age(now.duration_since(known.last_packet).unwrap_or_default())),
             None,
         ),
         row(
             Fact::Stayed,
-            sighting
-                .session
-                .map(|session| wording::minutes_and_seconds(session.stayed)),
+            sighting.session.map(|session| text::stay(session.stayed)),
             None,
         ),
         row(
             Fact::SeenBefore,
             sighting.seen_before.map(|times| match times {
                 0 => wording::NEVER.to_owned(),
-                _ => text::grouped(times),
+                _ => wording::times(times),
             }),
             None,
         ),

@@ -42,9 +42,9 @@ pub(crate) use completion::{
 };
 pub(crate) use general::{
     ABOUT_COMMAND, COMMANDS_HEADING, COPYRIGHT, HELP_COMMAND, INTERRUPTED, JSON_ONLY,
-    LICENSE_ADDRESS, LOADING, UNKNOWN, about, addresses_text, ago, command_help, date_time,
-    duration, given_twice, late, no_value, not_text, not_waitable_seconds, not_whole_seconds, rate,
-    shown, source, stop_error, stopped_text, too_long, traffic, unable_to_start, unknown_command,
+    LICENSE_ADDRESS, LOADING, UNKNOWN, about, addresses_text, command_help, date_time, duration,
+    given_twice, late, no_value, not_text, not_waitable_seconds, not_whole_seconds, rate, shown,
+    source, stop_error, stopped_text, too_long, traffic, unable_to_start, unknown_command,
     unknown_option, unwritable, why, with_usage,
 };
 pub(crate) use history::{

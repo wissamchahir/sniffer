@@ -15,6 +15,7 @@ use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::source::Source;
+use sniffer_engine::text;
 
 use crate::display;
 use crate::table;
@@ -600,10 +601,9 @@ fn stayed(sighting: &Sighting, is_measured: bool) -> String {
     if !is_measured {
         return UNKNOWN.to_owned();
     }
-    sighting.session.map_or_else(
-        || UNKNOWN.to_owned(),
-        |session| wording::duration(session.stayed),
-    )
+    sighting
+        .session
+        .map_or_else(|| UNKNOWN.to_owned(), |session| text::stay(session.stayed))
 }
 
 fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
@@ -650,7 +650,7 @@ fn hops_column(sighting: &Sighting) -> String {
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
-        |present_last_packet| wording::ago(now, present_last_packet),
+        |present_last_packet| wording::short_ago(now, present_last_packet),
     )
 }
 

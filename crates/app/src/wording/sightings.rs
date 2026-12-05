@@ -6,6 +6,7 @@ use sniffer_engine::hops::HopTrail;
 use sniffer_engine::rates::Factors;
 use sniffer_engine::session::State;
 use sniffer_engine::source::Sourced;
+use sniffer_engine::text;
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::command::{COLUMNS_FLAG, SAVE_FLAG};
@@ -67,8 +68,6 @@ pub(crate) const LEFT_MARK: &str = "left";
 pub(crate) const COLUMN_SETS: [&str; 2] = ["players", "all"];
 const HIDDEN: &str = "hidden";
 const ELLIPSIS: char = '\u{2026}';
-const SHORT_UNITS: [(u64, &str); 4] = [(24 * 60 * 60, "d"), (60 * 60, "h"), (60, "min"), (1, "s")];
-
 pub(crate) struct PacketCounts {
     pub(crate) received: u32,
     pub(crate) sent: u32,
@@ -87,13 +86,7 @@ pub(crate) fn packets_both_ways(counts: &PacketCounts) -> String {
 }
 
 pub(crate) fn short_ago(now: SystemTime, then: SystemTime) -> String {
-    let seconds = elapsed(now, then).as_secs();
-    let (size, symbol) = SHORT_UNITS
-        .iter()
-        .find(|(size, _)| seconds >= *size)
-        .copied()
-        .unwrap_or((1, "s"));
-    format!("{} {symbol}", seconds.checked_div(size).unwrap_or(0))
+    text::age(elapsed(now, then))
 }
 
 fn seen_count_or(count: Option<u64>, worded: impl FnOnce(u64) -> String) -> String {
@@ -105,7 +98,7 @@ fn seen_count_or(count: Option<u64>, worded: impl FnOnce(u64) -> String) -> Stri
 }
 
 pub(crate) fn seen_before_count(count: Option<u64>) -> String {
-    seen_count_or(count, |present_count| present_count.to_string())
+    seen_count_or(count, text::grouped)
 }
 
 pub(crate) fn cut(text: &str, width: usize) -> String {
@@ -266,7 +259,7 @@ mod tests {
                 SystemTime::UNIX_EPOCH,
             )
         };
-        assert_eq!(at(0), "0 s");
+        assert_eq!(at(0), "now");
         assert_eq!(at(59), "59 s");
         assert_eq!(at(60), "1 min");
         assert_eq!(at(3_599), "59 min");
@@ -278,7 +271,7 @@ mod tests {
                 SystemTime::UNIX_EPOCH,
                 SystemTime::UNIX_EPOCH + Duration::from_secs(90)
             ),
-            "0 s",
+            "now",
             "a packet stamped after the clock still has an age"
         );
     }

@@ -55,7 +55,6 @@ use std::time::{Duration, SystemTime};
 mod tests;
 
 const SECONDS_PER_MINUTE: u64 = 60;
-const SECONDS_PER_HOUR: u64 = 3_600;
 const SAMPLE_DAY_SECONDS: u64 = 1_795_824_000;
 const SAMPLE_WHOLE: u64 = 1_234_567;
 const SAMPLE_TENTHS: u64 = 8;
@@ -625,6 +624,13 @@ pub(crate) fn hops(trail: HopTrail) -> String {
     }
 }
 
+pub(crate) fn times(count: u64) -> String {
+    match count {
+        1 => "1 time".to_owned(),
+        _ => format!("{} times", text::grouped(count)),
+    }
+}
+
 pub(crate) fn city_and_region(place: &LocatedPlace) -> Option<String> {
     match (&place.city, &place.region) {
         (Some(city), Some(region)) => {
@@ -1014,8 +1020,8 @@ pub(crate) fn cell(value: &Value, addresses: Addresses) -> String {
         Value::Type(ip_type) => self::ip_type(*ip_type).to_owned(),
         Value::Rate(packets) => packets.map_or_else(String::new, text::grouped),
         Value::Bytes(bytes) => bytes.map_or_else(String::new, text::size),
-        Value::Stayed(stayed) => stayed.map_or_else(String::new, minutes_and_seconds),
-        Value::Since(since) => since.map_or_else(String::new, since_text),
+        Value::Stayed(stayed) => stayed.map_or_else(String::new, text::stay),
+        Value::Since(since) => since.map_or_else(String::new, text::age),
         Value::SeenBefore(count) => match count {
             None => String::new(),
             Some(0) => NEVER.to_owned(),
@@ -1050,23 +1056,6 @@ pub(crate) fn minutes_and_seconds(stayed: Duration) -> String {
         seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default(),
         seconds.checked_rem(SECONDS_PER_MINUTE).unwrap_or_default()
     )
-}
-
-pub(crate) fn since_text(since: Duration) -> String {
-    match since.as_secs() {
-        0 => "now".to_owned(),
-        seconds if seconds < SECONDS_PER_MINUTE => format!("{seconds} s"),
-        seconds if seconds < SECONDS_PER_HOUR => {
-            format!(
-                "{} min",
-                seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default()
-            )
-        }
-        seconds => format!(
-            "{} h",
-            seconds.checked_div(SECONDS_PER_HOUR).unwrap_or_default()
-        ),
-    }
 }
 
 pub(crate) fn category(category: Category) -> &'static str {
@@ -1802,7 +1791,7 @@ fn notice_line(alert: &Alert, addresses: Addresses) -> String {
             "{} ({}), away {}",
             address(*peer, addresses),
             list_names(lists),
-            since_text(*away)
+            text::age(*away)
         ),
         Alert::NewDevice {
             hardware,
@@ -2338,8 +2327,8 @@ pub(crate) fn status_hint(status: Status, last_packet: Option<Duration>) -> Stri
 
 pub(crate) fn ago(since: Duration) -> String {
     match since.as_secs() {
-        0 => since_text(since),
-        _ => format!("{} ago", since_text(since)),
+        0 => text::age(since),
+        _ => format!("{} ago", text::age(since)),
     }
 }
 
