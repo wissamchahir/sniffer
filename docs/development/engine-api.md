@@ -165,6 +165,7 @@ The engine reads the names from that file on the first call, and a code the file
 
 `Sniffer::formats()` gives a `formats::Formats`, which writes every date, time, count and size the app and the window show.
 It joins the saved `formats.clock`, `formats.dates`, `formats.numbers` and `formats.zone` settings with the region that `Parts.locale` reads once when the engine starts.
+It also holds `privacy.addresses` and `privacy.own-addresses`, and `formats::Addresses` covers an address, a block or a hostname while one is hidden.
 On Windows, `formats::WindowsLocale` reads the user's Region settings through `GetLocaleInfoEx`: the short and long date patterns, the short time pattern, the month and weekday names, the AM and PM designators, and the decimal separator, the thousands separator and the grouping.
 It converts an instant to the PC's own time zone through `FileTimeToSystemTime` and `SystemTimeToTzSpecificLocalTime`.
 Every style, the Windows ones included, is a Windows date or time pattern, and `formats::Pattern` writes it in Rust, so the tests run on any system.

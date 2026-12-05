@@ -1,11 +1,13 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Clock, DateStyle, DateZone, Dates, FormatChoices, Formats, Grouping, Numbers, Pattern, Region,
-    ScriptedLocale,
+    Addresses, Clock, DateStyle, DateZone, Dates, FormatChoices, Formats, Grouping, Numbers,
+    Pattern, Region, ScriptedLocale,
 };
 use crate::VariantArray as _;
+use crate::block::Subnet;
 use crate::local_time::Weekday;
 use crate::sizes::Average;
 use crate::testing::after_epoch;
@@ -249,4 +251,41 @@ fn reads_each_choice_from_its_word_in_any_case_and_refuses_others() {
     assert_eq!(Clock::parse("13-hour"), None);
     assert_eq!(Numbers::parse("dots"), None);
     assert_eq!(DateZone::parse("gmt"), None);
+}
+
+#[test]
+fn covers_an_address_its_block_and_a_hostname_only_while_hidden() {
+    let v4 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+    let v6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1));
+    let block = Subnet::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0)), 24).expect("a block");
+    assert_eq!(Addresses::Shown.address(v4), "203.0.113.7");
+    assert_eq!(Addresses::Shown.block(block), "203.0.113.0/24");
+    assert_eq!(Addresses::Shown.hostname("dns\ngoogle"), "dns\\ngoogle");
+    assert_eq!(
+        Addresses::Hidden.address(v4),
+        "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}"
+    );
+    assert_eq!(
+        Addresses::Hidden.address(v6),
+        "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}"
+    );
+    assert_eq!(
+        Addresses::Hidden.block(block),
+        "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}/24"
+    );
+    assert_eq!(Addresses::Hidden.hostname("dns.google"), "Hidden");
+    assert_eq!(Addresses::Hidden.other(), Addresses::Shown);
+    assert_eq!(Addresses::parse("HIDDEN"), Some(Addresses::Hidden));
+    assert_eq!(Addresses::parse("covered"), None);
+    let own = |addresses, own_addresses| {
+        FormatChoices {
+            addresses,
+            own_addresses,
+            ..FormatChoices::default()
+        }
+        .own()
+    };
+    assert_eq!(own(Addresses::Hidden, Addresses::Hidden), Addresses::Hidden);
+    assert_eq!(own(Addresses::Hidden, Addresses::Shown), Addresses::Shown);
+    assert_eq!(own(Addresses::Shown, Addresses::Hidden), Addresses::Shown);
 }

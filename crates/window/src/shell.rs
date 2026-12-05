@@ -2145,11 +2145,11 @@ impl Shell {
             }
             Change::Addresses(addresses) => {
                 self.choices.addresses = addresses;
-                addresses.saved()
+                Some(SettingValue::Addresses(addresses.shared()))
             }
             Change::OwnAddresses(own_addresses) => {
                 self.choices.own_addresses = own_addresses;
-                own_addresses.saved()
+                Some(SettingValue::OwnAddresses(own_addresses.shared()))
             }
             Change::Developer(developer) => {
                 self.choices.developer = developer;
@@ -4501,6 +4501,9 @@ impl Shell {
         };
         let saved = sniffer.formats();
         if saved != self.formats {
+            let chosen = saved.choices();
+            self.choices.addresses = choices::Addresses::of(chosen.addresses);
+            self.choices.own_addresses = choices::OwnAddresses::of(chosen.own_addresses);
             formats::adopt(saved.clone());
             self.formats = saved;
         }

@@ -412,6 +412,18 @@ From a test run of `sniffer settings --json` after `sniffer set line.target 9.9.
       "value": "local",
       "default": "local",
       "source": "default"
+    },
+    {
+      "name": "privacy.addresses",
+      "value": "shown",
+      "default": "shown",
+      "source": "default"
+    },
+    {
+      "name": "privacy.own-addresses",
+      "value": "shown",
+      "default": "shown",
+      "source": "default"
     }
   ]
 }

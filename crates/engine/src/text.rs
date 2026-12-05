@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 use std::{fmt, str};
 
+use crate::block::Subnet;
 use crate::formats;
 use crate::local_time::LocalTime;
 use crate::sizes::Average;
@@ -89,6 +91,26 @@ pub fn local_date(time: SystemTime) -> String {
 #[must_use]
 pub fn date_time(time: SystemTime) -> String {
     formats::with_current(|formats| formats.date_time(time))
+}
+
+#[must_use]
+pub fn address(address: IpAddr) -> String {
+    formats::with_current(|formats| formats.choices().addresses.address(address))
+}
+
+#[must_use]
+pub fn own_address(address: IpAddr) -> String {
+    formats::with_current(|formats| formats.choices().own().address(address))
+}
+
+#[must_use]
+pub fn block(block: Subnet) -> String {
+    formats::with_current(|formats| formats.choices().addresses.block(block))
+}
+
+#[must_use]
+pub fn hostname(name: &str) -> String {
+    formats::with_current(|formats| formats.choices().addresses.hostname(name))
 }
 
 #[must_use]

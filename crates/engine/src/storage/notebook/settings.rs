@@ -5,7 +5,7 @@ use crate::VariantArray as _;
 use crate::adapter::Choice;
 use crate::alerts::{AlertKind, AlertSettings, Delivery, Volume, switch_of, switch_word};
 use crate::devices::DeviceChoice;
-use crate::formats::{Clock, DateZone, Dates, FormatChoices, Numbers};
+use crate::formats::{Addresses, Clock, DateZone, Dates, FormatChoices, Numbers};
 use crate::line::DEFAULT_TARGET;
 use crate::mirroring::Mirroring;
 use crate::setting::{PlaceColumn, PlaceColumns, WindowWord};
@@ -26,6 +26,10 @@ const CLOCK: &str = "format-clock";
 const DATES: &str = "format-dates";
 const NUMBERS: &str = "format-numbers";
 const DATE_ZONE: &str = "format-zone";
+const ADDRESSES: &str = "privacy-addresses";
+const OWN_ADDRESSES: &str = "privacy-own-addresses";
+const WINDOW_ADDRESSES: &str = "addresses";
+const WINDOW_OWN_ADDRESSES: &str = "own-addresses";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -85,6 +89,8 @@ pub enum SettingValue {
     Dates(Dates),
     Numbers(Numbers),
     DateZone(DateZone),
+    Addresses(Addresses),
+    OwnAddresses(Addresses),
 }
 
 impl SettingValue {
@@ -106,6 +112,8 @@ impl SettingValue {
             Self::Dates(_) => DATES.to_owned(),
             Self::Numbers(_) => NUMBERS.to_owned(),
             Self::DateZone(_) => DATE_ZONE.to_owned(),
+            Self::Addresses(_) => ADDRESSES.to_owned(),
+            Self::OwnAddresses(_) => OWN_ADDRESSES.to_owned(),
         }
     }
 
@@ -130,6 +138,9 @@ impl SettingValue {
             Self::Dates(dates) => dates.word().to_owned(),
             Self::Numbers(numbers) => numbers.word().to_owned(),
             Self::DateZone(zone) => zone.word().to_owned(),
+            Self::Addresses(addresses) | Self::OwnAddresses(addresses) => {
+                addresses.word().to_owned()
+            }
         }
     }
 
@@ -145,6 +156,8 @@ impl SettingValue {
             DATES => Dates::parse(text).map(Self::Dates),
             NUMBERS => Numbers::parse(text).map(Self::Numbers),
             DATE_ZONE => DateZone::parse(text).map(Self::DateZone),
+            ADDRESSES => Addresses::parse(text).map(Self::Addresses),
+            OWN_ADDRESSES => Addresses::parse(text).map(Self::OwnAddresses),
             _ if name.starts_with(COLUMN_PREFIX) => {
                 let word = name.strip_prefix(COLUMN_PREFIX)?;
                 let column = PlaceColumn::VARIANTS
@@ -184,7 +197,7 @@ impl Settings {
         let window = format!("{WINDOW_PREFIX}%");
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ? OR name LIKE ?",
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ? OR name LIKE ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(DEVICE),
@@ -195,6 +208,8 @@ impl Settings {
                 Value::Text(DATES),
                 Value::Text(NUMBERS),
                 Value::Text(DATE_ZONE),
+                Value::Text(ADDRESSES),
+                Value::Text(OWN_ADDRESSES),
                 Value::Text(&alerts),
                 Value::Text(&columns),
                 Value::Text(&window),
@@ -206,6 +221,13 @@ impl Settings {
             if let Some(value) = SettingValue::stored(name, text) {
                 settings.apply(value);
             }
+        }
+        let is_saved = |wanted: &str| found.rows.iter().any(|(name, _)| name == wanted);
+        if !is_saved(ADDRESSES) {
+            settings.formats.addresses = settings.window_addresses(WINDOW_ADDRESSES);
+        }
+        if !is_saved(OWN_ADDRESSES) {
+            settings.formats.own_addresses = settings.window_addresses(WINDOW_OWN_ADDRESSES);
         }
         Ok((settings, found.skipped))
     }
@@ -238,7 +260,17 @@ impl Settings {
             SettingValue::Dates(dates) => self.formats.dates = dates,
             SettingValue::Numbers(numbers) => self.formats.numbers = numbers,
             SettingValue::DateZone(zone) => self.formats.zone = zone,
+            SettingValue::Addresses(addresses) => self.formats.addresses = addresses,
+            SettingValue::OwnAddresses(addresses) => self.formats.own_addresses = addresses,
         }
+    }
+
+    fn window_addresses(&self, wanted: &str) -> Addresses {
+        self.window
+            .iter()
+            .find(|(name, _)| name.text() == wanted)
+            .and_then(|(_, value)| Addresses::parse(value.text()))
+            .unwrap_or_default()
     }
 
     pub(crate) fn choice(&self) -> &Choice {

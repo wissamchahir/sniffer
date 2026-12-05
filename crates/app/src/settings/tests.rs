@@ -10,18 +10,20 @@ use sniffer_engine::testing::{GOOGLE, Page, ServedPages};
 use crate::command::tests::reference::assert_documented;
 use crate::testing::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
 
-const ALL_DEFAULT: &str = "Setting          Value          Default        Source   Does\n\
-         capture.adapter  automatic      automatic      default  The adapter that devices, status, watch, check and record use\n\
-         capture.device   all            all            default  The device whose packets count, or every device\n\
-         line.target      1.1.1.1        1.1.1.1        default  The address your line pings once a second while a capture runs\n\
-         lookups.enabled  on             on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
-         columns.city     off            off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
-         columns.region   off            off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
-         columns.zone     off            off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
-         formats.clock    windows        windows        default  The clock times use, or the one Windows' Region settings use\n\
-         formats.dates    windows-short  windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
-         formats.numbers  windows        windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
-         formats.zone     local          local          default  Whether dates and times are in your time zone or in UTC\n";
+const ALL_DEFAULT: &str = "Setting                Value          Default        Source   Does\n\
+         capture.adapter        automatic      automatic      default  The adapter that devices, status, watch, check and record use\n\
+         capture.device         all            all            default  The device whose packets count, or every device\n\
+         line.target            1.1.1.1        1.1.1.1        default  The address your line pings once a second while a capture runs\n\
+         lookups.enabled        on             on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city           off            off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region         off            off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone           off            off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
+         formats.clock          windows        windows        default  The clock times use, or the one Windows' Region settings use\n\
+         formats.dates          windows-short  windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
+         formats.numbers        windows        windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
+         formats.zone           local          local          default  Whether dates and times are in your time zone or in UTC\n\
+         privacy.addresses      shown          shown          default  Covers every peer's address and hostname, for streaming or sharing a screenshot\n\
+         privacy.own-addresses  shown          shown          default  Covers this PC's and the console's addresses too, while privacy.addresses is hidden\n";
 
 const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
 
@@ -64,25 +66,27 @@ fn sets_the_line_target_and_lists_it_as_yours() {
     );
     assert_eq!(
         run(&scratch, &["settings"]).output,
-        "Setting          Value          Default        Source   Does\n\
-         capture.adapter  automatic      automatic      default  The adapter that devices, status, watch, check and record use\n\
-         capture.device   all            all            default  The device whose packets count, or every device\n\
-         line.target      9.9.9.9        1.1.1.1        you      The address your line pings once a second while a capture runs\n\
-         lookups.enabled  on             on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
-         columns.city     off            off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
-         columns.region   off            off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
-         columns.zone     off            off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
-         formats.clock    windows        windows        default  The clock times use, or the one Windows' Region settings use\n\
-         formats.dates    windows-short  windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
-         formats.numbers  windows        windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
-         formats.zone     local          local          default  Whether dates and times are in your time zone or in UTC\n"
+        "Setting                Value          Default        Source   Does\n\
+         capture.adapter        automatic      automatic      default  The adapter that devices, status, watch, check and record use\n\
+         capture.device         all            all            default  The device whose packets count, or every device\n\
+         line.target            9.9.9.9        1.1.1.1        you      The address your line pings once a second while a capture runs\n\
+         lookups.enabled        on             on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city           off            off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region         off            off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone           off            off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
+         formats.clock          windows        windows        default  The clock times use, or the one Windows' Region settings use\n\
+         formats.dates          windows-short  windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
+         formats.numbers        windows        windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
+         formats.zone           local          local          default  Whether dates and times are in your time zone or in UTC\n\
+         privacy.addresses      shown          shown          default  Covers every peer's address and hostname, for streaming or sharing a screenshot\n\
+         privacy.own-addresses  shown          shown          default  Covers this PC's and the console's addresses too, while privacy.addresses is hidden\n"
     );
     let listed = run(&scratch, &["settings", "--json"]);
     assert_eq!(
         (listed.code, listed.output.as_str(), listed.errors.as_str()),
         (
             0,
-            "{\"settings\":[{\"name\":\"capture.adapter\",\"value\":\"automatic\",\"default\":\"automatic\",\"source\":\"default\"},{\"name\":\"capture.device\",\"value\":\"all\",\"default\":\"all\",\"source\":\"default\"},{\"name\":\"line.target\",\"value\":\"9.9.9.9\",\"default\":\"1.1.1.1\",\"source\":\"you\"},{\"name\":\"lookups.enabled\",\"value\":\"on\",\"default\":\"on\",\"source\":\"default\"},{\"name\":\"columns.city\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.region\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.zone\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"formats.clock\",\"value\":\"windows\",\"default\":\"windows\",\"source\":\"default\"},{\"name\":\"formats.dates\",\"value\":\"windows-short\",\"default\":\"windows-short\",\"source\":\"default\"},{\"name\":\"formats.numbers\",\"value\":\"windows\",\"default\":\"windows\",\"source\":\"default\"},{\"name\":\"formats.zone\",\"value\":\"local\",\"default\":\"local\",\"source\":\"default\"}]}\n",
+            "{\"settings\":[{\"name\":\"capture.adapter\",\"value\":\"automatic\",\"default\":\"automatic\",\"source\":\"default\"},{\"name\":\"capture.device\",\"value\":\"all\",\"default\":\"all\",\"source\":\"default\"},{\"name\":\"line.target\",\"value\":\"9.9.9.9\",\"default\":\"1.1.1.1\",\"source\":\"you\"},{\"name\":\"lookups.enabled\",\"value\":\"on\",\"default\":\"on\",\"source\":\"default\"},{\"name\":\"columns.city\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.region\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.zone\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"formats.clock\",\"value\":\"windows\",\"default\":\"windows\",\"source\":\"default\"},{\"name\":\"formats.dates\",\"value\":\"windows-short\",\"default\":\"windows-short\",\"source\":\"default\"},{\"name\":\"formats.numbers\",\"value\":\"windows\",\"default\":\"windows\",\"source\":\"default\"},{\"name\":\"formats.zone\",\"value\":\"local\",\"default\":\"local\",\"source\":\"default\"},{\"name\":\"privacy.addresses\",\"value\":\"shown\",\"default\":\"shown\",\"source\":\"default\"},{\"name\":\"privacy.own-addresses\",\"value\":\"shown\",\"default\":\"shown\",\"source\":\"default\"}]}\n",
             ""
         )
     );
@@ -107,18 +111,20 @@ fn says_a_setting_s_value_in_its_own_form() {
     assert_eq!(lookups.output, "lookups.enabled is now off.\n");
     assert_eq!(
         run(&scratch, &["settings"]).output,
-        "Setting          Value              Default        Source   Does\n\
-         capture.adapter  {ABC}              automatic      you      The adapter that devices, status, watch, check and record use\n\
-         capture.device   A4:FC:77:01:02:03  all            you      The device whose packets count, or every device\n\
-         line.target      1.1.1.1            1.1.1.1        default  The address your line pings once a second while a capture runs\n\
-         lookups.enabled  off                on             you      Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
-         columns.city     off                off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
-         columns.region   off                off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
-         columns.zone     off                off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
-         formats.clock    windows            windows        default  The clock times use, or the one Windows' Region settings use\n\
-         formats.dates    windows-short      windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
-         formats.numbers  windows            windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
-         formats.zone     local              local          default  Whether dates and times are in your time zone or in UTC\n"
+        "Setting                Value              Default        Source   Does\n\
+         capture.adapter        {ABC}              automatic      you      The adapter that devices, status, watch, check and record use\n\
+         capture.device         A4:FC:77:01:02:03  all            you      The device whose packets count, or every device\n\
+         line.target            1.1.1.1            1.1.1.1        default  The address your line pings once a second while a capture runs\n\
+         lookups.enabled        off                on             you      Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city           off                off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region         off                off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone           off                off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
+         formats.clock          windows            windows        default  The clock times use, or the one Windows' Region settings use\n\
+         formats.dates          windows-short      windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
+         formats.numbers        windows            windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
+         formats.zone           local              local          default  Whether dates and times are in your time zone or in UTC\n\
+         privacy.addresses      shown              shown          default  Covers every peer's address and hostname, for streaming or sharing a screenshot\n\
+         privacy.own-addresses  shown              shown          default  Covers this PC's and the console's addresses too, while privacy.addresses is hidden\n"
     );
 }
 
@@ -139,6 +145,14 @@ fn sets_each_format_by_its_word_or_a_date_pattern_and_refuses_anything_else() {
             "formats.numbers is now point-comma.\n",
         ),
         (["set", "formats.zone", "UTC"], "formats.zone is now utc.\n"),
+        (
+            ["set", "privacy.addresses", "Hidden"],
+            "privacy.addresses is now hidden.\n",
+        ),
+        (
+            ["set", "privacy.own-addresses", "hidden"],
+            "privacy.own-addresses is now hidden.\n",
+        ),
     ];
     for (arguments, sentence) in changes {
         let outcome = run(&scratch, &arguments);
@@ -154,7 +168,7 @@ fn sets_each_format_by_its_word_or_a_date_pattern_and_refuses_anything_else() {
     let listed = run(&scratch, &["settings"]).output;
     let formats: Vec<Vec<&str>> = listed
         .lines()
-        .filter(|line| line.starts_with("formats."))
+        .filter(|line| line.starts_with("formats.") || line.starts_with("privacy."))
         .map(|line| {
             line.split("  ")
                 .map(str::trim)
@@ -175,6 +189,8 @@ fn sets_each_format_by_its_word_or_a_date_pattern_and_refuses_anything_else() {
             ],
             ["formats.numbers", "point-comma", "windows", "you"],
             ["formats.zone", "utc", "local", "you"],
+            ["privacy.addresses", "hidden", "shown", "you"],
+            ["privacy.own-addresses", "hidden", "shown", "you"],
         ]
     );
     let refusals = [
@@ -193,6 +209,10 @@ fn sets_each_format_by_its_word_or_a_date_pattern_and_refuses_anything_else() {
         (
             ["set", "formats.zone", "gmt"],
             "formats.zone takes local or utc, not gmt.\n",
+        ),
+        (
+            ["set", "privacy.addresses", "covered"],
+            "privacy.addresses takes shown or hidden, not covered.\n",
         ),
     ];
     for (arguments, sentence) in refusals {
@@ -247,7 +267,7 @@ fn refuses_a_setting_it_does_not_have_and_a_wrong_number_of_arguments() {
     assert_eq!(
         unknown.errors,
         format!(
-            "line.targets isn't a setting. The settings are capture.adapter, capture.device, line.target, lookups.enabled, columns.city, columns.region, columns.zone, formats.clock, formats.dates, formats.numbers, formats.zone.\n{SET_USAGE}"
+            "line.targets isn't a setting. The settings are capture.adapter, capture.device, line.target, lookups.enabled, columns.city, columns.region, columns.zone, formats.clock, formats.dates, formats.numbers, formats.zone, privacy.addresses, privacy.own-addresses.\n{SET_USAGE}"
         )
     );
     for arguments in [
@@ -280,18 +300,20 @@ fn choose_remembers_the_first_two_settings_as_yours() {
     );
     assert_eq!(
         run(&scratch, &["settings"]).output,
-        "Setting          Value              Default        Source   Does\n\
-         capture.adapter  {ABC}              automatic      you      The adapter that devices, status, watch, check and record use\n\
-         capture.device   A4:FC:77:01:02:03  all            you      The device whose packets count, or every device\n\
-         line.target      1.1.1.1            1.1.1.1        default  The address your line pings once a second while a capture runs\n\
-         lookups.enabled  on                 on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
-         columns.city     off                off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
-         columns.region   off                off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
-         columns.zone     off                off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
-         formats.clock    windows            windows        default  The clock times use, or the one Windows' Region settings use\n\
-         formats.dates    windows-short      windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
-         formats.numbers  windows            windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
-         formats.zone     local              local          default  Whether dates and times are in your time zone or in UTC\n"
+        "Setting                Value              Default        Source   Does\n\
+         capture.adapter        {ABC}              automatic      you      The adapter that devices, status, watch, check and record use\n\
+         capture.device         A4:FC:77:01:02:03  all            you      The device whose packets count, or every device\n\
+         line.target            1.1.1.1            1.1.1.1        default  The address your line pings once a second while a capture runs\n\
+         lookups.enabled        on                 on             default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city           off                off            default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region         off                off            default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone           off                off            default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n\
+         formats.clock          windows            windows        default  The clock times use, or the one Windows' Region settings use\n\
+         formats.dates          windows-short      windows-short  default  How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy\n\
+         formats.numbers        windows            windows        default  The thousands and decimal separators, or the ones Windows' Region settings use\n\
+         formats.zone           local              local          default  Whether dates and times are in your time zone or in UTC\n\
+         privacy.addresses      shown              shown          default  Covers every peer's address and hostname, for streaming or sharing a screenshot\n\
+         privacy.own-addresses  shown              shown          default  Covers this PC's and the console's addresses too, while privacy.addresses is hidden\n"
     );
 }
 

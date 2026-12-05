@@ -2,7 +2,7 @@ use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::switch_of;
 use crate::devices::DeviceChoice;
-use crate::formats::{Clock, DateZone, Dates, Numbers};
+use crate::formats::{Addresses, Clock, DateZone, Dates, Numbers};
 use crate::storage::{Edit, SettingValue, Stored, has_words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -18,6 +18,8 @@ pub enum Setting {
     Dates,
     Numbers,
     DateZone,
+    Addresses,
+    OwnAddresses,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -97,6 +99,7 @@ pub enum Kind {
     Dates,
     Numbers,
     DateZone,
+    Addresses,
 }
 
 impl Setting {
@@ -114,6 +117,8 @@ impl Setting {
             Self::Dates => "formats.dates",
             Self::Numbers => "formats.numbers",
             Self::DateZone => "formats.zone",
+            Self::Addresses => "privacy.addresses",
+            Self::OwnAddresses => "privacy.own-addresses",
         }
     }
 
@@ -130,6 +135,7 @@ impl Setting {
             Self::Dates => Kind::Dates,
             Self::Numbers => Kind::Numbers,
             Self::DateZone => Kind::DateZone,
+            Self::Addresses | Self::OwnAddresses => Kind::Addresses,
         }
     }
 
@@ -146,7 +152,9 @@ impl Setting {
             | Self::Clock
             | Self::Dates
             | Self::Numbers
-            | Self::DateZone => None,
+            | Self::DateZone
+            | Self::Addresses
+            | Self::OwnAddresses => None,
         }
     }
 
@@ -181,6 +189,8 @@ impl Setting {
             Self::Dates => Dates::parse(text).map(SettingValue::Dates),
             Self::Numbers => Numbers::parse(text).map(SettingValue::Numbers),
             Self::DateZone => DateZone::parse(text).map(SettingValue::DateZone),
+            Self::Addresses => Addresses::parse(text).map(SettingValue::Addresses),
+            Self::OwnAddresses => Addresses::parse(text).map(SettingValue::OwnAddresses),
         }
         .map(Edit::from)
     }
@@ -215,7 +225,9 @@ mod tests {
                 "formats.clock",
                 "formats.dates",
                 "formats.numbers",
-                "formats.zone"
+                "formats.zone",
+                "privacy.addresses",
+                "privacy.own-addresses"
             ]
         );
         for &setting in Setting::VARIANTS {
@@ -245,6 +257,8 @@ mod tests {
                 (Kind::Dates, "windows-short".to_owned()),
                 (Kind::Numbers, "windows".to_owned()),
                 (Kind::DateZone, "local".to_owned()),
+                (Kind::Addresses, "shown".to_owned()),
+                (Kind::Addresses, "shown".to_owned()),
             ]
         );
     }

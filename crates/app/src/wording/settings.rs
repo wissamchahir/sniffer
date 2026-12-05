@@ -44,6 +44,12 @@ pub(crate) const fn setting_does(setting: Setting) -> &'static str {
             "The thousands and decimal separators, or the ones Windows' Region settings use"
         }
         Setting::DateZone => "Whether dates and times are in your time zone or in UTC",
+        Setting::Addresses => {
+            "Covers every peer's address and hostname, for streaming or sharing a screenshot"
+        }
+        Setting::OwnAddresses => {
+            "Covers this PC's and the console's addresses too, while privacy.addresses is hidden"
+        }
     }
 }
 
@@ -62,6 +68,7 @@ pub(crate) const fn setting_takes(kind: Kind) -> &'static str {
             "windows, comma-point, point-comma, space-comma, apostrophe-point or plain"
         }
         Kind::DateZone => "local or utc",
+        Kind::Addresses => "shown or hidden",
     }
 }
 

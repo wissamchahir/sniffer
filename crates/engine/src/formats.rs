@@ -8,6 +8,7 @@ mod windows;
 
 use std::cell::RefCell;
 use std::fmt::Debug;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -18,8 +19,10 @@ pub use scripted::ScriptedLocale;
 pub use windows::WindowsLocale;
 
 use crate::VariantArray;
+use crate::block::Subnet;
 use crate::local_time::Weekday;
 use crate::sizes::Average;
+use crate::text;
 use crate::time::{days_of_date, utc_of};
 
 pub const PATTERN_CAPACITY: usize = 80;
@@ -27,6 +30,9 @@ pub const MONTHS: usize = 12;
 pub const WEEKDAYS: usize = 7;
 
 const BYTES_PER_KILOBYTE: u64 = 1_000;
+const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
+const HIDDEN_NAME: &str = "Hidden";
 const BYTES_PER_MEGABYTE: u64 = 1_000 * BYTES_PER_KILOBYTE;
 const BYTES_PER_GIGABYTE: u64 = 1_000 * BYTES_PER_MEGABYTE;
 const TENTHS_PER_WHOLE: u64 = 10;
@@ -199,12 +205,83 @@ impl DateZone {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
+pub enum Addresses {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+impl Addresses {
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Shown => "shown",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        word_of(Self::VARIANTS, text, Self::word)
+    }
+
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Shown => Self::Hidden,
+            Self::Hidden => Self::Shown,
+        }
+    }
+
+    #[must_use]
+    pub fn address(self, address: IpAddr) -> String {
+        match (self, address) {
+            (Self::Shown, _) => address.to_string(),
+            (Self::Hidden, IpAddr::V4(_)) => COVERED_IPV4.to_owned(),
+            (Self::Hidden, IpAddr::V6(_)) => COVERED_IPV6.to_owned(),
+        }
+    }
+
+    #[must_use]
+    pub fn block(self, block: Subnet) -> String {
+        match self {
+            Self::Shown => block.to_string(),
+            Self::Hidden => format!(
+                "{}/{}",
+                self.address(block.first_address()),
+                block.prefix_length()
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn hostname(self, name: &str) -> String {
+        match self {
+            Self::Shown => text::shown(name),
+            Self::Hidden => HIDDEN_NAME.to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FormatChoices {
     pub clock: Clock,
     pub dates: Dates,
     pub numbers: Numbers,
     pub zone: DateZone,
+    pub addresses: Addresses,
+    pub own_addresses: Addresses,
+}
+
+impl FormatChoices {
+    #[must_use]
+    pub const fn own(&self) -> Addresses {
+        match (self.addresses, self.own_addresses) {
+            (Addresses::Hidden, Addresses::Hidden) => Addresses::Hidden,
+            (Addresses::Shown, _) | (_, Addresses::Shown) => Addresses::Shown,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

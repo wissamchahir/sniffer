@@ -122,6 +122,8 @@ impl Stored {
             Setting::Dates => self.format_choices().dates.word().to_owned(),
             Setting::Numbers => self.format_choices().numbers.word().to_owned(),
             Setting::DateZone => self.format_choices().zone.word().to_owned(),
+            Setting::Addresses => self.format_choices().addresses.word().to_owned(),
+            Setting::OwnAddresses => self.format_choices().own_addresses.word().to_owned(),
         }
     }
 

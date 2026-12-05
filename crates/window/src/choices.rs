@@ -7,6 +7,7 @@ use gpui::Anchor;
 #[cfg(not(test))]
 use sniffer_engine::effects;
 use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
+use sniffer_engine::formats;
 use sniffer_engine::setting::WindowWord;
 use sniffer_engine::storage::SettingValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -724,6 +725,20 @@ impl Addresses {
             Self::Hidden => Self::Shown,
         }
     }
+
+    pub(crate) const fn shared(self) -> formats::Addresses {
+        match self {
+            Self::Shown => formats::Addresses::Shown,
+            Self::Hidden => formats::Addresses::Hidden,
+        }
+    }
+
+    pub(crate) const fn of(shared: formats::Addresses) -> Self {
+        match shared {
+            formats::Addresses::Shown => Self::Shown,
+            formats::Addresses::Hidden => Self::Hidden,
+        }
+    }
 }
 
 impl Choice for Addresses {
@@ -749,6 +764,20 @@ impl OwnAddresses {
         match self {
             Self::Shown => Self::Hidden,
             Self::Hidden => Self::Shown,
+        }
+    }
+
+    pub(crate) const fn shared(self) -> formats::Addresses {
+        match self {
+            Self::Shown => formats::Addresses::Shown,
+            Self::Hidden => formats::Addresses::Hidden,
+        }
+    }
+
+    pub(crate) const fn of(shared: formats::Addresses) -> Self {
+        match shared {
+            formats::Addresses::Shown => Self::Shown,
+            formats::Addresses::Hidden => Self::Hidden,
         }
     }
 }

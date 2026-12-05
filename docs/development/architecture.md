@@ -363,6 +363,8 @@ Show sources in Table's Advanced settings adds each fact's source under it in th
 Hide addresses in General covers every peer address in the tables, the details, History, the hide rules, the messages, what Copy row copies and the exported tables, through `wording::address`.
 Copy address still copies the real address, because its text goes only to the clipboard.
 While Hide addresses is on, General also shows Hide my own addresses too, which covers the addresses on the Devices page and in the adapter picker.
+Both save the engine's `privacy.addresses` and `privacy.own-addresses` settings, so `sniffer set` and the window change the same choice.
+The engine takes them from the window's older `addresses` and `own-addresses` words until the shared settings are saved.
 `Choices::own` is `Addresses::Hidden` only while both are on, so a local address reaches `wording::address` the same way a peer's does, and the second choice is kept while Hide addresses is off.
 It covers the hostname in the details too, through `wording::hostname`.
 An exported file still holds the real addresses.

@@ -14,7 +14,9 @@ use gpui::{Anchor, Entity, Modifiers, MouseButton, TestAppContext, VisualTestCon
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::{AlertKind, Delivery};
 use sniffer_engine::effects::Motion;
-use sniffer_engine::formats::{Clock, DateStyle, DateZone, Dates, FormatChoices, Formats, Numbers};
+use sniffer_engine::formats::{
+    Addresses, Clock, DateStyle, DateZone, Dates, FormatChoices, Formats, Numbers,
+};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
@@ -200,6 +202,20 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     assert_eq!(colorways.of(Appearance::Light), Accent::Ultramarine);
 }
 
+fn saved_formats(shell: &Entity<Shell>, window: &mut VisualTestContext) -> FormatChoices {
+    shell.update(window, |view, _| {
+        let chosen = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .formats()
+            .choices()
+            .clone();
+        view.engine_mut().stop();
+        chosen
+    })
+}
+
 fn window_words(
     shell: &Entity<Shell>,
     window: &mut VisualTestContext,
@@ -351,10 +367,7 @@ fn hide_addresses_covers_the_table_the_details_and_saved_people_but_copies_the_r
     );
     click(window, "All saved");
     assert!(is_drawn(window, covered_row));
-    assert_eq!(
-        window_words(&shell, window).get(&word("addresses")),
-        Some(&word("hidden"))
-    );
+    assert_eq!(saved_formats(&shell, window).addresses, Addresses::Hidden);
     let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
     assert!(is_drawn(again, covered_row));
 }
@@ -371,8 +384,8 @@ fn hide_my_own_addresses_too_shows_only_while_hide_addresses_is_on_and_is_kept(
     click(window, "Hide my own addresses too Off");
     assert!(is_drawn(window, "Hide my own addresses too On"));
     assert_eq!(
-        window_words(&shell, window).get(&word("own-addresses")),
-        Some(&word("hidden"))
+        saved_formats(&shell, window).own_addresses,
+        Addresses::Hidden
     );
     click(window, "Hide addresses On");
     assert!(!is_drawn(window, "Hide my own addresses too On"));
@@ -1224,6 +1237,7 @@ fn picks_each_format_in_appearance_and_the_engine_keeps_them(app: &mut TestAppCo
             dates: Dates::Style(DateStyle::MonthNameDay),
             numbers: Numbers::PointComma,
             zone: DateZone::Utc,
+            ..FormatChoices::default()
         }
     );
     assert!(is_drawn(window, "Use UTC On"));
