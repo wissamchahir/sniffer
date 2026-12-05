@@ -2,7 +2,9 @@ use sniffer_engine::alerts::{Alert, AlertKind, grouped, switch_word};
 use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::text;
 
-use super::general::{JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, addresses_text, shown};
+use super::general::{
+    JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, peer_addresses_text, shown,
+};
 use crate::command::{
     CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, LISTED_REJOIN_FLAG,
     NEW_DEVICE_FLAG, NEW_PEER_FLAG,
@@ -79,11 +81,12 @@ pub(crate) fn alert_switched(kind: AlertKind, is_enabled: bool) -> String {
 
 pub(crate) fn alert(alert: &Alert) -> String {
     match alert {
-        Alert::NewPeer { address } => format!("Alert: new peer {address}."),
+        Alert::NewPeer { address } => format!("Alert: new peer {}.", text::address(*address)),
         Alert::ListedPeer { address, lists } => {
             let noun = list_noun(lists);
             format!(
-                "Alert: {address} joined, and is on your {noun} {}.",
+                "Alert: {} joined, and is on your {noun} {}.",
+                text::address(*address),
                 list_names(lists)
             )
         }
@@ -94,7 +97,8 @@ pub(crate) fn alert(alert: &Alert) -> String {
         } => {
             let noun = list_noun(lists);
             format!(
-                "Alert: {address} came back after {} away, and is on your {noun} {}.",
+                "Alert: {} came back after {} away, and is on your {noun} {}.",
+                text::address(*address),
                 text::stay(*away),
                 list_names(lists)
             )
@@ -108,7 +112,7 @@ pub(crate) fn alert(alert: &Alert) -> String {
             let place = if addresses.is_empty() {
                 "with no address yet".to_owned()
             } else {
-                format!("at {}", addresses_text(addresses))
+                format!("at {}", peer_addresses_text(addresses))
             };
             match maker {
                 Some(present_maker) => format!(
@@ -132,7 +136,7 @@ pub(crate) fn notices(alerts: &[Alert]) -> Vec<Notice> {
 }
 
 pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
-    sniffer_wording::notice(kind, alerts, &|address| address.to_string())
+    sniffer_wording::notice(kind, alerts, &text::address)
 }
 
 fn list_noun(lists: &[String]) -> &'static str {

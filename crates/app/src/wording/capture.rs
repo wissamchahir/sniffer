@@ -13,6 +13,7 @@ use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
+use sniffer_engine::text;
 
 use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
@@ -127,7 +128,7 @@ pub(crate) fn process_failure(failure: &Message) -> String {
 }
 
 pub(crate) fn arp_warning(warning: &Warning) -> String {
-    let notice = sniffer_wording::arp_warning(warning, &|address| address.to_string());
+    let notice = sniffer_wording::arp_warning(warning, &text::address);
     format!("Warning: {}. {}", notice.title, notice.body)
 }
 

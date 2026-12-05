@@ -9,6 +9,7 @@ use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{Answers, Lookup, Registration};
 use sniffer_engine::session::Owner;
 use sniffer_engine::sniffer::{Answered, Sniffer};
+use sniffer_engine::text;
 
 use sniffer_engine::export::owner_key;
 
@@ -237,5 +238,5 @@ fn render(address: IpAddr, found: &Found<'_>) -> String {
         .zip(values)
         .filter_map(|(label, text)| Some(format!("  {label:<LABEL_WIDTH$}  {}", text?)))
         .collect();
-    format!("{address}\n{}\n", body.join("\n"))
+    format!("{}\n{}\n", text::address(address), body.join("\n"))
 }

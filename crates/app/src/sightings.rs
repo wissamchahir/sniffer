@@ -405,7 +405,7 @@ fn all_columns() -> Vec<Column> {
         Column {
             heading: wording::ADDRESS_HEADING,
             is_watch_only: false,
-            cell: |sighting, _| sighting.address.to_string(),
+            cell: |sighting, _| text::address(sighting.address),
         },
         Column {
             heading: wording::NETWORK_HEADING,
@@ -554,7 +554,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
             let hostname = sighting.hostname.as_ref().map(wording::hostname);
             (sighting.organization.is_some() || hostname.is_some()).then(|| {
                 let parts: Vec<String> = [
-                    Some(sighting.address.to_string()),
+                    Some(text::address(sighting.address)),
                     sighting.organization.as_deref().map(wording::shown),
                     hostname,
                 ]
@@ -574,7 +574,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
 }
 
 fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
-    rows.map(|sighting| sighting.address.to_string().chars().count())
+    rows.map(|sighting| text::address(sighting.address).chars().count())
         .max()
         .unwrap_or(0)
 }
@@ -582,7 +582,7 @@ fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
 fn classification_row(sighting: &Sighting, width: usize) -> String {
     format!(
         "{:<width$}  {}",
-        sighting.address,
+        text::address(sighting.address),
         wording::classification(&sighting.classification, sighting.is_tunnel)
     )
 }

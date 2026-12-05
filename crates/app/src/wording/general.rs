@@ -148,9 +148,21 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
 }
 
 pub(crate) fn addresses_text(addresses: &[IpAddr]) -> String {
+    listed_addresses(addresses, |address| address.to_string())
+}
+
+pub(crate) fn peer_addresses_text(addresses: &[IpAddr]) -> String {
+    listed_addresses(addresses, text::address)
+}
+
+pub(crate) fn own_addresses_text(addresses: &[IpAddr]) -> String {
+    listed_addresses(addresses, text::own_address)
+}
+
+fn listed_addresses(addresses: &[IpAddr], written: impl Fn(IpAddr) -> String) -> String {
     addresses
         .iter()
-        .map(ToString::to_string)
+        .map(|address| written(*address))
         .collect::<Vec<_>>()
         .join(", ")
 }

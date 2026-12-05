@@ -90,11 +90,11 @@ pub(super) fn save(
     edit: Edit,
     output: &mut dyn Write,
     format: Format,
-    done: &str,
+    done: impl FnOnce() -> String,
     json: Json,
 ) -> Result<(), CommandFailure> {
     with_storage(host, |storage| {
         storage.edit(edit)?;
-        print(output, format, || format!("{done}\n"), || json)
+        print(output, format, || format!("{}\n", done()), || json)
     })
 }

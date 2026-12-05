@@ -5,6 +5,7 @@ use sniffer_engine::export::{join_json, json_row};
 use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::{PeerHistory, PeerNotes, PeerSummary};
+use sniffer_engine::text;
 
 use crate::json::Json;
 use crate::table;
@@ -24,7 +25,7 @@ pub(super) fn peer(
     found: Option<&PeerHistory>,
     details: &[String],
 ) -> String {
-    let mut lines = vec![peer.to_string()];
+    let mut lines = vec![text::address(peer)];
     lines.extend(wording::peer_notes(notes));
     lines.extend(details.iter().cloned());
     lines.extend(history_of(found));
@@ -59,7 +60,7 @@ pub(super) fn history(found: &[PeerSummary]) -> String {
                 format!(
                     "{}. {} {}",
                     index.saturating_add(1),
-                    found_summary.address,
+                    text::address(found_summary.address),
                     wording::peer_summary(found_summary)
                 )
             })

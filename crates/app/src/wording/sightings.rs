@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use sniffer_engine::hiding::RuleId;
@@ -143,7 +144,8 @@ pub(crate) fn services(count: usize, addresses: &[String]) -> String {
     )
 }
 
-pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> String {
+pub(crate) fn device(own: IpAddr, maker: Option<&Sourced<String>>) -> String {
+    let address = text::own_address(own);
     match maker {
         Some(present_maker) => format!(
             "Device {address}, {}, {}",

@@ -2524,3 +2524,81 @@ fn peer_ends_its_text_in_one_newline() {
         outcome.output
     );
 }
+
+#[test]
+fn hide_addresses_covers_peers_in_every_line_and_own_addresses_only_with_both_on() {
+    const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let scratch = Scratch::new();
+    let watched = run_on(
+        &scratch,
+        &["watch", "--for", "1"],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert_eq!(watched.code, 0, "{}", watched.errors);
+    assert_eq!(
+        run(&scratch, &["set", "privacy.addresses", "hidden"]).code,
+        0
+    );
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["label", "--peer", OLDER_PEER, "--text", "Google"]
+        )),
+        (
+            0,
+            format!("Saved {COVERED}'s label, Google.\n").as_str(),
+            ""
+        )
+    );
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", OLDER_PEER, "--add", "Watch"]
+        )),
+        (0, format!("Added {COVERED} to Watch.\n").as_str(), "")
+    );
+    let history = run(&scratch, &["history"]).output;
+    assert!(
+        history.starts_with(&format!("1. {COVERED} Seen in 1 sniff")),
+        "{history}"
+    );
+    let peer = run(&scratch, &["peer", "--peer", OLDER_PEER]).output;
+    assert!(peer.starts_with(&format!("{COVERED}\n")), "{peer}");
+    let again = run_on(
+        &scratch,
+        &["watch", "--for", "1"],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert!(again.output.contains(COVERED), "{}", again.output);
+    for outcome in [&history, &peer, &again.output] {
+        assert!(!outcome.contains(OLDER_PEER), "{outcome}");
+    }
+    let adapters = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(adapters.contains("192.168.1.17/24"), "{adapters}");
+    assert_eq!(
+        run(&scratch, &["set", "privacy.own-addresses", "hidden"]).code,
+        0
+    );
+    let covered = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(covered.contains(&format!("{COVERED}/24")), "{covered}");
+    assert!(!covered.contains("192.168.1.17"), "{covered}");
+    assert_eq!(
+        run(&scratch, &["set", "privacy.addresses", "shown"]).code,
+        0
+    );
+    let shown = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(shown.contains("192.168.1.17/24"), "{shown}");
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", OLDER_PEER, "--remove", "Watch"]
+        )),
+        (0, format!("Took {OLDER_PEER} off Watch.\n").as_str(), "")
+    );
+}

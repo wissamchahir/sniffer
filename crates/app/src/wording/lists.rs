@@ -9,6 +9,7 @@ use sniffer_engine::lists::{
     Trial, UnreadLedger,
 };
 use sniffer_engine::location::GeoIpError;
+use sniffer_engine::text;
 use sniffer_engine::{VariantArray as _, lists};
 
 use super::general::{
@@ -274,8 +275,8 @@ pub(crate) fn rule_line(rule: &Rule) -> String {
 
 pub(crate) fn rule_target(target: &Target) -> String {
     match target {
-        Target::Address(address) => format!("address {address}"),
-        Target::Block(block) => format!("block {block}"),
+        Target::Address(address) => format!("address {}", text::address(*address)),
+        Target::Block(block) => format!("block {}", text::block(*block)),
         Target::Network(network) => format!("network {}", as_number(*network)),
         Target::Organization(organization) => format!("organization {}", shown(organization)),
         Target::Type(named) => format!("type {}", ip_type(*named)),

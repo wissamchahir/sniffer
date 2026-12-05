@@ -62,12 +62,13 @@ fn text(
     let peer = resolve(&options, host)?;
     let text = text_of(&options);
     let shown = text.as_ref().map(NonEmptyText::text);
-    let done = kind.done(peer, shown);
+    let done = || kind.done(peer, shown);
     let json = Json::Object(vec![
         ("peer", Json::address(peer)),
         (kind.key(), Json::optional(shown, Json::text)),
     ]);
-    save(host, kind.edit(peer, text), output, format, &done, json)
+    let edit = kind.edit(peer, text.clone());
+    save(host, edit, output, format, done, json)
 }
 
 pub(super) fn label(

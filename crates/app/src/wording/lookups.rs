@@ -44,8 +44,13 @@ pub(crate) fn not_public(address: impl Display) -> String {
 
 pub(crate) fn address_block(first: IpAddr, last: IpAddr, name: Option<&str>) -> String {
     match name {
-        Some(present_name) => format!("{first} - {last} ({})", shown(present_name)),
-        None => format!("{first} - {last}"),
+        Some(present_name) => format!(
+            "{} - {} ({})",
+            text::address(first),
+            text::address(last),
+            shown(present_name)
+        ),
+        None => format!("{} - {}", text::address(first), text::address(last)),
     }
 }
 
@@ -124,8 +129,8 @@ pub(crate) fn network_owner(network: &NetworkName) -> String {
 
 pub(crate) fn hostname(hostname: &ResolvedHostname) -> String {
     match hostname {
-        ResolvedHostname::Verified(name) => format!("{}, verified", shown(name)),
-        ResolvedHostname::Unverified(name) => format!("{}, not verified", shown(name)),
+        ResolvedHostname::Verified(name) => format!("{}, verified", text::hostname(name)),
+        ResolvedHostname::Unverified(name) => format!("{}, not verified", text::hostname(name)),
     }
 }
 
@@ -258,7 +263,13 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::formats::{self, Clock, FormatChoices, Formats};
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use crate::wording::{alert, rule_target};
+    use sniffer_engine::alerts::Alert;
+    use sniffer_engine::block::Subnet;
+    use sniffer_engine::formats::{self, Addresses, Clock, FormatChoices, Formats};
+    use sniffer_engine::hiding::Target;
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
     use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
@@ -616,6 +627,54 @@ mod tests {
         assert_eq!(
             hostname(&ResolvedHostname::Unverified("a\nb".to_owned())),
             "a\\nb, not verified"
+        );
+    }
+
+    #[test]
+    fn covers_the_hostname_the_registered_block_a_rule_and_an_alert_while_addresses_are_hidden() {
+        let first = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0));
+        let last = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 255));
+        let peer = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+        let block = Subnet::new(first, 24).expect("a block");
+        let hidden = Formats::default().with(FormatChoices {
+            addresses: Addresses::Hidden,
+            ..FormatChoices::default()
+        });
+        let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+        let worded = || {
+            [
+                hostname(&ResolvedHostname::Verified("dns.google".to_owned())),
+                hostname(&ResolvedHostname::Unverified("dns.google".to_owned())),
+                super::address_block(first, last, Some("EXAMPLE-NET")),
+                super::address_block(first, last, None),
+                rule_target(&Target::Address(peer)),
+                rule_target(&Target::Block(block)),
+                alert(&Alert::NewPeer { address: peer }),
+            ]
+        };
+        assert_eq!(
+            worded(),
+            [
+                "dns.google, verified",
+                "dns.google, not verified",
+                "203.0.113.0 - 203.0.113.255 (EXAMPLE-NET)",
+                "203.0.113.0 - 203.0.113.255",
+                "address 203.0.113.7",
+                "block 203.0.113.0/24",
+                "Alert: new peer 203.0.113.7.",
+            ]
+        );
+        assert_eq!(
+            formats::speaking(hidden, worded),
+            [
+                "Hidden, verified".to_owned(),
+                "Hidden, not verified".to_owned(),
+                format!("{covered} - {covered} (EXAMPLE-NET)"),
+                format!("{covered} - {covered}"),
+                format!("address {covered}"),
+                format!("block {covered}/24"),
+                format!("Alert: new peer {covered}."),
+            ]
         );
     }
 }

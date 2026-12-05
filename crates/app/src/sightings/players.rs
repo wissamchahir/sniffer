@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
+use sniffer_engine::text;
 use unicode_width::UnicodeWidthStr as _;
 
 use super::{process, shown_or_empty};
@@ -174,7 +175,7 @@ fn fitted(rows: &[Row<'_>], now: SystemTime, width: Option<usize>) -> Vec<String
 fn services_line(services: &[&Sighting], width: Option<usize>) -> String {
     let mut addresses: Vec<String> = services
         .iter()
-        .map(|sighting| sighting.address.to_string())
+        .map(|sighting| text::address(sighting.address))
         .collect();
     loop {
         let line = wording::services(services.len(), &addresses);
@@ -205,7 +206,7 @@ fn columns(rows: &[Row<'_>]) -> Vec<Column> {
         Column {
             heading: address,
             drop_turn: None,
-            cell: |row, _| row.sighting.address.to_string(),
+            cell: |row, _| text::address(row.sighting.address),
         },
         Column {
             heading: country,
