@@ -1,4 +1,5 @@
 use crate::attention::{Arrival, Arrivals};
+use crate::clearing::{Clear, Cleared};
 use crate::peers::Status;
 use crate::sparkline::{self, Look};
 #[cfg(windows)]
@@ -162,6 +163,7 @@ pub(crate) struct Running {
     line: Quality,
     busiest: u32,
     looks: u128,
+    cleared: Cleared,
 }
 
 impl Running {
@@ -189,6 +191,7 @@ impl Running {
             watcher,
             view,
             looks: 0,
+            cleared: Cleared::default(),
         };
         running.busiest = busiest(&running.sniffer, &running.view, running.charts.packets.last);
         running.read_notebook();
@@ -201,6 +204,7 @@ impl Running {
         self.news.take(&mut view);
         let mut fresh = self.arrivals.fresh(&view.sightings);
         self.news.arrivals.append(&mut fresh);
+        self.cleared.keep(&mut view.sightings);
         self.left_behind = self.sniffer.left_behind();
         self.places = self.sniffer.columns();
         self.is_loading_cities = self.sniffer.is_loading_cities();
@@ -457,6 +461,7 @@ impl Engine {
         match control {
             Control::Start => {
                 let _started = sniffer.ready(&[Need::Started(None)], None, &|| false);
+                running.cleared.forget();
             }
             Control::Pause => {
                 let _paused = sniffer.pause();
@@ -469,6 +474,22 @@ impl Engine {
             }
         }
         running.look();
+    }
+
+    pub(crate) fn clear(&mut self, clear: Clear) {
+        let Self::Running(running) = self else {
+            return;
+        };
+        match clear {
+            Clear::Left => running.cleared.clear_left(&mut running.view.sightings),
+            Clear::Table => {
+                let _started = running
+                    .sniffer
+                    .ready(&[Need::Started(None)], None, &|| false);
+                running.cleared.forget();
+                running.look();
+            }
+        }
     }
 
     pub(crate) fn refresh(&mut self) {

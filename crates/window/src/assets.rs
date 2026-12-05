@@ -53,6 +53,7 @@ pub(crate) enum Icon {
     Pause,
     Reset,
     More,
+    Trash,
 }
 
 impl Icon {
@@ -111,6 +112,7 @@ impl Icon {
             Self::Pause => "icons/solid/pause.svg",
             Self::Reset => "icons/solid/reset.svg",
             Self::More => "icons/solid/more.svg",
+            Self::Trash => "icons/solid/trash.svg",
         }
     }
 
@@ -161,6 +163,7 @@ impl Icon {
             Self::Pause => include_bytes!("../assets/icons/solid/pause.svg"),
             Self::Reset => include_bytes!("../assets/icons/solid/reset.svg"),
             Self::More => include_bytes!("../assets/icons/solid/more.svg"),
+            Self::Trash => include_bytes!("../assets/icons/solid/trash.svg"),
         }
     }
 }

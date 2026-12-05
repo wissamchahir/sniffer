@@ -10,6 +10,7 @@ mod attention;
 mod bar;
 mod charts;
 mod choices;
+mod clearing;
 mod columns;
 mod details;
 mod empty;

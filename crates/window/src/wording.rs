@@ -3,6 +3,7 @@ use crate::choices::{
     Addresses, Animation, Bar, Charts, Details, FontRole, Position, Resize, Rows, Sidebar,
     SidebarSide, SidebarSize, SidebarText, Theme, Toward,
 };
+use crate::clearing::Clear;
 use crate::columns::Pin;
 use crate::details::{Evidence, Fact, Section};
 use crate::engine::{Control, Unstarted};
@@ -293,6 +294,10 @@ pub(crate) const NO_LIST: &str = "No list";
 pub(crate) const FILTER: &str = "Filter";
 pub(crate) const BACK_TO_FILTERS: &str = "Back to all filters";
 pub(crate) const CLEAR_FILTERS: &str = "Clear filters";
+pub(crate) const CLEAR: &str = "Clear";
+pub(crate) const CLEAR_LEFT: &str = "Clear left peers";
+pub(crate) const CLEAR_TABLE: &str = "Clear table";
+pub(crate) const NOTHING_TO_CLEAR: &str = "Nothing to clear yet.";
 pub(crate) const NO_FILTER_MATCH: &str = "No one in this view matches the filters.";
 
 pub(crate) const COLUMNS: &str = "Columns";
@@ -1964,6 +1969,8 @@ pub(crate) fn command(command: &Command) -> String {
         Command::Find => "Find a peer".to_owned(),
         Command::Filter => "Filter peers".to_owned(),
         Command::ClearFilters => CLEAR_FILTERS.to_owned(),
+        Command::Clear(Clear::Left) => CLEAR_LEFT.to_owned(),
+        Command::Clear(Clear::Table) => CLEAR_TABLE.to_owned(),
         Command::Columns => CHOOSE_COLUMNS.to_owned(),
         Command::Copy => COPY_ADDRESS.to_owned(),
         Command::DismissNotice => "Dismiss notice".to_owned(),
