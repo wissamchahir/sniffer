@@ -1495,22 +1495,46 @@ fn watch_records_history_and_shows_labels() {
         said(&run(&scratch, &["history"])),
         (
             0,
-            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
+            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16, last 2025-11-07 14:16\n",
             ""
         )
     );
     let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
     for line in [
-        "  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n",
+        "  Sniff 1, from 2025-11-07 14:16 to 2025-11-07 14:16, sent 48 B, 1 packet, received 60 B, 1 packet\n",
         "  Peer ports: first 3074, last 3074, between none, 0 changes\n",
         "  Console ports: first 3074, last 3074, between none, 0 changes\n",
-        "  Highest sent: 1 packet/s at 2025-11-07 14:16:25 UTC, 48 B/s at 2025-11-07 14:16:25 UTC\n",
-        "  Highest received: 1 packet/s at 2025-11-07 14:16:25 UTC, 60 B/s at 2025-11-07 14:16:25 UTC\n",
+        "  Highest sent: 1 packet/s at 2025-11-07 14:16, 48 B/s at 2025-11-07 14:16\n",
+        "  Highest received: 1 packet/s at 2025-11-07 14:16, 60 B/s at 2025-11-07 14:16\n",
         "    Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest\n",
         "    Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest\n",
     ] {
         assert!(peer.output.contains(line), "{line}\n{}", peer.output);
     }
+    for (setting, value) in [
+        ("formats.dates", "weekday"),
+        ("formats.clock", "12-hour"),
+        ("formats.numbers", "point-comma"),
+        ("formats.zone", "utc"),
+    ] {
+        assert_eq!(run(&scratch, &["set", setting, value]).code, 0, "{setting}");
+    }
+    assert_eq!(
+        said(&run(&scratch, &["history"])),
+        (
+            0,
+            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first Friday, 7 November 2025 2:16 PM UTC, last Friday, 7 November 2025 2:16 PM UTC\n",
+            ""
+        )
+    );
+    let reformatted = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
+    assert!(
+        reformatted
+            .output
+            .contains("    Sent packet sizes: 48 B smallest, 48,0 B average, 48 B largest\n"),
+        "{}",
+        reformatted.output
+    );
     let history = run(&scratch, &["history", "--json"]);
     assert_eq!(
         said(&history),
@@ -1864,8 +1888,8 @@ fn peer_prints_last_session_beside_all_time() {
     );
     let first = format!(
         "{}  {}",
-        wording::utc(base + Duration::from_secs(100)),
-        wording::utc(base)
+        wording::date_time(base + Duration::from_secs(100)),
+        wording::date_time(base)
     );
     let first_seen = peer
         .output
@@ -1875,8 +1899,8 @@ fn peer_prints_last_session_beside_all_time() {
     assert!(first_seen.contains(&first), "{first_seen}");
     let last = format!(
         "{}  {}",
-        wording::utc(base + Duration::from_secs(110)),
-        wording::utc(base + Duration::from_secs(110))
+        wording::date_time(base + Duration::from_secs(110)),
+        wording::date_time(base + Duration::from_secs(110))
     );
     let last_seen = peer
         .output
@@ -1891,7 +1915,7 @@ fn peer_prints_last_session_beside_all_time() {
         .expect("a Last rejoin line");
     assert!(rejoin.contains("Never"), "{rejoin}");
     assert!(
-        rejoin.contains(&wording::utc(base + Duration::from_secs(70))),
+        rejoin.contains(&wording::date_time(base + Duration::from_secs(70))),
         "{rejoin}"
     );
     let stayed = peer
@@ -1899,8 +1923,8 @@ fn peer_prints_last_session_beside_all_time() {
         .lines()
         .find(|line| line.starts_with("Time stayed"))
         .expect("a Time stayed line");
-    assert!(stayed.contains("10 seconds"), "{stayed}");
-    assert!(stayed.contains("30 seconds"), "{stayed}");
+    assert!(stayed.contains("  10 s "), "{stayed}");
+    assert!(stayed.ends_with("  30 s"), "{stayed}");
 }
 
 #[test]
@@ -1995,7 +2019,7 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         .lines()
         .find(|line| line.starts_with("First seen"))
         .expect("a First seen line");
-    let at_base = format!("{}  {}", wording::utc(base), wording::utc(base));
+    let at_base = format!("{}  {}", wording::date_time(base), wording::date_time(base));
     assert!(first_seen.contains(&at_base), "{first_seen}");
     let last_seen = printed
         .output
@@ -2003,7 +2027,11 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         .find(|line| line.starts_with("Last seen"))
         .expect("a Last seen line");
     let last_time = base + Duration::from_secs(10);
-    let at_last = format!("{}  {}", wording::utc(last_time), wording::utc(last_time));
+    let at_last = format!(
+        "{}  {}",
+        wording::date_time(last_time),
+        wording::date_time(last_time)
+    );
     assert!(last_seen.contains(&at_last), "{last_seen}");
     let rejoins = printed
         .output
@@ -2070,7 +2098,7 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
     let printed = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
     assert_eq!(printed.code, 0, "{}", printed.errors);
     for line in [
-        "Country: US, from DB-IP dbip-country-lite, ",
+        "Country: United States, from DB-IP dbip-country-lite, ",
         "Network: Google LLC (AS15169), from ip-location-db origin-asn, ",
     ] {
         assert!(
@@ -2085,8 +2113,14 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
 fn peer_names_the_built_in_country_of_two_home_lines_with_no_city_file() {
     let scratch = Scratch::new();
     for (peer, line) in [
-        ("165.120.0.1", "Country: GB, from DB-IP dbip-country-lite, "),
-        ("90.94.0.1", "Country: ES, from DB-IP dbip-country-lite, "),
+        (
+            "165.120.0.1",
+            "Country: United Kingdom, from DB-IP dbip-country-lite, ",
+        ),
+        (
+            "90.94.0.1",
+            "Country: Spain, from DB-IP dbip-country-lite, ",
+        ),
     ] {
         let printed = run(&scratch, &["peer", "--peer", peer]);
         assert_eq!(printed.code, 0, "{}", printed.errors);
@@ -2488,5 +2522,96 @@ fn peer_ends_its_text_in_one_newline() {
         outcome.output.ends_with("\nNever seen.\n"),
         "{}",
         outcome.output
+    );
+}
+
+#[test]
+fn hide_addresses_covers_peers_in_every_line_and_own_addresses_only_with_both_on() {
+    const COVERED: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+    let scratch = Scratch::new();
+    let watched = run_on(
+        &scratch,
+        &["watch", "--for", "1"],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert_eq!(watched.code, 0, "{}", watched.errors);
+    assert_eq!(
+        run(&scratch, &["set", "privacy.addresses", "hidden"]).code,
+        0
+    );
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["label", "--peer", OLDER_PEER, "--text", "Google"]
+        )),
+        (
+            0,
+            format!("Saved {COVERED}'s label, Google.\n").as_str(),
+            ""
+        )
+    );
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", OLDER_PEER, "--add", "Watch"]
+        )),
+        (0, format!("Added {COVERED} to Watch.\n").as_str(), "")
+    );
+    let history = run(&scratch, &["history"]).output;
+    assert!(
+        history.starts_with(&format!("1. {COVERED} Seen in 1 sniff")),
+        "{history}"
+    );
+    let peer = run(&scratch, &["peer", "--peer", OLDER_PEER]).output;
+    assert!(peer.starts_with(&format!("{COVERED}\n")), "{peer}");
+    let again = run_on(
+        &scratch,
+        &["watch", "--for", "1"],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert!(again.output.contains(COVERED), "{}", again.output);
+    let table = scratch.path().join("table.csv");
+    let saved = run_on(
+        &scratch,
+        &["watch", "--for", "1", "--save", &table.to_string_lossy()],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert_eq!(saved.code, 0, "{}", saved.errors);
+    let written = fs::read_to_string(&table).expect("the table file");
+    assert!(written.contains(COVERED), "{written}");
+    assert!(!written.contains(OLDER_PEER), "{written}");
+    for outcome in [&history, &peer, &again.output] {
+        assert!(!outcome.contains(OLDER_PEER), "{outcome}");
+    }
+    let adapters = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(adapters.contains("192.168.1.17/24"), "{adapters}");
+    assert_eq!(
+        run(&scratch, &["set", "privacy.own-addresses", "hidden"]).code,
+        0
+    );
+    let covered = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(covered.contains(&format!("{COVERED}/24")), "{covered}");
+    assert!(!covered.contains("192.168.1.17"), "{covered}");
+    assert_eq!(
+        run(&scratch, &["set", "privacy.addresses", "shown"]).code,
+        0
+    );
+    let shown = run_on(&scratch, &["adapters"], Vec::new()).output;
+    assert!(shown.contains("192.168.1.17/24"), "{shown}");
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", OLDER_PEER, "--remove", "Watch"]
+        )),
+        (0, format!("Took {OLDER_PEER} off Watch.\n").as_str(), "")
     );
 }

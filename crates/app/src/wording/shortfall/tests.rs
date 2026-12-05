@@ -23,11 +23,11 @@ fn names_what_fell_short_and_what_to_do() {
         ),
         (
             Shortfall::Failed(Fault::EndedOnItsOwn),
-            "Sniffer's capture stopped. The capture ended on its own. Run the command again to start a new capture.",
+            "The capture ended on its own. Run the command again to start a new capture.",
         ),
         (
             Shortfall::Failed(Fault::PanickedUnsaid),
-            "Sniffer's capture stopped. It didn't say why. Run the command again to start a new capture.",
+            "The capture stopped because its thread panicked without saying why. Run the command again to start a new capture.",
         ),
         (
             Shortfall::Unechoed {

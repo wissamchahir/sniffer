@@ -44,6 +44,7 @@ The `profiling` profile inherits `release` with full debug information, no strip
 - SQLite isn't a crate: on Windows the engine links Windows' own `winsqlite3.dll`, and elsewhere the system's SQLite, for the tests.
   On Windows 11 Pro 10.0.26200 on 2026-11-26, `winsqlite3.dll` is SQLite 3.51.1, the version `sqlite3_libversion()` returned in PowerShell through `Add-Type -Namespace Probe -Name Sqlite -MemberDefinition '[DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] public static extern System.IntPtr sqlite3_libversion();'` and `[Runtime.InteropServices.Marshal]::PtrToStringAnsi([Probe.Sqlite]::sqlite3_libversion())`.
   The file's version resource, `(Get-Item C:\Windows\System32\winsqlite3.dll).VersionInfo.FileVersion`, says 3.51.1 too.
+- `crates/engine/src/formats/windows.rs` reads the Region settings once when the engine starts, and converts each date to the PC's time zone with `kernel32.dll`.
 - `crates/engine/src/local_time/windows.rs` loads `icu.dll` from System32 the first time a peer's local time is asked for, so no other command loads it.
 - `crates/engine/zones.sh` downloads GeoNames' cities5000 file, cuts it to four columns and writes `crates/engine/src/location/geonames-cities5000.tsv`.
 - Nothing in the build downloads anything once Cargo has fetched the crates.

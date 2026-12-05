@@ -24,6 +24,7 @@ use crate::block::Subnet;
 use crate::capturing::{CaptureState, Closing, Feed};
 use crate::datagram::{Datagram, Direction};
 use crate::folders::{FolderError, Folders};
+use crate::formats::{Addresses, Clock, DateZone, Dates, FormatChoices, Numbers};
 use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -32,7 +33,7 @@ use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 use crate::service::{Changes, Sink, start};
 use crate::session::Stay;
-use crate::setting::Setting;
+use crate::setting::{Setting, WindowWord};
 use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
 use crate::storage::history;
 use crate::storage::history::tests::datagram_at;
@@ -141,6 +142,12 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
         (Setting::LookupsEnabled, "off"),
         (Setting::CityColumn, "on"),
         (Setting::ZoneColumn, "on"),
+        (Setting::Clock, "24-hour"),
+        (Setting::Dates, "d MMM yyyy"),
+        (Setting::Numbers, "space-comma"),
+        (Setting::DateZone, "utc"),
+        (Setting::Addresses, "Hidden"),
+        (Setting::OwnAddresses, "hidden"),
     ];
     for (setting, text) in edits {
         let edit = setting.edit(text).expect("a value of the right kind");
@@ -159,7 +166,13 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
             "off",
             "on",
             "off",
-            "on"
+            "on",
+            "24-hour",
+            "d MMM yyyy",
+            "space-comma",
+            "utc",
+            "hidden",
+            "hidden"
         ]
     );
     assert_eq!(storage.stop(), Ok(()));
@@ -167,7 +180,58 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
     assert_eq!(reopened.setting(Setting::CityColumn), "on");
     assert_eq!(reopened.setting(Setting::RegionColumn), "off");
     assert_eq!(reopened.setting(Setting::ZoneColumn), "on");
+    assert_eq!(
+        reopened.format_choices(),
+        FormatChoices {
+            clock: Clock::TwentyFourHour,
+            dates: Dates::parse("d MMM yyyy").expect("a pattern"),
+            numbers: Numbers::SpaceComma,
+            zone: DateZone::Utc,
+            addresses: Addresses::Hidden,
+            own_addresses: Addresses::Hidden,
+        }
+    );
     assert_eq!(reopened.stop(), Ok(()));
+}
+
+#[test]
+fn takes_hide_addresses_from_the_window_until_the_shared_setting_is_saved() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens");
+    let word = |text: &str| WindowWord::parse(text).expect("a window word");
+    assert_eq!(
+        storage.edit(Edit::Set(vec![
+            SettingValue::Window {
+                name: word("addresses"),
+                value: word("hidden"),
+            },
+            SettingValue::Window {
+                name: word("own-addresses"),
+                value: word("hidden"),
+            },
+        ])),
+        Ok(())
+    );
+    assert_eq!(storage.stop(), Ok(()));
+    let reopened = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens again");
+    let choices = reopened.format_choices();
+    assert_eq!(
+        (choices.addresses, choices.own_addresses),
+        (Addresses::Hidden, Addresses::Hidden)
+    );
+    let edit = Setting::Addresses
+        .edit("shown")
+        .expect("a value of the right kind");
+    assert_eq!(reopened.edit(edit), Ok(()));
+    assert_eq!(reopened.stop(), Ok(()));
+    let last = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens a third time");
+    let kept = last.format_choices();
+    assert_eq!(
+        (kept.addresses, kept.own_addresses),
+        (Addresses::Shown, Addresses::Hidden)
+    );
+    assert_eq!(kept.own(), Addresses::Shown);
+    assert_eq!(last.stop(), Ok(()));
 }
 
 #[test]

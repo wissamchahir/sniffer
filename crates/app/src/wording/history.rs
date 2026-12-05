@@ -8,7 +8,7 @@ use sniffer_engine::times::Overview;
 
 use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted, packets_text};
 use super::sightings::NEVER;
-use super::{UNKNOWN, duration, shown, traffic, utc};
+use super::{UNKNOWN, date_time, shown, traffic};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
 pub(crate) const EMPTY_HISTORY: &str = "Your history is empty.";
@@ -19,8 +19,8 @@ pub(crate) fn peer_summary(found: &PeerSummary) -> String {
         counted(found.sniffs, "sniff", "sniffs"),
         counted(found.join_count, "join", "joins"),
         counted(found.rejoins(), "rejoin", "rejoins"),
-        utc(found.first_seen),
-        utc(found.last_seen)
+        date_time(found.first_seen),
+        date_time(found.last_seen)
     )
 }
 
@@ -80,12 +80,12 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
                     .last_session
                     .map(|present_times| present_times.first_seen),
                 UNKNOWN,
-                utc,
+                date_time,
             ),
             or_text(
                 times.all_time.map(|present_times| present_times.first_seen),
                 UNKNOWN,
-                utc,
+                date_time,
             ),
         ],
         vec![
@@ -95,12 +95,12 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
                     .last_session
                     .map(|present_times| present_times.last_seen),
                 UNKNOWN,
-                utc,
+                date_time,
             ),
             or_text(
                 times.all_time.map(|present_times| present_times.last_seen),
                 UNKNOWN,
-                utc,
+                date_time,
             ),
         ],
         vec![
@@ -110,14 +110,14 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
                     .last_session
                     .and_then(|present_times| present_times.last_rejoin),
                 NEVER,
-                utc,
+                date_time,
             ),
             or_text(
                 times
                     .all_time
                     .and_then(|present_times| present_times.last_rejoin),
                 NEVER,
-                utc,
+                date_time,
             ),
         ],
         vec![
@@ -125,12 +125,12 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
             or_text(
                 times.last_session.map(|present_times| present_times.stayed),
                 UNKNOWN,
-                duration,
+                text::stay,
             ),
             or_text(
                 times.all_time.map(|present_times| present_times.stayed),
                 UNKNOWN,
-                duration,
+                text::stay,
             ),
         ],
     ]
@@ -149,8 +149,8 @@ pub(crate) fn join_lines(join: &StoredJoin) -> [String; 8] {
         format!(
             "  Sniff {}, from {} to {}, sent {}, received {}",
             join.sniff,
-            utc(join.first),
-            utc(join.last),
+            date_time(join.first),
+            date_time(join.last),
             traffic(join.sent),
             traffic(join.received)
         ),
@@ -200,12 +200,12 @@ fn peaks(direction: &str, peaks: Peaks) -> String {
         peak(peaks.packets, |peak| format!(
             "{}/s at {}",
             packets_text(peak.rate.packets),
-            text::utc(peak.start)
+            text::date_time(peak.start)
         )),
         peak(peaks.bytes, |peak| format!(
             "{}/s at {}",
             text::size(peak.rate.bytes),
-            text::utc(peak.start)
+            text::date_time(peak.start)
         ))
     )
 }
@@ -329,7 +329,7 @@ mod tests {
         };
         assert_eq!(
             peer_summary(&found),
-            "Seen in 1 sniff, 3 joins, 2 rejoins, first 2025-11-07 14:56:25 UTC, last 2025-11-07 15:56:25 UTC"
+            "Seen in 1 sniff, 3 joins, 2 rejoins, first 2025-11-07 14:56, last 2025-11-07 15:56"
         );
     }
 
@@ -375,7 +375,7 @@ mod tests {
         };
         assert_eq!(
             peaks("sent", packets),
-            "  Highest sent: 1 packet/s at 1970-01-01 00:00:00 UTC, none"
+            "  Highest sent: 1 packet/s at 1970-01-01 00:00, none"
         );
     }
 

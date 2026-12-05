@@ -4,8 +4,8 @@ use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tests::past_first_run;
 use crate::tests::{
-    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, is_painted, label, refresh, save,
-    search,
+    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, is_painted, label, refresh,
+    right_click, save, search,
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{
@@ -264,7 +264,7 @@ fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
         "Received of 203.0.113.10: 480 B",
         "Sent of 203.0.113.10: 480 B",
         "Address of 203.0.113.10: 203.0.113.10",
-        "Seen before of 203.0.113.10: ",
+        "Seen before of 203.0.113.10: Unknown",
         "Received/s of 203.0.113.21: ",
         "Stayed of 203.0.113.30: ",
     ] {
@@ -276,7 +276,7 @@ fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
 fn clicking_a_row_selects_its_peer(app: &mut TestAppContext) {
     let (shell, window) = open(app);
     assert_eq!(shell.read_with(window, |view, _| view.selected()), None);
-    click(window, "Network of 203.0.113.21: ");
+    click(window, "Network of 203.0.113.21: Unknown");
     assert_eq!(
         shell.read_with(window, |view, _| view.selected()),
         Some(IpAddr::V4(LATE_LEAVER))
@@ -405,7 +405,7 @@ fn the_details_beside_the_table_hide_seen_before_and_last_packet_when_they_crowd
     let (_, window) = open(app);
     assert!(is_drawn(window, "heading Seen before"));
     assert!(is_drawn(window, "heading Last packet"));
-    click(window, "Network of 203.0.113.21: ");
+    click(window, "Network of 203.0.113.21: Unknown");
     assert!(!is_drawn(window, "heading Seen before"));
     assert!(!is_drawn(window, "heading Last packet"));
     assert!(is_drawn(window, "heading Address"));
@@ -822,4 +822,42 @@ fn a_shown_card_follows_a_change_to_dark(app: &mut TestAppContext) {
     window.run_until_parked();
     assert!(is_drawn(window, NO_DIRECT_LINK_CARD), "the card stays");
     assert!(is_painted(window, "Card 203.0.113.30", dark));
+}
+
+#[gpui::test]
+fn right_clicking_a_row_puts_the_menu_in_place_of_its_card(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    hover(window, UNANSWERED_ROW, Duration::from_secs(1));
+    assert!(is_drawn(window, NO_DIRECT_LINK_CARD));
+    right_click(window, UNANSWERED_ROW);
+    assert!(is_drawn(window, "Menu Copy address"));
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+}
+
+#[gpui::test]
+fn a_selected_row_holds_the_order_until_the_selection_ends(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_keeping(app, &scratch);
+    let player = "Address of 203.0.113.10: 203.0.113.10";
+    let unanswered = "Address of 203.0.113.30: 203.0.113.30";
+    save(&shell, window, vec![label(IpAddr::V4(UNANSWERED), "Zed")]);
+    click(window, "heading Label");
+    click(window, "Network of 203.0.113.30: Unknown");
+    assert!(top(window, unanswered) < top(window, player));
+    save(&shell, window, vec![label(IpAddr::V4(PLAYER), "Ana")]);
+    assert!(
+        top(window, unanswered) < top(window, player),
+        "the rows stay where they were while one is selected"
+    );
+    shell.update_in(window, |view, view_window, view_context| {
+        view.close_details(view_window, view_context);
+    });
+    window.run_until_parked();
+    assert!(
+        top(window, player) < top(window, unanswered),
+        "the table sorts again once nothing is selected"
+    );
 }

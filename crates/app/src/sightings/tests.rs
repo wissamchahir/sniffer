@@ -293,7 +293,7 @@ fn shows_a_peers_zone_and_local_time_each_with_its_source() {
         lines(Some(at(Some(saturday)))),
         [
             "Time zone: America/Chicago, from RDAP, 2026-11-07",
-            "Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules",
+            "Local time: Saturday 06:00, UTC-6, from Windows' time zone rules",
         ]
     );
     assert_eq!(
@@ -339,8 +339,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     assert!(header.contains("Session"), "{header}");
     assert!(
         text.lines()
-            .any(|line| line.contains("Player, joined, 2 rejoins")
-                && line.ends_with("1 minute 30 seconds")),
+            .any(|line| line.contains("Player, joined, 2 rejoins") && line.ends_with("1 min 30 s")),
         "{text}"
     );
     let types = render(&capture(), &sightings, now(), Layout::Types);
@@ -431,14 +430,11 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
 #[test]
 fn writes_the_seconds_since_the_last_packet() {
     let ago = |seconds| since(Some(now()), now() + Duration::from_secs(seconds));
-    assert_eq!(ago(0), "0 seconds ago");
-    assert_eq!(
-        since(Some(now() + Duration::from_secs(2)), now()),
-        "0 seconds ago"
-    );
-    assert_eq!(ago(1), "1 second ago");
-    assert_eq!(ago(95), "1 minute ago");
-    assert_eq!(ago(7_300), "2 hours ago");
+    assert_eq!(ago(0), "now");
+    assert_eq!(since(Some(now() + Duration::from_secs(2)), now()), "now");
+    assert_eq!(ago(1), "1 s");
+    assert_eq!(ago(95), "1 min");
+    assert_eq!(ago(7_300), "2 h");
     assert_eq!(since(None, now()), "Unknown");
 }
 
@@ -526,7 +522,7 @@ fn words_one_frame_from_the_typed_sightings() {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
     assert!(!text.contains("Label: 74.125.250.129"), "{text}");
-    let lobby = "Lobby since 2026-11-07 11:58:25 UTC, 22 players\n";
+    let lobby = "Lobby since 2026-11-07 11:58, 22 players\n";
     assert!(text.contains(lobby), "{text}");
     assert!(
         text.find(lobby) < text.find("Device 192.168.1.17"),
@@ -923,7 +919,7 @@ fn shows_the_country_and_network_its_sighting_carries() {
             .to_owned()
     };
     let located_row = row("74.125.250.129");
-    assert!(located_row.starts_with("US"), "{located_row}");
+    assert!(located_row.starts_with("United States"), "{located_row}");
     assert!(
         located_row.contains("Google LLC (AS15169)"),
         "{located_row}"

@@ -11,9 +11,7 @@ use sniffer_engine::devices::{DeviceChoice, Neighbour};
 use sniffer_engine::npcap::{Defect, Version};
 use sniffer_engine::uplink::{Capability, Signal, Tethering};
 
-use super::capture::{
-    DOWNLOAD, NO_HARDWARE_ADDRESS, capture_failure, neighbour_problem, origin, summary, unlisted,
-};
+use super::capture::{DOWNLOAD, NO_HARDWARE_ADDRESS, neighbour_problem, origin, summary, unlisted};
 use super::general::{
     ADAPTER_OPTION, JSON_OPTION, counted, duration, ipv6_packets, packets_text, peers_text, said,
     shown, teredo_packets,
@@ -411,7 +409,7 @@ fn capture_failed(failure: &Fault) -> Problem {
     };
     Problem {
         title: "The capture stopped".to_owned(),
-        why: format!("Reason: {}", capture_failure(failure)),
+        why: sniffer_wording::capture_stopped(failure),
         remedy: remedy.to_owned(),
     }
 }
@@ -930,7 +928,7 @@ mod tests {
         let ended = only(Finding::CaptureFailed(Fault::EndedOnItsOwn));
         assert_eq!(
             problem_block(&ended),
-            "1. The capture stopped\n   Reason: The capture ended on its own\n   What to do: \
+            "1. The capture stopped\n   The capture ended on its own.\n   What to do: \
              run sniffer check again, or pick another adapter with sniffer adapters \
              and sniffer choose --adapter ID.\n"
         );

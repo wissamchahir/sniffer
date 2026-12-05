@@ -137,7 +137,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
     );
     assert!(
             shown_with_a_clock.contains(
-                "  Region and city     Madrid, Madrid\n  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Sunday 9:40 PM, UTC+1, from Windows' time zone rules\n  Abuse contact"
+                "  Region and city     Madrid, Madrid\n  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Sunday 21:40, UTC+1, from Windows' time zone rules\n  Abuse contact"
             ),
             "{shown_with_a_clock}"
         );

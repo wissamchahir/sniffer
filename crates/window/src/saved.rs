@@ -14,6 +14,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::capturing::CaptureState;
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{NotebookFile, SavedList};
 use sniffer_engine::text;
@@ -83,7 +84,7 @@ pub(crate) struct Saved<'shell> {
     pub(crate) sightings: Option<&'shell Sightings>,
     pub(crate) view: Option<&'shell View>,
     pub(crate) list: Option<&'shell str>,
-    pub(crate) has_city: bool,
+    pub(crate) places: Option<PlaceColumns>,
     pub(crate) query: &'shell Query,
     pub(crate) row_height: f32,
     pub(crate) text: TextSize,
@@ -136,7 +137,10 @@ impl Saved<'_> {
             Some(Column::Address),
             Some(Column::Country),
             (self.room >= NETWORK_ROOM).then_some(Column::Network),
-            (self.has_city && self.room >= CITY_ROOM).then_some(Column::City),
+            (self.places.is_some_and(|columns| {
+                columns.is_shown(PlaceColumn::City) || columns.is_shown(PlaceColumn::Region)
+            }) && self.room >= CITY_ROOM)
+                .then_some(Column::City),
             lists.map(Column::Lists),
             (self.room >= NOTE_ROOM).then_some(Column::Note),
         ]
@@ -185,16 +189,15 @@ impl Saved<'_> {
             Column::Address => wording::address(address, self.addresses),
             Column::Country => sighting
                 .and_then(|found| found.country.as_ref())
-                .map_or_else(String::new, |country| {
-                    country.name().unwrap_or(&country.code).to_owned()
-                }),
+                .map_or_else(String::new, |country| country.shown_name().to_owned()),
             Column::Network => sighting
                 .and_then(|found| found.network.as_ref())
                 .map_or_else(String::new, wording::network),
             Column::City => sighting
                 .and_then(|found| found.place.as_ref())
-                .and_then(|place| place.city.as_deref().or(place.region.as_deref()))
-                .map_or_else(String::new, text::shown),
+                .zip(self.places)
+                .and_then(|(place, columns)| wording::city_and_region(&place.within(columns)))
+                .unwrap_or_default(),
             Column::Lists(_) => self
                 .other_lists(address)
                 .into_iter()

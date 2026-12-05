@@ -441,7 +441,9 @@ impl Command {
                 | Self::ChangeColorway
                 | Self::Arrange(_, Arrange::Rename)
                 | Self::Setting(settings::Next {
-                    change: settings::Change::ChooseFont(_),
+                    change: settings::Change::ChooseFont(_)
+                        | settings::Change::ChooseDates
+                        | settings::Change::ChooseNumbers,
                     ..
                 })
         )

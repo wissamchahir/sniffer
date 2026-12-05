@@ -233,7 +233,7 @@ pub(crate) fn capture(capture: &Snapshot) -> Empty {
     match &capture.state {
         CaptureState::Stopped => startable(capture, wording::NO_CAPTURE_RUNNING.into()),
         CaptureState::Failed { reason, .. } => {
-            startable(capture, wording::why_the_capture_failed(reason).into())
+            startable(capture, sniffer_wording::capture_stopped(reason).into())
         }
         CaptureState::Capturing { .. } => {
             Empty::command(wording::NO_PEER_YET, Command::CheckCaptureSetup)

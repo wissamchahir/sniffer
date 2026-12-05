@@ -619,7 +619,7 @@ fn says_when_packets_were_left_behind() {
         .split("leaving ")
         .nth(1)
         .and_then(|clause| clause.split(' ').next())
-        .and_then(|count| count.parse::<u64>().ok())
+        .and_then(|count| count.replace(',', "").parse::<u64>().ok())
         .expect("the saved line names the packets left behind");
     assert!(left_behind > 0, "{saved}");
 }

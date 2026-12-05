@@ -60,24 +60,26 @@ pub(super) fn list(
         ("list", Json::text(list)),
         ("is_listed", Json::Flag(is_add)),
     ]);
-    let (edit, done) = if is_add {
-        (
-            Edit::AddToList {
-                list: list_name,
-                peers: BTreeSet::from([peer]),
-            },
-            wording::added(peer, list),
-        )
+    let peers = BTreeSet::from([peer]);
+    let edit = if is_add {
+        Edit::AddToList {
+            list: list_name,
+            peers,
+        }
     } else {
-        (
-            Edit::RemoveFromList {
-                list: list_name,
-                peers: BTreeSet::from([peer]),
-            },
-            wording::removed(peer, list),
-        )
+        Edit::RemoveFromList {
+            list: list_name,
+            peers,
+        }
     };
-    save(host, edit, output, format, &done, json)
+    let done = || {
+        if is_add {
+            wording::added(peer, list)
+        } else {
+            wording::removed(peer, list)
+        }
+    };
+    save(host, edit, output, format, done, json)
 }
 
 fn list_name(list: &str) -> Result<ListName, CommandFailure> {

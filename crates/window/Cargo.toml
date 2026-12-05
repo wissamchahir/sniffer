@@ -11,6 +11,7 @@ gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui-component = "=0.12.0"
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["font-kit", "runtime_shaders"] }
 sniffer-engine = { path = "../engine", version = "0.1.0" }
+sniffer-wording = { path = "../wording", version = "0.1.0" }
 strum = { version = "=0.28.0", features = ["derive"] }
 
 [target."cfg(windows)".dependencies]

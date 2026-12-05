@@ -254,6 +254,7 @@ pub(crate) struct Peer<'view> {
     pub(crate) index: usize,
     pub(crate) place: &'view Place,
     pub(crate) is_selected: bool,
+    pub(crate) has_card: bool,
     pub(crate) addresses: Addresses,
     pub(crate) sparkline: Option<Sparkline>,
     pub(crate) lists: Vec<&'view SavedList>,
@@ -314,7 +315,7 @@ pub(crate) fn rows(
     query: &Query,
     (notebook, filters): (Option<&NotebookFile>, &Filters),
 ) -> Vec<usize> {
-    peers::rows(&view.sightings, place, sort, view.now)
+    peers::rows(&view.sightings, place, sort, (view.now, view.places))
         .into_iter()
         .filter(|index| {
             view.sightings.rows.get(*index).is_some_and(|sighting| {
@@ -336,7 +337,12 @@ pub(crate) fn text(
         .iter()
         .chain(&layout.middle)
         .filter(|&&(column, _)| column != Column::Traffic)
-        .map(|&(column, _)| wording::cell(&column.value(sighting, status, view.now), addresses))
+        .map(|&(column, _)| {
+            wording::cell(
+                &column.value(sighting, status, (view.now, view.places)),
+                addresses,
+            )
+        })
         .collect::<Vec<_>>()
         .join("\t")
 }
@@ -721,12 +727,11 @@ pub(crate) fn row(
                 if column == Column::Traffic {
                     return traffic(peer.sparkline.clone(), width, address, (tokens, inks));
                 }
-                let text = wording::cell(
-                    &column.value(sighting, status, peer.view.now),
-                    peer.addresses,
-                );
+                let value = column.value(sighting, status, (peer.view.now, peer.view.places));
+                let text = wording::cell(&value, peer.addresses);
                 let selector = format!("{} of {address}: {text}", wording::heading(column));
                 let color = ink(peer.place, status, column, tokens)
+                    .or_else(|| value.is_unknown().then_some(tokens.faint))
                     .or_else(|| column.is_muted().then_some(tokens.muted));
                 let flag = sighting
                     .country
@@ -851,7 +856,9 @@ pub(crate) fn row(
             })
             .children(band(layout, across, [left, middle]))
             .on_drag(Dragged::of(peer.carried.clone()), lists::carry(tokens))
-            .hoverable_tooltip(card.shown())
+            .when(peer.has_card, |carded| {
+                carded.hoverable_tooltip(card.shown())
+            })
             .on_click(context.listener(
                 move |shell, event: &ClickEvent, event_window, shell_context| {
                     let click = Click::of(event.modifiers(), shell_context);

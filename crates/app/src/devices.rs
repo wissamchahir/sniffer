@@ -148,5 +148,5 @@ fn addresses(addresses: &[IpAddr]) -> String {
     if addresses.is_empty() {
         return UNKNOWN.to_owned();
     }
-    wording::addresses_text(addresses)
+    wording::own_addresses_text(addresses)
 }

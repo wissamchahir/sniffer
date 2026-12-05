@@ -687,19 +687,13 @@ fn a_capture_whose_adapter_went_away_offers_choose_adapter(app: &mut TestAppCont
         ),
     );
     fail(&shell, window);
-    assert!(is_drawn(
-        window,
-        "The capture stopped because the adapter went away."
-    ));
+    assert!(is_drawn(window, "The capture stopped without saying why."));
     assert!(!is_drawn(window, "Retry"));
     tick(window, LONGER_THAN_A_NOTICE);
     click(window, "Choose adapter");
     tick(window, SETTLED);
     assert!(is_drawn(window, "Heading Adapter"));
-    assert!(!is_drawn(
-        window,
-        "The capture stopped because the adapter went away."
-    ));
+    assert!(!is_drawn(window, "Choose adapter"));
 }
 
 #[gpui::test]
@@ -708,10 +702,7 @@ fn a_capture_that_ended_on_its_own_offers_retry_which_starts_it_again(app: &mut 
     let capture = TestCapture::with(vec![wi_fi()], Opening::Fails(Fault::EndedOnItsOwn));
     let (shell, window) = open_on(app, engine_keeping(&scratch, capture.clone()));
     fail(&shell, window);
-    assert!(is_drawn(
-        window,
-        "The capture stopped because the capture ended on its own."
-    ));
+    assert!(is_drawn(window, "The capture ended on its own."));
     assert!(!is_drawn(window, "Choose adapter"));
     assert_eq!(capture.open_count(), 1);
     tick(window, SETTLED);
@@ -938,7 +929,7 @@ fn a_long_notice_wraps_inside_a_narrow_window(app: &mut TestAppContext) {
     window.simulate_resize(gpui::size(px(300.0), px(500.0)));
     tick(window, SETTLED);
     fail(&shell, window);
-    let title = bounds_of(window, "The capture stopped because the adapter went away.");
+    let title = bounds_of(window, "The capture stopped without saying why.");
     let answer = bounds_of(window, "Choose adapter");
     assert!(
         title.size.height > px(tokens::LINE_HEIGHT),

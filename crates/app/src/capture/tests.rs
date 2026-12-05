@@ -623,8 +623,8 @@ fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country        Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet  Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             United States  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 min        Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
     assert_eq!(outcome.errors, "");
@@ -662,8 +662,8 @@ fn names_the_process_beside_each_peer_of_the_one_you_name() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Watching only CS2's traffic\nCapturing, run 1\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
-             US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
+             Country        Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet  Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
+             United States  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 min        Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
         )
     );
 }
@@ -719,9 +719,9 @@ fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
-             Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country        Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet  Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             United States  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 min        Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
+             Unknown        198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 min        Unknown  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
 }
@@ -768,8 +768,7 @@ fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
         )
     });
     assert_eq!(outcome.code, 0);
-    let spoofing =
-        "Someone on this network may be ARP spoofing. Sniffer only listens and changed nothing.";
+    let spoofing = "Warning: Someone on this network may be ARP spoofing.";
     assert_eq!(
         outcome
             .output
@@ -778,10 +777,10 @@ fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
             .collect::<Vec<_>>(),
         [
             format!(
-                "Warning: 192.168.137.1 was at 2C:30:33:01:02:03 and now answers from B2:E8:59:76:0C:90. {spoofing}"
+                "{spoofing} 192.168.137.1 was at 2C:30:33:01:02:03 and now answers from B2:E8:59:76:0C:90. Sniffer only listens and changed nothing."
             ),
             format!(
-                "Warning: B2:E8:59:76:0C:90 claimed 192.168.137.31 and now also claims 192.168.137.1. {spoofing}"
+                "{spoofing} B2:E8:59:76:0C:90 claimed 192.168.137.31 and now also claims 192.168.137.1. Sniffer only listens and changed nothing."
             ),
         ]
     );
@@ -864,11 +863,11 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
         last_frame(&outcome.output),
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
-             Lobby since 2026-11-07 11:58:00 UTC, 1 player\n\
+             Lobby since 2026-11-07 11:58, 1 player\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
-             US       74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, joined       0 seconds\n\
-             Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, joined  0 seconds\n"
+             Country        Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet  Hops     Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
+             United States  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 min        Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, joined       0 s\n\
+             Unknown        198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 min        Unknown  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, joined  0 s\n"
         )
     );
 }
@@ -1186,7 +1185,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     assert!(
-        last_frame(&text).contains("Stopped, run 1: libpcap error: The adapter refused Npcap"),
+        last_frame(&text).contains("Stopped, run 1. The capture stopped because Npcap reported an error: libpcap error: The adapter refused Npcap."),
         "{text}"
     );
 }
@@ -1587,11 +1586,12 @@ fn prints_the_players_columns_by_default() {
     assert_eq!(table.len(), 2, "{frame}");
     assert_eq!(
         table[0],
-        "State  Address         Country  Network     Packets/s    Last packet  Seen before"
+        "State  Address         Country        Network     Packets/s    Last packet  Seen before"
     );
     assert!(
-        table[1]
-            .ends_with("  74.125.250.129  US       Google LLC  0 in, 0 out  2 min        Never"),
+        table[1].ends_with(
+            "  74.125.250.129  United States  Google LLC  0 in, 0 out  2 min        Never"
+        ),
         "{frame}"
     );
     assert!(!frame.contains("Lookups"), "{frame}");
@@ -1968,7 +1968,7 @@ fn ends_saying_why_when_the_capture_fails() {
     let last = last_frame(&outcome.output);
     assert!(
         last.contains(&format!(
-            "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: libpcap error: The adapter refused Npcap\n0 peers\n"
+            "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1. The capture stopped because Npcap reported an error: libpcap error: The adapter refused Npcap.\n0 peers\n"
         )),
         "{last}"
     );
@@ -2025,7 +2025,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     let last = last_frame(&text);
     assert!(
         last.contains(
-            "Stopped, run 2: Sniffer couldn't start the capture: the adapter refused Npcap\n"
+            "Stopped, run 2. The capture stopped because its thread didn\u{2019}t start: the adapter refused Npcap.\n"
         ),
         "{text}"
     );

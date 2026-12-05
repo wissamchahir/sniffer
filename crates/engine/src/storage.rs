@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use crate::adapter::Choice;
 use crate::alerts::{AlertSettings, switch_word};
 use crate::devices::DeviceChoice;
+use crate::formats::FormatChoices;
 use crate::mirroring::Mirroring;
 use crate::setting::{PlaceColumns, Setting, WindowWord};
 
@@ -117,7 +118,18 @@ impl Stored {
                     .is_some_and(|column| self.columns().is_shown(column)),
             )
             .to_owned(),
+            Setting::Clock => self.format_choices().clock.word().to_owned(),
+            Setting::Dates => self.format_choices().dates.word().to_owned(),
+            Setting::Numbers => self.format_choices().numbers.word().to_owned(),
+            Setting::DateZone => self.format_choices().zone.word().to_owned(),
+            Setting::Addresses => self.format_choices().addresses.word().to_owned(),
+            Setting::OwnAddresses => self.format_choices().own_addresses.word().to_owned(),
         }
+    }
+
+    #[must_use]
+    pub fn format_choices(&self) -> FormatChoices {
+        self.settings.formats().clone()
     }
 
     #[must_use]

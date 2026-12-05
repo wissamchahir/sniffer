@@ -1,4 +1,4 @@
-use super::{Category, Facts, entries, found};
+use super::{Category, Control, Facts, Key, entries, found};
 use crate::choices::{Choices, FirstRun};
 use crate::keymap::Keys;
 use crate::palette::System;
@@ -14,15 +14,19 @@ use gpui::{Anchor, Entity, Modifiers, MouseButton, TestAppContext, VisualTestCon
 use gpui_component::{Theme, ThemeMode};
 use sniffer_engine::alerts::{AlertKind, Delivery};
 use sniffer_engine::effects::Motion;
+use sniffer_engine::formats::{
+    Addresses, Clock, DateStyle, DateZone, Dates, FormatChoices, Formats, Numbers,
+};
 use sniffer_engine::hiding::Target;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::setting::{PlaceColumn, WindowWord};
 use sniffer_engine::storage::{Edit, SettingValue};
 use sniffer_engine::testing::{FRIEND, Scratch, TestCapture, outdated_npcap};
+use sniffer_engine::text;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
 const ROW: &str = "Address of 8.8.8.8: 8.8.8.8";
@@ -59,7 +63,11 @@ fn a_category_lists_its_own_settings_and_a_search_looks_through_every_category()
             "Light colorway",
             "Dark colorway",
             "Interface font",
-            "Figures font"
+            "Figures font",
+            "Clock",
+            "Dates",
+            "Numbers",
+            "Use UTC"
         ]
     );
     assert_eq!(
@@ -192,6 +200,20 @@ fn a_theme_chosen_in_settings_wins_over_the_system_and_stays_after_a_restart(
     let colorways = reopened.read_with(again, |view, _| view.window_choices().colorways);
     assert_eq!(colorways.of(Appearance::Dark), Accent::Ember);
     assert_eq!(colorways.of(Appearance::Light), Accent::Ultramarine);
+}
+
+fn saved_formats(shell: &Entity<Shell>, window: &mut VisualTestContext) -> FormatChoices {
+    shell.update(window, |view, _| {
+        let chosen = view
+            .engine()
+            .sniffer()
+            .expect("the engine runs")
+            .formats()
+            .choices()
+            .clone();
+        view.engine_mut().stop();
+        chosen
+    })
 }
 
 fn window_words(
@@ -345,10 +367,7 @@ fn hide_addresses_covers_the_table_the_details_and_saved_people_but_copies_the_r
     );
     click(window, "All saved");
     assert!(is_drawn(window, covered_row));
-    assert_eq!(
-        window_words(&shell, window).get(&word("addresses")),
-        Some(&word("hidden"))
-    );
+    assert_eq!(saved_formats(&shell, window).addresses, Addresses::Hidden);
     let (_, again) = capturing(app, engine_keeping(&scratch, hearing(&[GOOGLE])), 1);
     assert!(is_drawn(again, covered_row));
 }
@@ -365,8 +384,8 @@ fn hide_my_own_addresses_too_shows_only_while_hide_addresses_is_on_and_is_kept(
     click(window, "Hide my own addresses too Off");
     assert!(is_drawn(window, "Hide my own addresses too On"));
     assert_eq!(
-        window_words(&shell, window).get(&word("own-addresses")),
-        Some(&word("hidden"))
+        saved_formats(&shell, window).own_addresses,
+        Addresses::Hidden
     );
     click(window, "Hide addresses On");
     assert!(!is_drawn(window, "Hide my own addresses too On"));
@@ -1183,4 +1202,105 @@ fn the_keyboard_alone_reaches_and_changes_a_setting(app: &mut TestAppContext) {
         window_words(&shell, window).get(&word("details")),
         Some(&word("below"))
     );
+}
+
+#[gpui::test]
+fn picks_each_format_in_appearance_and_the_engine_keeps_them(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Appearance");
+    click(window, "Dates");
+    assert!(is_drawn(window, "Row 28/11/2026"));
+    assert!(is_drawn(window, "Row November 28, 2026"));
+    click(window, "Row November 28, 2026");
+    click(window, "Numbers");
+    window.simulate_input("1.234.567");
+    window.run_until_parked();
+    assert!(is_drawn(window, "Row 1.234.567,8"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    click(window, "Clock 12-hour");
+    click(window, "Use UTC Off");
+    let chosen = shell.update(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .formats()
+            .choices()
+            .clone()
+    });
+    assert_eq!(
+        chosen,
+        FormatChoices {
+            clock: Clock::TwelveHour,
+            dates: Dates::Style(DateStyle::MonthNameDay),
+            numbers: Numbers::PointComma,
+            zone: DateZone::Utc,
+            ..FormatChoices::default()
+        }
+    );
+    assert!(is_drawn(window, "Use UTC On"));
+    assert_eq!(text::grouped(1_234_567), "1.234.567");
+    assert_eq!(text::date(SystemTime::UNIX_EPOCH), "January 1, 1970");
+}
+
+#[gpui::test]
+fn takes_a_custom_date_pattern_and_refuses_one_without_a_date(app: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, window) = open_on(app, engine_keeping(&scratch, TestCapture::opened()));
+    click(window, "Settings");
+    click(window, "Appearance");
+    click(window, "Dates");
+    window.simulate_input("custom");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_input("HH:mm");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    assert!(is_drawn(
+        window,
+        "Refused A date pattern needs a day, a month or a year, holds no time and has at most 79 characters."
+    ));
+    window.simulate_keystrokes(&["backspace"; 5].join(" "));
+    window.simulate_input("ddd d MMM yy");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let dates = shell.update(window, |view, _| {
+        view.engine()
+            .sniffer()
+            .expect("the engine runs")
+            .formats()
+            .choices()
+            .dates
+            .clone()
+    });
+    assert_eq!(dates, Dates::parse("ddd d MMM yy").expect("a pattern"));
+    assert_eq!(text::date(SystemTime::UNIX_EPOCH), "Thu 1 Jan 70");
+}
+
+#[test]
+fn shows_a_sample_of_the_chosen_dates_and_numbers_on_their_buttons() {
+    let formats = Formats::default().with(FormatChoices {
+        dates: Dates::Style(DateStyle::Weekday),
+        numbers: Numbers::ApostrophePoint,
+        ..FormatChoices::default()
+    });
+    let all = entries(&Facts {
+        formats,
+        ..Facts::default()
+    });
+    let chosen: Vec<String> = all
+        .iter()
+        .filter(|entry| matches!(entry.key, Key::Dates | Key::Numbers))
+        .filter_map(|entry| {
+            if let Control::Choose(text, _) = &entry.control {
+                Some(text.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(chosen, ["Saturday, 28 November 2026", "1'234'567.8"]);
 }

@@ -19,7 +19,7 @@ const NANOSECOND_DIGITS: usize = 9;
 const DECIMAL_RADIX: u32 = 10;
 
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
-const MINUTES_PER_HOUR: i64 = 60;
+pub(crate) const MINUTES_PER_HOUR: i64 = 60;
 pub(crate) const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 const UNSIGNED_SECONDS_PER_MINUTE: u64 = SECONDS_PER_MINUTE.unsigned_abs();

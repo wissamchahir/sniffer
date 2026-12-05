@@ -117,6 +117,14 @@ pub unsafe fn DnsQueryRawResultFree(queryresults: *mut DNS_QUERY_RAW_RESULT) {
     unsafe { DnsQueryRawResultFree(queryresults as _) }
 }
 #[inline]
+pub unsafe fn FileTimeToSystemTime(
+    lpfiletime: *const FILETIME,
+    lpsystemtime: LPSYSTEMTIME,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn FileTimeToSystemTime(lpfiletime : *const FILETIME, lpsystemtime : LPSYSTEMTIME) -> windows_core::BOOL);
+    unsafe { FileTimeToSystemTime(lpfiletime, lpsystemtime as _) }
+}
+#[inline]
 pub unsafe fn FindResourceW<P1, P2>(hmodule: Option<HMODULE>, lpname: P1, lptype: P2) -> HRSRC
 where
     P1: windows_core::Param<windows_core::PCWSTR>,
@@ -280,6 +288,26 @@ pub unsafe fn GetIpNetTable2(
 ) -> windows_core::NTSTATUS {
     windows_core::link!("iphlpapi.dll" "system" fn GetIpNetTable2(family : ADDRESS_FAMILY, table : *mut PMIB_IPNET_TABLE2) -> windows_core::NTSTATUS);
     unsafe { GetIpNetTable2(family, table as _) }
+}
+#[inline]
+pub unsafe fn GetLocaleInfoEx<P0>(
+    lplocalename: P0,
+    lctype: LCTYPE,
+    lplcdata: Option<windows_core::PWSTR>,
+    cchdata: i32,
+) -> i32
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetLocaleInfoEx(lplocalename : windows_core::PCWSTR, lctype : LCTYPE, lplcdata : windows_core::PWSTR, cchdata : i32) -> i32);
+    unsafe {
+        GetLocaleInfoEx(
+            lplocalename.param().abi(),
+            lctype,
+            lplcdata.unwrap_or(core::mem::zeroed()) as _,
+            cchdata,
+        )
+    }
 }
 #[inline]
 pub unsafe fn GetModuleFileNameW(
@@ -705,6 +733,21 @@ pub unsafe fn SystemParametersInfoW(
 ) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn SystemParametersInfoW(uiaction : UINT, uiparam : UINT, pvparam : PVOID, fwinini : UINT) -> windows_core::BOOL);
     unsafe { SystemParametersInfoW(uiaction, uiparam, pvparam as _, fwinini) }
+}
+#[inline]
+pub unsafe fn SystemTimeToTzSpecificLocalTime(
+    lptimezoneinformation: Option<*const TIME_ZONE_INFORMATION>,
+    lpuniversaltime: *const SYSTEMTIME,
+    lplocaltime: LPSYSTEMTIME,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SystemTimeToTzSpecificLocalTime(lptimezoneinformation : *const TIME_ZONE_INFORMATION, lpuniversaltime : *const SYSTEMTIME, lplocaltime : LPSYSTEMTIME) -> windows_core::BOOL);
+    unsafe {
+        SystemTimeToTzSpecificLocalTime(
+            lptimezoneinformation.unwrap_or(core::mem::zeroed()) as _,
+            lpuniversaltime,
+            lplocaltime as _,
+        )
+    }
 }
 #[inline]
 pub unsafe fn Thread32First(hsnapshot: HANDLE, lpte: LPTHREADENTRY32) -> windows_core::BOOL {
@@ -3567,8 +3610,22 @@ pub struct LARGE_INTEGER_1 {
     pub LowPart: DWORD,
     pub HighPart: LONG,
 }
+pub type LCTYPE = u32;
 pub const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: i32 = 256;
 pub const LOAD_LIBRARY_SEARCH_SYSTEM32: i32 = 2048;
+pub const LOCALE_RETURN_GENITIVE_NAMES: i32 = 268435456;
+pub const LOCALE_S1159: i32 = 40;
+pub const LOCALE_S2359: i32 = 41;
+pub const LOCALE_SABBREVDAYNAME1: i32 = 49;
+pub const LOCALE_SABBREVMONTHNAME1: i32 = 68;
+pub const LOCALE_SDAYNAME1: i32 = 42;
+pub const LOCALE_SDECIMAL: i32 = 14;
+pub const LOCALE_SGROUPING: i32 = 16;
+pub const LOCALE_SLONGDATE: i32 = 32;
+pub const LOCALE_SMONTHNAME1: i32 = 56;
+pub const LOCALE_SSHORTDATE: i32 = 31;
+pub const LOCALE_SSHORTTIME: i32 = 121;
+pub const LOCALE_STHOUSAND: i32 = 15;
 pub type LONG = i32;
 pub type LONGLONG = i64;
 pub type LPCVOID = *const core::ffi::c_void;
@@ -3577,6 +3634,7 @@ pub type LPFILETIME = *mut FILETIME;
 pub type LPPROCESSENTRY32W = *mut PROCESSENTRY32W;
 pub type LPSECURITY_ATTRIBUTES = *mut SECURITY_ATTRIBUTES;
 pub type LPSOCKADDR = *mut SOCKADDR;
+pub type LPSYSTEMTIME = *mut SYSTEMTIME;
 pub type LPTHREADENTRY32 = *mut THREADENTRY32;
 pub type LPTHUMBBUTTON = *mut THUMBBUTTON;
 pub type LPUNKNOWN = windows_core::IUnknown;
@@ -4560,6 +4618,18 @@ impl Default for SOCKET_ADDRESS {
 }
 pub const SPI_GETCLIENTAREAANIMATION: i32 = 4162;
 pub const STD_OUTPUT_HANDLE: DWORD = 4294967285;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SYSTEMTIME {
+    pub wYear: WORD,
+    pub wMonth: WORD,
+    pub wDayOfWeek: WORD,
+    pub wDay: WORD,
+    pub wHour: WORD,
+    pub wMinute: WORD,
+    pub wSecond: WORD,
+    pub wMilliseconds: WORD,
+}
 pub type TBPFLAG = i32;
 pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub const TH32CS_SNAPTHREAD: i32 = 4;
@@ -4592,6 +4662,22 @@ impl Default for THUMBBUTTON {
 }
 pub type THUMBBUTTONFLAGS = i32;
 pub type THUMBBUTTONMASK = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TIME_ZONE_INFORMATION {
+    pub Bias: LONG,
+    pub StandardName: [WCHAR; 32],
+    pub StandardDate: SYSTEMTIME,
+    pub StandardBias: LONG,
+    pub DaylightName: [WCHAR; 32],
+    pub DaylightDate: SYSTEMTIME,
+    pub DaylightBias: LONG,
+}
+impl Default for TIME_ZONE_INFORMATION {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub type TUNNEL_TYPE = i32;
 pub const TaskbarList: windows_core::GUID =
     windows_core::GUID::from_u128(0x56FDF344_FD6D_11D0_958A_006097C9A090);

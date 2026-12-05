@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use sniffer_engine::adapter::Absence;
 use sniffer_engine::capturing::StartRefusal;
 
-use super::capture::{absence, capture_failure, listing_failure, npcap_problem};
+use super::capture::{absence, listing_failure, npcap_problem};
 use super::general::counted;
 use super::lists::list_failure;
 use super::lookups::lookup_failure;
@@ -20,8 +20,8 @@ pub(crate) fn shortfall(shortfall: &Shortfall) -> String {
         ),
         Shortfall::Refused(refusal) => start_refusal(refusal),
         Shortfall::Failed(fault) => format!(
-            "Sniffer's capture stopped. {} {CAPTURE_AGAIN}",
-            sentence(&capture_failure(fault))
+            "{} {CAPTURE_AGAIN}",
+            sniffer_wording::capture_stopped(fault)
         ),
         Shortfall::Unechoed { target, sent: 0 } => {
             format!("Sniffer sent no echo to {target} before you stopped it.")

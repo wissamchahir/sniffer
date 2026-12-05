@@ -15,6 +15,7 @@ use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::source::Source;
+use sniffer_engine::text;
 
 use crate::display;
 use crate::table;
@@ -99,16 +100,7 @@ impl Places {
         if self.is_loading {
             return Some(wording::LOADING.to_owned());
         }
-        let kept = place.map(|present_place| Place {
-            city: present_place
-                .city
-                .clone()
-                .filter(|_| self.columns.is_shown(PlaceColumn::City)),
-            region: present_place
-                .region
-                .clone()
-                .filter(|_| self.columns.is_shown(PlaceColumn::Region)),
-        });
+        let kept = place.map(|present_place| present_place.within(self.columns));
         Some(wording::place_text(kept.as_ref()))
     }
 
@@ -254,7 +246,7 @@ pub(crate) fn peer_details(
             sighting
                 .country
                 .as_ref()
-                .map(|located_country| wording::shown(&located_country.code)),
+                .map(|located_country| wording::shown(located_country.shown_name())),
             sighting.country_source,
         ),
         if places.is_loading {
@@ -394,10 +386,10 @@ fn all_columns() -> Vec<Column> {
             heading: wording::COUNTRY_HEADING,
             is_watch_only: false,
             cell: |sighting, _| {
-                sighting
-                    .country
-                    .as_ref()
-                    .map_or_else(|| UNKNOWN.to_owned(), |known| wording::shown(&known.code))
+                sighting.country.as_ref().map_or_else(
+                    || UNKNOWN.to_owned(),
+                    |known| wording::shown(known.shown_name()),
+                )
             },
         },
         Column {
@@ -413,7 +405,7 @@ fn all_columns() -> Vec<Column> {
         Column {
             heading: wording::ADDRESS_HEADING,
             is_watch_only: false,
-            cell: |sighting, _| sighting.address.to_string(),
+            cell: |sighting, _| text::address(sighting.address),
         },
         Column {
             heading: wording::NETWORK_HEADING,
@@ -539,7 +531,7 @@ fn hidden_lines(sightings: &Sightings, width: usize) -> Vec<String> {
         wording::hidden_by(
             &classification_row(sighting, width),
             rule.id,
-            &wording::shown(&wording::rule_target(&rule.target)),
+            &wording::rule_target(&rule.target),
         )
     }));
     lines
@@ -562,7 +554,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
             let hostname = sighting.hostname.as_ref().map(wording::hostname);
             (sighting.organization.is_some() || hostname.is_some()).then(|| {
                 let parts: Vec<String> = [
-                    Some(sighting.address.to_string()),
+                    Some(text::address(sighting.address)),
                     sighting.organization.as_deref().map(wording::shown),
                     hostname,
                 ]
@@ -582,7 +574,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
 }
 
 fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
-    rows.map(|sighting| sighting.address.to_string().chars().count())
+    rows.map(|sighting| text::address(sighting.address).chars().count())
         .max()
         .unwrap_or(0)
 }
@@ -590,7 +582,7 @@ fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
 fn classification_row(sighting: &Sighting, width: usize) -> String {
     format!(
         "{:<width$}  {}",
-        sighting.address,
+        text::address(sighting.address),
         wording::classification(&sighting.classification, sighting.is_tunnel)
     )
 }
@@ -609,10 +601,9 @@ fn stayed(sighting: &Sighting, is_measured: bool) -> String {
     if !is_measured {
         return UNKNOWN.to_owned();
     }
-    sighting.session.map_or_else(
-        || UNKNOWN.to_owned(),
-        |session| wording::duration(session.stayed),
-    )
+    sighting
+        .session
+        .map_or_else(|| UNKNOWN.to_owned(), |session| text::stay(session.stayed))
 }
 
 fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
@@ -659,7 +650,7 @@ fn hops_column(sighting: &Sighting) -> String {
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
-        |present_last_packet| wording::ago(now, present_last_packet),
+        |present_last_packet| wording::short_ago(now, present_last_packet),
     )
 }
 

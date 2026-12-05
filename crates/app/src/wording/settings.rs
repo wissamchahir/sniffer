@@ -36,6 +36,20 @@ pub(crate) const fn setting_does(setting: Setting) -> &'static str {
         Setting::ZoneColumn => {
             "Shows each peer's time zone and local time, and downloads DB-IP's city file once"
         }
+        Setting::Clock => "The clock times use, or the one Windows' Region settings use",
+        Setting::Dates => {
+            "How dates look, as a style or a Windows date pattern such as dddd d MMMM yyyy"
+        }
+        Setting::Numbers => {
+            "The thousands and decimal separators, or the ones Windows' Region settings use"
+        }
+        Setting::DateZone => "Whether dates and times are in your time zone or in UTC",
+        Setting::Addresses => {
+            "Covers every peer's address and hostname, for streaming or sharing a screenshot"
+        }
+        Setting::OwnAddresses => {
+            "Covers this PC's and the console's addresses too, while privacy.addresses is hidden"
+        }
     }
 }
 
@@ -45,6 +59,16 @@ pub(crate) const fn setting_takes(kind: Kind) -> &'static str {
         Kind::Device => "a hardware address, or all",
         Kind::Address => "an IPv4 or IPv6 address",
         Kind::Switch => ON_OR_OFF_TAKES,
+        Kind::Clock => "windows, 12-hour or 24-hour",
+        Kind::Dates => {
+            "windows-short, windows-long, year-month-day, day-month-year, month-day-year, \
+             day-month-name, month-name-day, weekday, or a Windows date pattern"
+        }
+        Kind::Numbers => {
+            "windows, comma-point, point-comma, space-comma, apostrophe-point or plain"
+        }
+        Kind::DateZone => "local or utc",
+        Kind::Addresses => "shown or hidden",
     }
 }
 

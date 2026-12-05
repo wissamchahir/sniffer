@@ -1,7 +1,7 @@
 use sniffer_engine::session::{Contradiction, HEADING, Kind, Lobby, Refusal, State};
 use sniffer_engine::storage::{LONGEST_FILE, ReadProblem};
 
-use super::general::{counted, said, shown, utc};
+use super::general::{counted, date_time, said, shown};
 use crate::session::ReportProblem;
 
 pub(crate) fn peer_kind(kind: Kind) -> &'static str {
@@ -25,7 +25,7 @@ pub(crate) fn peer_state(state: State) -> &'static str {
 pub(crate) fn lobby(lobby: Lobby) -> String {
     format!(
         "Lobby since {}, {}{}",
-        utc(lobby.since),
+        date_time(lobby.since),
         players(lobby.players),
         with_no_direct_link(lobby.no_direct_link)
     )
@@ -128,10 +128,10 @@ mod tests {
                 no_direct_link,
             })
         };
-        assert_eq!(line(0), "Lobby since 2026-11-18 10:57:53 UTC, 27 players");
+        assert_eq!(line(0), "Lobby since 2026-11-18 10:57, 27 players");
         assert_eq!(
             line(2),
-            "Lobby since 2026-11-18 10:57:53 UTC, 27 players and 2 with no direct link"
+            "Lobby since 2026-11-18 10:57, 27 players and 2 with no direct link"
         );
     }
 

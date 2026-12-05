@@ -13,6 +13,7 @@ use crate::arp;
 use crate::capturing::Snapshot;
 use crate::line::Quality;
 use crate::recorder::{Progress, Recording};
+use crate::setting::PlaceColumns;
 use crate::sightings::Sightings;
 use crate::sniffer::Sniffer;
 use crate::storage::Problem;
@@ -36,6 +37,7 @@ pub struct View {
     pub now: SystemTime,
     pub capture: Snapshot,
     pub sightings: Sightings,
+    pub places: PlaceColumns,
     pub line: Option<Quality>,
     pub maker: Option<String>,
     pub recording: Option<RecordingProgress>,
@@ -96,6 +98,7 @@ impl Watcher {
             now: capture.paused_at.unwrap_or_else(|| sniffer.now().wall),
             capture,
             sightings,
+            places: sniffer.columns(),
             line,
             maker,
             recording: recording_progress,

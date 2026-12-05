@@ -17,6 +17,7 @@ use crate::filters::{self, FilterMenu, Filters};
 use crate::first_run;
 use crate::fit::{self, Arrangement};
 use crate::flags::Flag;
+use crate::held::Held;
 use crate::keymap::{self, Keymap, Keys};
 use crate::lists::{self, Arrange, Attend, Dragged};
 use crate::menu::{self, Choice, Effect, Hiding, Listing, Menu, Room, Stop};
@@ -54,8 +55,9 @@ use gpui_component::{ActiveTheme as _, WindowExt as _};
 use sniffer_engine::alerts::AlertSettings;
 use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
+use sniffer_engine::formats::{self, DateStyle, Dates, Formats, Numbers};
 use sniffer_engine::hiding::Target;
-use sniffer_engine::setting::{PlaceColumn, Setting};
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
@@ -140,6 +142,7 @@ pub(crate) struct Shell {
     text_scale: TextScale,
     text_watch: Option<TextScaleWatch>,
     installed_fonts: BTreeSet<String>,
+    formats: Formats,
     choices: Choices,
     sidebar_opened: Option<(Instant, u64)>,
     sidebar_drag: Option<(f32, SidebarWidth)>,
@@ -166,6 +169,7 @@ pub(crate) struct Shell {
     renaming: Option<sidebar::Renaming>,
     selected: Option<Selection>,
     sort: Option<Sort>,
+    held: Option<Held>,
     pins: Pins,
     focus: FocusHandle,
     first_run_scope: FocusHandle,
@@ -441,6 +445,7 @@ impl Shell {
             motion: choices::system_motion(Motion::Animated),
             text_scale,
             text_watch,
+            formats: Formats::default(),
             installed_fonts: window
                 .text_system()
                 .all_font_names()
@@ -476,6 +481,7 @@ impl Shell {
             renaming: None,
             selected: None,
             sort: kept.sort,
+            held: None,
             pins: Pins {
                 pinned: kept.pinned,
                 ..Pins::default()
@@ -1509,12 +1515,41 @@ impl Shell {
     }
 
     fn peer_rows_shown(&self, view: &View, query: &Query) -> Vec<usize> {
-        table::rows(
+        let rows = table::rows(
             view,
             (&self.place, self.sort),
             query,
             (self.engine.notebook().ok(), &self.filters),
-        )
+        );
+        match self
+            .held
+            .as_ref()
+            .filter(|held| self.selected.is_some() && held.is_for(&self.place, self.sort))
+        {
+            Some(held) => held.arrange(rows, |index| {
+                view.sightings
+                    .rows
+                    .get(index)
+                    .map(|sighting| sighting.address)
+            }),
+            None => rows,
+        }
+    }
+
+    fn hold_order(&mut self) {
+        self.held = self.engine.view().map(|view| {
+            let order: Vec<IpAddr> = peers::rows(
+                &view.sightings,
+                &self.place,
+                self.sort,
+                (view.now, view.places),
+            )
+            .into_iter()
+            .filter_map(|index| view.sightings.rows.get(index))
+            .map(|sighting| sighting.address)
+            .collect();
+            Held::of(self.place.clone(), self.sort, &order)
+        });
     }
 
     fn selected_text(&self, address: IpAddr, window: &Window, context: &App) -> String {
@@ -1996,6 +2031,7 @@ impl Shell {
         };
         Facts {
             choices: self.choices.clone(),
+            formats: self.formats.clone(),
             is_motion_reduced: self.motion == Motion::Reduced,
             missing_fonts: self.missing_fonts(),
             is_lookups_enabled: sniffer.is_lookups_enabled(),
@@ -2031,6 +2067,18 @@ impl Shell {
             }
             Change::ChooseFont(role) => {
                 self.ask_font(role, window, context);
+                None
+            }
+            Change::Clock(clock) => Some(SettingValue::Clock(clock)),
+            Change::Dates(dates) => Some(SettingValue::Dates(dates)),
+            Change::Numbers(numbers) => Some(SettingValue::Numbers(numbers)),
+            Change::DateZone(zone) => Some(SettingValue::DateZone(zone)),
+            Change::ChooseDates => {
+                self.ask_dates(window, context);
+                None
+            }
+            Change::ChooseNumbers => {
+                self.ask_numbers(window, context);
                 None
             }
             Change::Animation(animation) => {
@@ -2097,11 +2145,11 @@ impl Shell {
             }
             Change::Addresses(addresses) => {
                 self.choices.addresses = addresses;
-                addresses.saved()
+                Some(SettingValue::Addresses(addresses.shared()))
             }
             Change::OwnAddresses(own_addresses) => {
                 self.choices.own_addresses = own_addresses;
-                own_addresses.saved()
+                Some(SettingValue::OwnAddresses(own_addresses.shared()))
             }
             Change::Developer(developer) => {
                 self.choices.developer = developer;
@@ -2600,6 +2648,9 @@ impl Shell {
 
     pub(crate) fn sort_by(&mut self, column: Column, context: &mut Context<'_, Self>) {
         self.sort = Sort::after_click(self.sort, column);
+        if self.selected.is_some() {
+            self.hold_order();
+        }
         context.notify();
     }
 
@@ -2633,6 +2684,14 @@ impl Shell {
         context: &mut Context<'_, Self>,
     ) {
         self.save_all(context);
+        let is_held = self.selected.is_some()
+            && self
+                .held
+                .as_ref()
+                .is_some_and(|held| held.is_for(&self.place, self.sort));
+        if !is_held {
+            self.hold_order();
+        }
         let address = selection.focus();
         self.selected = Some(selection);
         self.remembered = match self
@@ -3954,7 +4013,7 @@ impl Shell {
             sightings: self.engine.saved(),
             view: self.engine.view(),
             list,
-            has_city: is_city_shown(&self.engine),
+            places: shown_places(&self.engine),
             query,
             row_height: self.row_height(),
             text: self.choices.text,
@@ -4176,6 +4235,7 @@ impl Shell {
                     index,
                     place: &self.place,
                     is_selected,
+                    has_card: self.overlay.is_none(),
                     addresses: self.choices.addresses,
                     sparkline,
                     lists: lists_of(sighting.address, notebook, self.engine.lists()),
@@ -4352,6 +4412,103 @@ impl Shell {
         self.ask(palette::Shown::One(question), window, context);
     }
 
+    fn ask_dates(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let chosen = self.formats.choices().clone();
+        let sample = |dates: Dates| {
+            wording::sample_date(&self.formats.with(formats::FormatChoices {
+                dates,
+                ..chosen.clone()
+            }))
+        };
+        let choices = DateStyle::VARIANTS
+            .iter()
+            .map(|&style| {
+                (
+                    Item::new(sample(Dates::Style(style)))
+                        .with_subtitle(wording::date_style(style)),
+                    Some(Dates::Style(style)),
+                )
+            })
+            .chain([(
+                Item::new(wording::CUSTOM_DATES).with_subtitle(wording::CUSTOM_DATES_DOES),
+                None,
+            )])
+            .collect();
+        let question = One::new(
+            Prompt::new(wording::DATES, wording::FILTER_DATES),
+            choices,
+            move |shell, picked, chosen_window, shell_context| {
+                match picked {
+                    Some(dates) => {
+                        shell.change_setting(Change::Dates(dates), chosen_window, shell_context);
+                    }
+                    None => shell.ask_date_pattern(chosen_window, shell_context),
+                }
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::One(question), window, context);
+    }
+
+    fn ask_date_pattern(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let start = match &self.formats.choices().dates {
+            Dates::Custom(pattern) => pattern.text().to_owned(),
+            Dates::Style(_) => String::new(),
+        };
+        let question = Text::new(
+            Prompt::new(wording::DATE_PATTERN, wording::DATE_PATTERN_EXAMPLE),
+            start,
+            wording::USE_PATTERN,
+            |shell, typed, typed_window, shell_context| {
+                let dates = Dates::parse(&typed)
+                    .ok_or_else(|| SharedString::from(wording::NOT_A_DATE_PATTERN))?;
+                shell.change_setting(Change::Dates(dates), typed_window, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::Text(question), window, context);
+    }
+
+    fn ask_numbers(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let chosen = self.formats.choices().clone();
+        let choices = Numbers::VARIANTS
+            .iter()
+            .map(|&numbers| {
+                let sample = wording::sample_number(&self.formats.with(formats::FormatChoices {
+                    numbers,
+                    ..chosen.clone()
+                }));
+                (
+                    Item::new(sample).with_subtitle(wording::numbers(numbers)),
+                    numbers,
+                )
+            })
+            .collect();
+        let question = One::new(
+            Prompt::new(wording::NUMBERS, wording::FILTER_NUMBERS),
+            choices,
+            |shell, numbers, chosen_window, shell_context| {
+                shell.change_setting(Change::Numbers(numbers), chosen_window, shell_context);
+                Ok(())
+            },
+        );
+        self.ask(palette::Shown::One(question), window, context);
+    }
+
+    fn adopt_formats(&mut self) {
+        let Some(sniffer) = self.engine.sniffer() else {
+            return;
+        };
+        let saved = sniffer.formats();
+        if saved != self.formats {
+            let chosen = saved.choices();
+            self.choices.addresses = choices::Addresses::of(chosen.addresses);
+            self.choices.own_addresses = choices::OwnAddresses::of(chosen.own_addresses);
+            formats::adopt(saved.clone());
+            self.formats = saved;
+        }
+    }
+
     fn restyle(&self, context: &mut Context<'_, Self>) {
         self.tokens()
             .apply(self.appearance(), self.choices.notices.anchor(), context);
@@ -4447,12 +4604,20 @@ impl Shell {
             .remembered
             .as_ref()
             .filter(|history| history.summary.address == address);
+        let peer_time = self
+            .engine
+            .sniffer()
+            .and_then(|sniffer| sniffer.local_time(address));
         self.sighting_of(address)
             .map_or_default(|sighting| {
                 details::facts(
                     sighting,
                     now,
-                    (is_city_shown(&self.engine), choices::Addresses::Shown),
+                    (
+                        shown_places(&self.engine),
+                        choices::Addresses::Shown,
+                        peer_time.as_ref(),
+                    ),
                 )
             })
             .into_iter()
@@ -4627,6 +4792,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.adopt_formats();
         if self.overlay.is_none()
             && let Some(before) = self.focus_before_popup.take()
         {
@@ -4677,7 +4843,11 @@ impl Render for Shell {
                         .filter(|history| history.summary.address == address),
                     is_in_capture: in_capture.is_some(),
                     now: current.map_or_else(SystemTime::now, |known| known.now),
-                    has_city: is_city_shown(&self.engine),
+                    places: shown_places(&self.engine),
+                    peer_time: self
+                        .engine
+                        .sniffer()
+                        .and_then(|sniffer| sniffer.local_time(address)),
                     notebook: self.engine.notebook(),
                     lists: self.engine.lists(),
                     peers: selection.peers(),
@@ -5145,10 +5315,8 @@ fn known_in(sightings: &Sightings, address: IpAddr) -> Option<&Sighting> {
     sightings.rows.iter().find(|row| row.address == address)
 }
 
-fn is_city_shown(engine: &Engine) -> bool {
-    let places = engine.places();
-    (places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
-        && !engine.is_loading_cities()
+fn shown_places(engine: &Engine) -> Option<PlaceColumns> {
+    (!engine.is_loading_cities()).then(|| engine.places())
 }
 
 fn lists_of<'shell>(

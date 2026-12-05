@@ -21,6 +21,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use sniffer_engine::alerts::switch_of;
 use sniffer_engine::alerts::{AlertKind, AlertSettings, Delivery, Volume};
+use sniffer_engine::formats::{Clock, DateZone, Dates, FormatChoices, Formats, Numbers};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::line::DEFAULT_TARGET;
 use sniffer_engine::mirroring::Mirroring;
@@ -132,6 +133,10 @@ pub(crate) enum Key {
     Theme,
     Colorway(Appearance),
     Font(FontRole),
+    Clock,
+    Dates,
+    Numbers,
+    DateZone,
     Animation,
     Bar,
     Rules,
@@ -180,6 +185,10 @@ impl Key {
             Self::Theme
             | Self::Colorway(_)
             | Self::Font(_)
+            | Self::Clock
+            | Self::Dates
+            | Self::Numbers
+            | Self::DateZone
             | Self::Animation
             | Self::Bar
             | Self::Rules
@@ -223,7 +232,13 @@ impl Key {
             Self::Source | Self::Lookups | Self::Addresses | Self::OwnAddresses => {
                 Category::General
             }
-            Self::Theme | Self::Colorway(_) | Self::Font(_) => Category::Appearance,
+            Self::Theme
+            | Self::Colorway(_)
+            | Self::Font(_)
+            | Self::Clock
+            | Self::Dates
+            | Self::Numbers
+            | Self::DateZone => Category::Appearance,
             Self::Animation
             | Self::Bar
             | Self::Rules
@@ -290,6 +305,12 @@ pub(crate) enum Change {
     Colorway(Appearance, Accent),
     Font(FontRole, Option<String>),
     ChooseFont(FontRole),
+    Clock(Clock),
+    Dates(Dates),
+    Numbers(Numbers),
+    DateZone(DateZone),
+    ChooseDates,
+    ChooseNumbers,
     Animation(Animation),
     Bar(Bar),
     Rules(Rules),
@@ -357,6 +378,7 @@ pub(crate) struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub(crate) choices: Choices,
+    pub(crate) formats: Formats,
     pub(crate) is_motion_reduced: bool,
     pub(crate) missing_fonts: Vec<FontRole>,
     pub(crate) is_lookups_enabled: bool,
@@ -538,6 +560,54 @@ pub(crate) fn entries(facts: &Facts) -> Vec<Entry> {
             Control::Choose(family.to_owned(), Change::ChooseFont(role)),
         )
     }));
+    let chosen = facts.formats.choices();
+    let clocks = Clock::VARIANTS
+        .iter()
+        .map(|&clock| {
+            (
+                wording::clock(clock),
+                clock == chosen.clock,
+                Change::Clock(clock),
+            )
+        })
+        .collect::<Vec<_>>();
+    let is_utc = chosen.zone == DateZone::Utc;
+    all.extend([
+        entry(
+            Key::Clock,
+            wording::CLOCK,
+            wording::CLOCK_DOES,
+            segments(&clocks),
+        ),
+        entry(
+            Key::Dates,
+            wording::DATES,
+            wording::DATES_DOES,
+            Control::Choose(wording::sample_date(&facts.formats), Change::ChooseDates),
+        ),
+        entry(
+            Key::Numbers,
+            wording::NUMBERS,
+            wording::NUMBERS_DOES,
+            Control::Choose(
+                wording::sample_number(&facts.formats),
+                Change::ChooseNumbers,
+            ),
+        ),
+        entry(
+            Key::DateZone,
+            wording::USE_UTC,
+            wording::USE_UTC_DOES,
+            Control::Switch(
+                is_utc,
+                Change::DateZone(if is_utc {
+                    DateZone::Local
+                } else {
+                    DateZone::Utc
+                }),
+            ),
+        ),
+    ]);
     let animation = if facts.is_motion_reduced {
         entry(
             Key::Animation,
@@ -930,6 +1000,7 @@ where
 
 fn reset(key: Key, facts: &Facts) -> Option<Change> {
     let first = Choices::default();
+    let formats = FormatChoices::default();
     let choices = &facts.choices;
     let differs = |is_changed: bool, change: Change| is_changed.then_some(change);
     match key {
@@ -963,6 +1034,22 @@ fn reset(key: Key, facts: &Facts) -> Option<Change> {
         Key::TextSize => differs(choices.text != first.text, Change::TextSize(first.text)),
         Key::WheelText => differs(choices.wheel != first.wheel, Change::Wheel(first.wheel)),
         Key::Font(role) => differs(choices.fonts.of(role).is_some(), Change::Font(role, None)),
+        Key::Clock => differs(
+            facts.formats.choices().clock != formats.clock,
+            Change::Clock(formats.clock),
+        ),
+        Key::Dates => differs(
+            facts.formats.choices().dates != formats.dates,
+            Change::Dates(formats.dates),
+        ),
+        Key::Numbers => differs(
+            facts.formats.choices().numbers != formats.numbers,
+            Change::Numbers(formats.numbers),
+        ),
+        Key::DateZone => differs(
+            facts.formats.choices().zone != formats.zone,
+            Change::DateZone(formats.zone),
+        ),
         Key::Animation => differs(
             choices.animation != first.animation,
             Change::Animation(first.animation),

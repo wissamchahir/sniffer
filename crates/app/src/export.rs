@@ -2,9 +2,10 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use sniffer_engine::export;
+use sniffer_engine::export::{self, Fields};
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::storage::{Policy, SavedFile};
+use sniffer_engine::text;
 
 use crate::command::CommandFailure;
 use crate::wording;
@@ -45,8 +46,8 @@ impl Save {
         now: SystemTime,
     ) -> Result<(), CommandFailure> {
         let text = match self.format {
-            Format::Csv => export::csv(sightings, now),
-            Format::Json => export::json(sightings, now),
+            Format::Csv => export::csv_with(sightings, now, &Fields::all(), &text::address),
+            Format::Json => export::json_with(sightings, now, &Fields::all(), &text::address),
         };
         self.file.save(text.as_bytes()).map_err(|failure| {
             CommandFailure::Unable(wording::table_unsaved(

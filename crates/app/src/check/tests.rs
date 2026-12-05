@@ -614,7 +614,7 @@ fn ends_the_check_with_the_capture_when_a_chosen_device_leaves_out_every_packet(
     assert!(
         outcome
             .output
-            .contains("20000 packets came from other devices"),
+            .contains("20,000 packets came from other devices"),
         "{}",
         outcome.output
     );
@@ -658,7 +658,7 @@ fn says_why_the_capture_stopped() {
             problem(
                 1,
                 "The capture stopped",
-                "Reason: Sniffer can't read this adapter's packets, whose link type is 0",
+                "The capture stopped because Sniffer can\u{2019}t read packets of the link type 0.",
                 "pick another adapter: run sniffer adapters, then sniffer choose --adapter ID."
             )
         )

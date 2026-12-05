@@ -5,7 +5,6 @@ use sniffer_engine::adapter::{
     Absence, CaptureAdapter, ListFailure, NetmaskProblem, Origin, Sharing,
 };
 use sniffer_engine::arp::Warning;
-use sniffer_engine::capture::{Fault, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
 use sniffer_engine::devices::{DeviceChoice, NeighbourProblem, SeenBy};
 use sniffer_engine::line::{self, Quality};
@@ -14,11 +13,11 @@ use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
+use sniffer_engine::text;
 
 use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
-    cause, counted, counted_grouped, ipv6_packets, packets_text, peers_text, said, shown,
-    teredo_packets,
+    cause, counted, ipv6_packets, packets_text, peers_text, said, shown, teredo_packets,
 };
 use super::sightings::COLUMN_SETS;
 use crate::command::{COLUMNS_FLAG, CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
@@ -129,19 +128,8 @@ pub(crate) fn process_failure(failure: &Message) -> String {
 }
 
 pub(crate) fn arp_warning(warning: &Warning) -> String {
-    let spoofing =
-        "Someone on this network may be ARP spoofing. Sniffer only listens and changed nothing.";
-    match *warning {
-        Warning::AddressMoved { address, was, now } => format!(
-            "Warning: {address} was at {} and now answers from {}. {spoofing}",
-            DeviceChoice::Device(was),
-            DeviceChoice::Device(now)
-        ),
-        Warning::HardwareHoldsTwo { hardware, was, now } => format!(
-            "Warning: {} claimed {was} and now also claims {now}. {spoofing}",
-            DeviceChoice::Device(hardware)
-        ),
-    }
+    let notice = sniffer_wording::arp_warning(warning, &text::address);
+    format!("Warning: {}. {}", notice.title, notice.body)
 }
 
 pub(crate) fn npcap(npcap: Npcap) -> String {
@@ -260,7 +248,11 @@ pub(crate) fn capture_state(state: &CaptureState, process: Option<&ProcessName>)
         };
     }
     if let (Some(run), Some(reason)) = (state.run(), state.failure()) {
-        return format!("Stopped, run {}: {}", run.number, capture_failure(reason));
+        return format!(
+            "Stopped, run {}. {}",
+            run.number,
+            sniffer_wording::capture_stopped(reason)
+        );
     }
     if let Some(run) = state.run() {
         return match state.pause_reason() {
@@ -305,13 +297,13 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
     let other_devices = (snapshot.other_devices > 0).then(|| {
         format!(
             "{} from other devices left out",
-            counted_grouped(snapshot.other_devices, "packet", "packets")
+            counted(snapshot.other_devices, "packet", "packets")
         )
     });
     let other_processes = (snapshot.other_processes > 0).then(|| {
         format!(
             "{} from other processes left out",
-            counted_grouped(snapshot.other_processes, "packet", "packets")
+            counted(snapshot.other_processes, "packet", "packets")
         )
     });
     let unread_ipv6 = (snapshot.unread_ipv6 > 0).then(|| {
@@ -394,42 +386,9 @@ pub(crate) fn neighbour_problem(problem: &NeighbourProblem) -> String {
     }
 }
 
-fn npcap_error(error: &NpcapError) -> String {
-    match error {
-        NpcapError::Said(message) => format!("libpcap error: {}", said(message)),
-        NpcapError::NoText => "libpcap returned a null string".to_owned(),
-        NpcapError::NulInText => "invalid input string (internal null)".to_owned(),
-        NpcapError::TimedOut => "timeout expired while reading from a live capture".to_owned(),
-        NpcapError::NoMorePackets => "no more packets to read from the file".to_owned(),
-        NpcapError::NoHeader => {
-            "libpcap error: wpcap.dll reported a packet without its header".to_owned()
-        }
-        NpcapError::NoData => {
-            "libpcap error: wpcap.dll reported a packet without its data".to_owned()
-        }
-        NpcapError::NoExport(name) => format!("libpcap error: wpcap.dll has no {name}"),
-    }
-}
-
-pub(crate) fn capture_failure(failure: &Fault) -> String {
-    match failure {
-        Fault::Npcap(error) => npcap_error(error),
-        Fault::Panicked(message) => said(message),
-        Fault::PanickedUnsaid => "it didn't say why".to_owned(),
-        Fault::UnreadableLink(link_type) => {
-            format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
-        }
-        Fault::Unopened(Unopened::Thread(message)) => {
-            format!("Sniffer couldn't start the capture: {}", said(message))
-        }
-        Fault::Vanished => "The capture stopped without saying why".to_owned(),
-        Fault::EndedOnItsOwn => "The capture ended on its own".to_owned(),
-    }
-}
-
 pub(crate) fn listing_failure(failure: &ListFailure) -> String {
     match failure {
-        ListFailure::Npcap(error) => npcap_error(error),
+        ListFailure::Npcap(error) => sniffer_wording::npcap_error(error),
         ListFailure::ConsoleNetmask {
             adapter,
             host,
@@ -453,13 +412,13 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::adapter::{ListFailure, NetmaskProblem, Origin, Sharing};
-    use sniffer_engine::capture::{Fault, NpcapError, Unopened};
+    use sniffer_engine::capture::NpcapError;
     use sniffer_engine::line::{Delay, Quality};
     use sniffer_engine::message::Message;
 
     use sniffer_engine::devices::SeenBy;
 
-    use super::{capture_failure, line, listing_failure, origin, seen_by};
+    use super::{line, listing_failure, origin, seen_by};
 
     #[test]
     fn words_the_line_with_the_last_delay_jitter_and_both_loss_counts() {
@@ -503,70 +462,6 @@ mod tests {
         assert_eq!(
             line(&state),
             "Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1"
-        );
-    }
-
-    #[test]
-    fn words_what_npcap_said_or_left_out() {
-        for (error, text) in [
-            (
-                NpcapError::Said(Message::new("read error")),
-                "libpcap error: read error",
-            ),
-            (NpcapError::Said(Message::new("")), "libpcap error: "),
-            (NpcapError::NoText, "libpcap returned a null string"),
-            (
-                NpcapError::NulInText,
-                "invalid input string (internal null)",
-            ),
-            (
-                NpcapError::TimedOut,
-                "timeout expired while reading from a live capture",
-            ),
-            (
-                NpcapError::NoMorePackets,
-                "no more packets to read from the file",
-            ),
-            (
-                NpcapError::NoHeader,
-                "libpcap error: wpcap.dll reported a packet without its header",
-            ),
-            (
-                NpcapError::NoData,
-                "libpcap error: wpcap.dll reported a packet without its data",
-            ),
-            (
-                NpcapError::NoExport("pcap_create"),
-                "libpcap error: wpcap.dll has no pcap_create",
-            ),
-        ] {
-            assert_eq!(capture_failure(&Fault::Npcap(error)), text);
-        }
-    }
-
-    #[test]
-    fn words_why_a_capture_failed() {
-        let sentences = [
-            Fault::Npcap(NpcapError::Said(Message::new("read error"))),
-            Fault::UnreadableLink(113),
-            Fault::Unopened(Unopened::Thread(Message::new("no thread"))),
-            Fault::Panicked(Message::new("the capture thread gave up")),
-            Fault::PanickedUnsaid,
-            Fault::Vanished,
-            Fault::EndedOnItsOwn,
-        ]
-        .map(|failure| capture_failure(&failure));
-        assert_eq!(
-            sentences,
-            [
-                "libpcap error: read error",
-                "Sniffer can't read this adapter's packets, whose link type is 113",
-                "Sniffer couldn't start the capture: no thread",
-                "the capture thread gave up",
-                "it didn't say why",
-                "The capture stopped without saying why",
-                "The capture ended on its own",
-            ]
         );
     }
 

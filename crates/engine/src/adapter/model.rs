@@ -11,6 +11,7 @@ use crate::capture::NpcapError;
 use crate::libpcap;
 #[cfg(windows)]
 use crate::npcap::NpcapLibrary;
+use crate::text;
 
 const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
@@ -102,7 +103,13 @@ impl Adapter {
         }
         self.addresses
             .iter()
-            .map(ToString::to_string)
+            .map(|interface| {
+                format!(
+                    "{}/{}",
+                    text::own_address(IpAddr::V4(interface.address)),
+                    interface.network.prefix_length()
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ")
     }

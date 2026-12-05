@@ -25,16 +25,15 @@ use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{InterfaceAddress, ListFailure, Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind, Delivery, Volume};
 use sniffer_engine::arp::Warning;
-use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
-use sniffer_engine::devices::{DeviceChoice, NeighbourProblem};
+use sniffer_engine::devices::NeighbourProblem;
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::formats::{Clock, DateStyle, Formats, Numbers};
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
-use sniffer_engine::location::NetworkName;
-use sniffer_engine::message::Message;
+use sniffer_engine::location::{NetworkName, Place as LocatedPlace};
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::setting::PlaceColumn;
@@ -43,18 +42,19 @@ use sniffer_engine::storage::{
     ImportReport, ListColor, Problem, SaveFailure, SavedListProblem, Section as Part, TextKind,
 };
 use sniffer_engine::text;
-use sniffer_engine::toast::{self, Blocker, Notice, Step};
+use sniffer_engine::toast::Notice;
 use sniffer_engine::watch::View;
 use std::env::consts;
-use std::io;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(test)]
 mod tests;
 
 const SECONDS_PER_MINUTE: u64 = 60;
-const SECONDS_PER_HOUR: u64 = 3_600;
+const SAMPLE_DAY_SECONDS: u64 = 1_795_824_000;
+const SAMPLE_WHOLE: u64 = 1_234_567;
+const SAMPLE_TENTHS: u64 = 8;
 
 pub(crate) const NAME: &str = "Sniffer";
 pub(crate) const SESSION: &str = "Session";
@@ -148,6 +148,26 @@ pub(crate) const FILTER_COLORWAYS: &str = "Filter colorways";
 pub(crate) const SHIPPED_FONT: &str = "Ships with Sniffer";
 pub(crate) const MONOSPACED: &str = "Monospaced";
 pub(crate) const FILTER_FONTS: &str = "Filter fonts";
+pub(crate) const CLOCK: &str = "Clock";
+pub(crate) const CLOCK_DOES: &str =
+    "Sets the clock that times use, or follows Windows\u{2019} Region settings with Windows.";
+pub(crate) const DATES: &str = "Dates";
+pub(crate) const DATES_DOES: &str = "Sets how dates look, as a style or a Windows date pattern.";
+pub(crate) const FILTER_DATES: &str = "Filter date styles";
+pub(crate) const CUSTOM_DATES: &str = "Custom pattern";
+pub(crate) const CUSTOM_DATES_DOES: &str = "A Windows date pattern you type";
+pub(crate) const DATE_PATTERN: &str = "Date pattern";
+pub(crate) const DATE_PATTERN_EXAMPLE: &str = "dddd d MMMM yyyy";
+pub(crate) const USE_PATTERN: &str = "Use pattern";
+pub(crate) const NOT_A_DATE_PATTERN: &str =
+    "A date pattern needs a day, a month or a year, holds no time and has at most 79 characters.";
+pub(crate) const NUMBERS: &str = "Numbers";
+pub(crate) const NUMBERS_DOES: &str =
+    "Sets the thousands and decimal separators in counts and sizes.";
+pub(crate) const FILTER_NUMBERS: &str = "Filter number styles";
+pub(crate) const USE_UTC: &str = "Use UTC";
+pub(crate) const USE_UTC_DOES: &str =
+    "Shows dates and times in UTC instead of the PC\u{2019}s time zone.";
 pub(crate) const FILTER_COMMANDS: &str = "Filter commands";
 pub(crate) const ANIMATION: &str = "Animation";
 pub(crate) const ANIMATION_DOES: &str = "Sets how the sidebar slides open and its groups fold, and Off also stops notices from sliding in.";
@@ -200,8 +220,6 @@ pub(crate) const HIDE_ADDRESSES: &str = "Hide addresses";
 pub(crate) const HIDE_ADDRESSES_DOES: &str = "Covers every peer address and hostname on screen and in exported tables, while Copy address still copies the real address.";
 pub(crate) const HIDE_OWN_ADDRESSES: &str = "Hide my own addresses too";
 pub(crate) const HIDE_OWN_ADDRESSES_DOES: &str = "Covers the addresses of your adapters and devices too, on the Devices page and in the adapter picker.";
-const COVERED_IPV4: &str = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
-const COVERED_IPV6: &str = "\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}:\u{2022}\u{2022}\u{2022}\u{2022}";
 pub(crate) const ROWS: &str = "Rows";
 pub(crate) const ROWS_DOES: &str = "Sets the height of the rows in the tables.";
 pub(crate) const TEXT_SIZE: &str = "Text size";
@@ -537,6 +555,8 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
     match fact {
         Fact::Country => "Country",
         Fact::City => "City",
+        Fact::Zone => "Time zone",
+        Fact::LocalTime => "Local time",
         Fact::Network => "Network",
         Fact::Organization => "Organization",
         Fact::Type => "IP type",
@@ -598,6 +618,23 @@ pub(crate) fn hops(trail: HopTrail) -> String {
     match trail.changes {
         0 => trail.hops().to_string(),
         changes => format!("{}, {}", trail.hops(), changed(changes)),
+    }
+}
+
+pub(crate) fn times(count: u64) -> String {
+    match count {
+        1 => "1 time".to_owned(),
+        _ => format!("{} times", text::grouped(count)),
+    }
+}
+
+pub(crate) fn city_and_region(place: &LocatedPlace) -> Option<String> {
+    match (&place.city, &place.region) {
+        (Some(city), Some(region)) => {
+            Some(format!("{}, {}", text::shown(city), text::shown(region)))
+        }
+        (Some(alone), None) | (None, Some(alone)) => Some(text::shown(alone)),
+        (None, None) => None,
     }
 }
 
@@ -841,12 +878,8 @@ fn state(capture: &Snapshot) -> Option<String> {
             PauseReason::Adapter => "Paused until the adapter comes back".to_owned(),
             PauseReason::Process => "Paused until the program starts".to_owned(),
         }),
-        CaptureState::Failed { reason, .. } => Some(format!("Failed because {}", fault(reason))),
+        CaptureState::Failed { reason, .. } => Some(sniffer_wording::capture_stopped(reason)),
     }
-}
-
-pub(crate) fn why_the_capture_failed(reason: &Fault) -> String {
-    format!("The capture failed because {}.", fault(reason))
 }
 
 pub(crate) fn no_capture_can_start(refusal: &StartRefusal) -> &'static str {
@@ -888,17 +921,6 @@ fn start_refusal(refusal: &StartRefusal) -> &'static str {
         StartRefusal::UnknownAdapter(_) => "The chosen adapter is missing",
         StartRefusal::AdapterWithoutAddress(_) => "The chosen adapter has no address",
         StartRefusal::Unlisted(_) => "Sniffer can't list the adapters",
-    }
-}
-
-fn fault(fault: &Fault) -> &'static str {
-    match fault {
-        Fault::Npcap(_) => "Npcap reported an error",
-        Fault::UnreadableLink(_) => "Npcap can't read the adapter's link type",
-        Fault::Unopened(_) => "the adapter didn't open",
-        Fault::Panicked(_) | Fault::PanickedUnsaid => "the capture thread panicked",
-        Fault::Vanished => "the adapter went away",
-        Fault::EndedOnItsOwn => "the capture ended on its own",
     }
 }
 
@@ -973,15 +995,18 @@ pub(crate) fn sort_by(column: Column) -> String {
 }
 
 pub(crate) fn cell(value: &Value, addresses: Addresses) -> String {
+    if value.is_unknown() {
+        return UNKNOWN.to_owned();
+    }
     match value {
         Value::Blank => String::new(),
         Value::Address(shown) => address(*shown, addresses),
-        Value::Text(text) => text.clone().unwrap_or_default(),
+        Value::Text(text) | Value::Written(text) => text.clone().unwrap_or_default(),
         Value::Type(ip_type) => self::ip_type(*ip_type).to_owned(),
         Value::Rate(packets) => packets.map_or_else(String::new, text::grouped),
         Value::Bytes(bytes) => bytes.map_or_else(String::new, text::size),
-        Value::Stayed(stayed) => stayed.map_or_else(String::new, minutes_and_seconds),
-        Value::Since(since) => since.map_or_else(String::new, since_text),
+        Value::Stayed(stayed) => stayed.map_or_else(String::new, text::stay),
+        Value::Since(since) => since.map_or_else(String::new, text::age),
         Value::SeenBefore(count) => match count {
             None => String::new(),
             Some(0) => NEVER.to_owned(),
@@ -1016,23 +1041,6 @@ pub(crate) fn minutes_and_seconds(stayed: Duration) -> String {
         seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default(),
         seconds.checked_rem(SECONDS_PER_MINUTE).unwrap_or_default()
     )
-}
-
-pub(crate) fn since_text(since: Duration) -> String {
-    match since.as_secs() {
-        0 => "now".to_owned(),
-        seconds if seconds < SECONDS_PER_MINUTE => format!("{seconds} s"),
-        seconds if seconds < SECONDS_PER_HOUR => {
-            format!(
-                "{} min",
-                seconds.checked_div(SECONDS_PER_MINUTE).unwrap_or_default()
-            )
-        }
-        seconds => format!(
-            "{} h",
-            seconds.checked_div(SECONDS_PER_HOUR).unwrap_or_default()
-        ),
-    }
 }
 
 pub(crate) fn category(category: Category) -> &'static str {
@@ -1204,6 +1212,25 @@ pub(crate) fn synonyms(key: Key) -> &'static [&'static str] {
             "auto",
         ],
         Key::Colorway(_) => &["accent", "color", "colour", "highlight", "tint", "palette"],
+        Key::Clock => &["time", "12-hour", "24-hour", "am", "pm", "region", "format"],
+        Key::Dates => &[
+            "date format",
+            "day",
+            "month",
+            "year",
+            "pattern",
+            "region",
+            "locale",
+        ],
+        Key::Numbers => &[
+            "thousands",
+            "decimal",
+            "separator",
+            "comma",
+            "point",
+            "region",
+        ],
+        Key::DateZone => &["utc", "local time", "time zone", "gmt", "offset"],
         Key::Font(FontRole::Interface) => &[
             "typeface",
             "family",
@@ -1434,6 +1461,50 @@ pub(crate) fn font_missing(family: &str, shipped: &str) -> String {
     format!("Uses {shipped} until {family} is installed.")
 }
 
+pub(crate) const fn clock(clock: Clock) -> &'static str {
+    match clock {
+        Clock::Windows => "Windows",
+        Clock::TwelveHour => "12-hour",
+        Clock::TwentyFourHour => "24-hour",
+    }
+}
+
+pub(crate) const fn date_style(style: DateStyle) -> &'static str {
+    match style {
+        DateStyle::WindowsShort => "Windows short date",
+        DateStyle::WindowsLong => "Windows long date",
+        DateStyle::YearMonthDay => "Year, month and day",
+        DateStyle::DayMonthYear => "Day, month and year",
+        DateStyle::MonthDayYear => "Month, day and year",
+        DateStyle::DayMonthName => "Day and month name",
+        DateStyle::MonthNameDay => "Month name and day",
+        DateStyle::Weekday => "Weekday",
+    }
+}
+
+pub(crate) const fn numbers(numbers: Numbers) -> &'static str {
+    match numbers {
+        Numbers::Windows => "Windows",
+        Numbers::CommaPoint => "Comma and point",
+        Numbers::PointComma => "Point and comma",
+        Numbers::SpaceComma => "Space and comma",
+        Numbers::ApostrophePoint => "Apostrophe and point",
+        Numbers::Plain => "No separator",
+    }
+}
+
+pub(crate) fn sample_date(formats: &Formats) -> String {
+    formats.calendar_date(
+        SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(SAMPLE_DAY_SECONDS))
+            .unwrap_or(SystemTime::UNIX_EPOCH),
+    )
+}
+
+pub(crate) fn sample_number(formats: &Formats) -> String {
+    formats.tenths(SAMPLE_WHOLE, SAMPLE_TENTHS)
+}
+
 pub(crate) fn choose_setting(name: &str) -> String {
     format!("Choose {name}")
 }
@@ -1515,11 +1586,7 @@ pub(crate) fn details(details: Details) -> &'static str {
 }
 
 pub(crate) fn address(address: IpAddr, addresses: Addresses) -> String {
-    match (addresses, address) {
-        (Addresses::Shown, _) => address.to_string(),
-        (Addresses::Hidden, IpAddr::V4(_)) => COVERED_IPV4.to_owned(),
-        (Addresses::Hidden, IpAddr::V6(_)) => COVERED_IPV6.to_owned(),
-    }
+    addresses.shared().address(address)
 }
 
 pub(crate) fn interface_address(interface: &InterfaceAddress, addresses: Addresses) -> String {
@@ -1531,10 +1598,7 @@ pub(crate) fn interface_address(interface: &InterfaceAddress, addresses: Address
 }
 
 pub(crate) fn hostname(name: &str, addresses: Addresses) -> String {
-    match addresses {
-        Addresses::Shown => text::shown(name),
-        Addresses::Hidden => HIDDEN.to_owned(),
-    }
+    addresses.shared().hostname(name)
 }
 
 pub(crate) fn switch(is_on: bool) -> &'static str {
@@ -1653,158 +1717,11 @@ pub(crate) fn alert_does(kind: AlertKind) -> String {
     format!("Notifies you when {when}.")
 }
 
-pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert], addresses: Addresses) -> Notice {
-    let count = alerts.len();
-    let title = match (kind, count) {
-        (AlertKind::NewPeer, 1) => "New peer".to_owned(),
-        (AlertKind::NewPeer, _) => format!("{count} new peers"),
-        (AlertKind::ListedPeer, 1) => "Listed peer joined".to_owned(),
-        (AlertKind::ListedPeer, _) => format!("{count} listed peers joined"),
-        (AlertKind::ListedRejoin, 1) => "Listed peer came back".to_owned(),
-        (AlertKind::ListedRejoin, _) => format!("{count} listed peers came back"),
-        (AlertKind::NewDevice, 1) => "New device".to_owned(),
-        (AlertKind::NewDevice, _) => format!("{count} new devices"),
-        (AlertKind::LineLoss, _) => "Your line is losing packets".to_owned(),
-    };
-    let shown: Vec<&Alert> = match kind {
-        AlertKind::LineLoss => alerts.last().copied().into_iter().collect(),
-        AlertKind::NewPeer
-        | AlertKind::ListedPeer
-        | AlertKind::ListedRejoin
-        | AlertKind::NewDevice => alerts.to_vec(),
-    };
-    let separator = if kind == AlertKind::NewPeer {
-        ", "
-    } else {
-        "; "
-    };
-    let lines: Vec<String> = shown
-        .into_iter()
-        .map(|alert| notice_line(alert, addresses))
-        .collect();
-    Notice {
-        title,
-        body: lines.join(separator),
-    }
-}
-
-fn notice_line(alert: &Alert, addresses: Addresses) -> String {
-    match alert {
-        Alert::NewPeer { address: peer } => address(*peer, addresses),
-        Alert::ListedPeer {
-            address: peer,
-            lists,
-        } => {
-            format!("{} ({})", address(*peer, addresses), list_names(lists))
-        }
-        Alert::ListedRejoin {
-            address: peer,
-            lists,
-            away,
-        } => format!(
-            "{} ({}), away {}",
-            address(*peer, addresses),
-            list_names(lists),
-            since_text(*away)
-        ),
-        Alert::NewDevice {
-            hardware,
-            addresses: held,
-            maker,
-        } => {
-            let place = if held.is_empty() {
-                String::new()
-            } else {
-                let shown: Vec<String> = held
-                    .iter()
-                    .map(|&held_address| address(held_address, addresses))
-                    .collect();
-                format!(" at {}", shown.join(", "))
-            };
-            let mut parts = vec![format!("{}{place}", DeviceChoice::Device(*hardware))];
-            parts.extend(maker.as_deref().map(text::shown));
-            parts.join(", ")
-        }
-        Alert::LineLoss {
-            target, lost, sent, ..
-        } => format!(
-            "An echo to {} got no answer, {lost} of {sent} lost.",
-            address(*target, addresses)
-        ),
-    }
-}
-
-fn list_names(lists: &[String]) -> String {
-    let names: Vec<String> = lists.iter().map(|list| text::shown(list)).collect();
-    names.join(", ")
-}
-
-pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
-    let body = match *warning {
-        Warning::AddressMoved {
-            address: moved,
-            was,
-            now,
-        } => format!(
-            "{} was at {} and now answers from {}. Sniffer only listens and changed nothing.",
-            address(IpAddr::V4(moved), addresses),
-            DeviceChoice::Device(was),
-            DeviceChoice::Device(now)
-        ),
-        Warning::HardwareHoldsTwo { hardware, was, now } => format!(
-            "{} claimed {} and now also claims {}. Sniffer only listens and changed nothing.",
-            DeviceChoice::Device(hardware),
-            address(IpAddr::V4(was), addresses),
-            address(IpAddr::V4(now), addresses)
-        ),
-    };
-    Notice {
-        title: "Someone on this network may be ARP spoofing".to_owned(),
-        body,
-    }
-}
-
-pub(crate) fn capture_failed(reason: &Fault) -> String {
-    format!("The capture stopped because {}.", fault(reason))
-}
-
 pub(crate) const fn answer(answer: Answer) -> &'static str {
     match answer {
         Answer::Retry => "Retry",
         Answer::ChooseAdapter => "Choose adapter",
         Answer::OpenNotificationSettings => "Open notification settings",
-    }
-}
-
-pub(crate) fn notice_refused(refusal: &toast::Refusal) -> String {
-    match refusal {
-        toast::Refusal::Off(Blocker::ThisApp) => "Windows isn\u{2019}t showing Sniffer\u{2019}s notifications, because you turned them off for Sniffer. Turn them on in Settings > System > Notifications.".to_owned(),
-        toast::Refusal::Off(Blocker::YourAccount) => "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.".to_owned(),
-        toast::Refusal::Off(Blocker::GroupPolicy) => "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off.".to_owned(),
-        toast::Refusal::Off(Blocker::Manifest) => "Windows says Sniffer can\u{2019}t show notifications.".to_owned(),
-        toast::Refusal::Failed { step, why } => format!(
-            "Windows wouldn\u{2019}t show the notification, {}: {}",
-            notice_step(*step),
-            text::shown(&said(why))
-        ),
-    }
-}
-
-const fn notice_step(step: Step) -> &'static str {
-    match step {
-        Step::Register => "saving Sniffer\u{2019}s name in the registry",
-        Step::Notifier => "opening the notifier",
-        Step::Setting => "reading the notification setting",
-        Step::Toast => "building the notification",
-        Step::Send => "sending it",
-    }
-}
-
-fn said(message: &Message) -> String {
-    match message {
-        Message::Code(code) => io::Error::from_raw_os_error(*code).to_string(),
-        Message::Kind(kind) => io::Error::from(*kind).to_string(),
-        Message::Text(said) => said.clone(),
     }
 }
 
@@ -1866,18 +1783,11 @@ pub(crate) fn capture_access(npcap: Option<Result<Npcap, Defect>>) -> (&'static 
 pub(crate) fn rule_target(target: &Target, addresses: Addresses) -> String {
     match target {
         Target::Address(shown) => format!("Address {}", address(*shown, addresses)),
-        Target::Block(block) => match addresses {
-            Addresses::Shown => format!("Block {block}"),
-            Addresses::Hidden => format!(
-                "Block {}/{}",
-                address(block.first_address(), addresses),
-                block.prefix_length()
-            ),
-        },
+        Target::Block(block) => format!("Block {}", addresses.shared().block(*block)),
         Target::Network(network) => format!("Network AS{}", network.number()),
         Target::Organization(organization) => format!("Organization {}", text::shown(organization)),
         Target::Type(named) => format!("IP type {}", ip_type(*named)),
-        Target::Country(country) => format!("Country {}", country.name().unwrap_or(&country.code)),
+        Target::Country(country) => format!("Country {}", country.shown_name()),
         Target::Port {
             port,
             protocol: None,
@@ -2241,8 +2151,8 @@ pub(crate) fn status_hint(status: Status, last_packet: Option<Duration>) -> Stri
 
 pub(crate) fn ago(since: Duration) -> String {
     match since.as_secs() {
-        0 => since_text(since),
-        _ => format!("{} ago", since_text(since)),
+        0 => text::age(since),
+        _ => format!("{} ago", text::age(since)),
     }
 }
 
@@ -2350,4 +2260,12 @@ pub(crate) fn chosen_adapter(adapter: &str) -> String {
         "You chose {}, so Sniffer doesn\u{2019}t check how its traffic reaches this PC.",
         text::shown(adapter)
     )
+}
+
+pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert], addresses: Addresses) -> Notice {
+    sniffer_wording::notice(kind, alerts, &|peer| address(peer, addresses))
+}
+
+pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
+    sniffer_wording::arp_warning(warning, &|peer| address(peer, addresses))
 }

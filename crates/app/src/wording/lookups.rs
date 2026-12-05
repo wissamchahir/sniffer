@@ -3,11 +3,12 @@ use std::fmt::Display;
 use std::net::IpAddr;
 
 use sniffer_engine::http::{AddressError, FetchError};
-use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+use sniffer_engine::local_time::{LocalTime, PeerTime};
 use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
 use sniffer_engine::lookups::{
     HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
 };
+use sniffer_engine::text;
 
 use super::general::{
     JSON_ONLY, UNKNOWN, folder_error, http_stack_failure, said, shown, source, unreached,
@@ -34,8 +35,6 @@ pub(crate) const DETAILS_LABELS: [&str; 9] = [
 pub(crate) const ZONE_LABEL: &str = "Time zone";
 const LOCAL_TIME_LABEL: &str = "Local time";
 const LOCAL_TIME_SOURCE: &str = "from Windows' time zone rules";
-const HOURS_ON_A_CLOCK: u8 = 12;
-const MINUTES_PER_HOUR: u32 = 60;
 pub(crate) const NOT_REGISTERED: &str = "Not registered";
 pub(crate) const NO_HOSTNAME: &str = "None";
 
@@ -45,8 +44,13 @@ pub(crate) fn not_public(address: impl Display) -> String {
 
 pub(crate) fn address_block(first: IpAddr, last: IpAddr, name: Option<&str>) -> String {
     match name {
-        Some(present_name) => format!("{first} - {last} ({})", shown(present_name)),
-        None => format!("{first} - {last}"),
+        Some(present_name) => format!(
+            "{} - {} ({})",
+            text::address(first),
+            text::address(last),
+            shown(present_name)
+        ),
+        None => format!("{} - {}", text::address(first), text::address(last)),
     }
 }
 
@@ -88,21 +92,7 @@ pub(crate) fn zone_text(peer_time: Option<&PeerTime>) -> String {
 }
 
 pub(crate) fn local_time(time: LocalTime) -> String {
-    let meridiem = if time.hour < HOURS_ON_A_CLOCK {
-        "AM"
-    } else {
-        "PM"
-    };
-    let hour = match time.hour % HOURS_ON_A_CLOCK {
-        0 => HOURS_ON_A_CLOCK,
-        hour => hour,
-    };
-    format!(
-        "{} {hour}:{:02} {meridiem}, {}",
-        weekday(time.weekday),
-        time.minute,
-        utc_offset(time.utc_offset_minutes)
-    )
+    text::local_time(time)
 }
 
 pub(crate) fn local_time_text(peer_time: Option<&PeerTime>) -> String {
@@ -119,29 +109,6 @@ pub(crate) fn local_time_detail(time: LocalTime) -> String {
         "{LOCAL_TIME_LABEL}: {}, {LOCAL_TIME_SOURCE}",
         local_time(time)
     )
-}
-
-fn weekday(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Sunday => "Sunday",
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-    }
-}
-
-fn utc_offset(minutes: i32) -> String {
-    let sign = if minutes < 0_i32 { '-' } else { '+' };
-    let total = minutes.unsigned_abs();
-    let (hours, rest) = (total / MINUTES_PER_HOUR, total % MINUTES_PER_HOUR);
-    match (total, rest) {
-        (0, _) => "UTC".to_owned(),
-        (_, 0) => format!("UTC{sign}{hours}"),
-        _ => format!("UTC{sign}{hours}:{rest:02}"),
-    }
 }
 
 pub(crate) fn network_name(network: &NetworkName) -> String {
@@ -162,8 +129,8 @@ pub(crate) fn network_owner(network: &NetworkName) -> String {
 
 pub(crate) fn hostname(hostname: &ResolvedHostname) -> String {
     match hostname {
-        ResolvedHostname::Verified(name) => format!("{}, verified", shown(name)),
-        ResolvedHostname::Unverified(name) => format!("{}, not verified", shown(name)),
+        ResolvedHostname::Verified(name) => format!("{}, verified", text::hostname(name)),
+        ResolvedHostname::Unverified(name) => format!("{}, not verified", text::hostname(name)),
     }
 }
 
@@ -296,6 +263,13 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use crate::wording::{alert, rule_target};
+    use sniffer_engine::alerts::Alert;
+    use sniffer_engine::block::Subnet;
+    use sniffer_engine::formats::{self, Addresses, Clock, FormatChoices, Formats};
+    use sniffer_engine::hiding::Target;
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
     use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
@@ -335,47 +309,62 @@ mod tests {
     }
 
     #[test]
-    fn words_a_local_time_with_its_weekday_a_twelve_hour_clock_and_the_offset() {
-        for (time, text) in [
-            (at(Weekday::Sunday, 21, 40, 60), "Sunday 9:40 PM, UTC+1"),
-            (at(Weekday::Monday, 0, 5, 330), "Monday 12:05 AM, UTC+5:30"),
-            (
-                at(Weekday::Saturday, 12, 0, -360),
-                "Saturday 12:00 PM, UTC-6",
-            ),
-            (at(Weekday::Thursday, 11, 30, 0), "Thursday 11:30 AM, UTC"),
-            (at(Weekday::Friday, 13, 59, 345), "Friday 1:59 PM, UTC+5:45"),
-            (
-                at(Weekday::Tuesday, 3, 15, -570),
-                "Tuesday 3:15 AM, UTC-9:30",
-            ),
-            (
-                at(Weekday::Wednesday, 23, 59, 630),
-                "Wednesday 11:59 PM, UTC+10:30",
-            ),
-        ] {
-            assert_eq!(local_time(time), text);
-        }
+    fn words_a_local_time_with_its_weekday_the_clock_chosen_and_the_offset() {
+        assert_eq!(
+            local_time(at(Weekday::Sunday, 21, 40, 60)),
+            "Sunday 21:40, UTC+1"
+        );
+        formats::speaking(twelve_hour(), || {
+            for (time, text) in [
+                (at(Weekday::Sunday, 21, 40, 60), "Sunday 9:40 PM, UTC+1"),
+                (at(Weekday::Monday, 0, 5, 330), "Monday 12:05 AM, UTC+5:30"),
+                (
+                    at(Weekday::Saturday, 12, 0, -360),
+                    "Saturday 12:00 PM, UTC-6",
+                ),
+                (at(Weekday::Thursday, 11, 30, 0), "Thursday 11:30 AM, UTC"),
+                (at(Weekday::Friday, 13, 59, 345), "Friday 1:59 PM, UTC+5:45"),
+                (
+                    at(Weekday::Tuesday, 3, 15, -570),
+                    "Tuesday 3:15 AM, UTC-9:30",
+                ),
+                (
+                    at(Weekday::Wednesday, 23, 59, 630),
+                    "Wednesday 11:59 PM, UTC+10:30",
+                ),
+            ] {
+                assert_eq!(local_time(time), text);
+            }
+        });
+    }
+
+    fn twelve_hour() -> Formats {
+        Formats::default().with(FormatChoices {
+            clock: Clock::TwelveHour,
+            ..FormatChoices::default()
+        })
     }
 
     #[test]
     fn words_a_zone_and_a_local_time_each_with_its_source_or_unknown() {
         let sunday = at(Weekday::Sunday, 21, 40, 60);
-        assert_eq!(
-            zone_text(Some(&madrid(None))),
-            "Europe/Madrid, from RDAP, 2026-11-07"
-        );
-        assert_eq!(
-            local_time_text(Some(&madrid(Some(sunday)))),
-            "Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
-        );
-        assert_eq!(local_time_text(Some(&madrid(None))), "Unknown");
-        assert_eq!(zone_text(None), "Unknown");
-        assert_eq!(local_time_text(None), "Unknown");
-        assert_eq!(
-            local_time_detail(sunday),
-            "Local time: Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
-        );
+        formats::speaking(twelve_hour(), || {
+            assert_eq!(
+                zone_text(Some(&madrid(None))),
+                "Europe/Madrid, from RDAP, 2026-11-07"
+            );
+            assert_eq!(
+                local_time_text(Some(&madrid(Some(sunday)))),
+                "Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+            );
+            assert_eq!(local_time_text(Some(&madrid(None))), "Unknown");
+            assert_eq!(zone_text(None), "Unknown");
+            assert_eq!(local_time_text(None), "Unknown");
+            assert_eq!(
+                local_time_detail(sunday),
+                "Local time: Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+            );
+        });
     }
 
     #[test]
@@ -638,6 +627,54 @@ mod tests {
         assert_eq!(
             hostname(&ResolvedHostname::Unverified("a\nb".to_owned())),
             "a\\nb, not verified"
+        );
+    }
+
+    #[test]
+    fn covers_the_hostname_the_registered_block_a_rule_and_an_alert_while_addresses_are_hidden() {
+        let first = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 0));
+        let last = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 255));
+        let peer = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+        let block = Subnet::new(first, 24).expect("a block");
+        let hidden = Formats::default().with(FormatChoices {
+            addresses: Addresses::Hidden,
+            ..FormatChoices::default()
+        });
+        let covered = "\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}.\u{2022}\u{2022}\u{2022}";
+        let worded = || {
+            [
+                hostname(&ResolvedHostname::Verified("dns.google".to_owned())),
+                hostname(&ResolvedHostname::Unverified("dns.google".to_owned())),
+                super::address_block(first, last, Some("EXAMPLE-NET")),
+                super::address_block(first, last, None),
+                rule_target(&Target::Address(peer)),
+                rule_target(&Target::Block(block)),
+                alert(&Alert::NewPeer { address: peer }),
+            ]
+        };
+        assert_eq!(
+            worded(),
+            [
+                "dns.google, verified",
+                "dns.google, not verified",
+                "203.0.113.0 - 203.0.113.255 (EXAMPLE-NET)",
+                "203.0.113.0 - 203.0.113.255",
+                "address 203.0.113.7",
+                "block 203.0.113.0/24",
+                "Alert: new peer 203.0.113.7.",
+            ]
+        );
+        assert_eq!(
+            formats::speaking(hidden, worded),
+            [
+                "Hidden, verified".to_owned(),
+                "Hidden, not verified".to_owned(),
+                format!("{covered} - {covered} (EXAMPLE-NET)"),
+                format!("{covered} - {covered}"),
+                format!("address {covered}"),
+                format!("block {covered}/24"),
+                format!("Alert: new peer {covered}."),
+            ]
         );
     }
 }

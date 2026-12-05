@@ -278,13 +278,13 @@ fn names_the_zone_and_the_local_time_of_two_cities_and_none_for_a_city_without_a
             "5.6.7.8",
             "Dallas, Texas",
             "America/Chicago",
-            "Saturday 6:00 AM, UTC-6",
+            "Saturday 06:00, UTC-6",
         ),
         (
             "9.10.11.12",
             "Denver, Colorado",
             "America/Denver",
-            "Saturday 5:00 AM, UTC-7",
+            "Saturday 05:00, UTC-7",
         ),
     ] {
         let details = run_creating(&["details", address], zoned(root.clone()), "");
@@ -704,7 +704,7 @@ fn hides_peers_by_country_and_by_port() {
     assert_eq!(hiding.code, 0, "{}", hiding.errors);
     assert!(hiding.output.contains("\n2 hidden\n"), "{}", hiding.output);
     assert!(
-        hiding.output.contains("hidden by rule 1: country FI"),
+        hiding.output.contains("hidden by rule 1: country Finland"),
         "{}",
         hiding.output
     );
@@ -731,7 +731,10 @@ fn lists_the_kept_rules_as_text_and_as_json() {
     hidden_by_country_and_port(&run);
     let listed = run(&["rules"]);
     assert_eq!(listed.code, 0, "{}", listed.errors);
-    assert_eq!(listed.output, "rule 1: country FI\nrule 2: port 3074/udp\n");
+    assert_eq!(
+        listed.output,
+        "rule 1: country Finland\nrule 2: port 3074/udp\n"
+    );
     let listed_json = run(&["rules", "--json"]);
     assert_eq!(
         (listed_json.code, listed_json.output.as_str()),
@@ -752,11 +755,15 @@ fn removes_each_kept_rule_so_it_hides_no_peer_from_then_on() {
     assert_eq!(removed.code, 0, "{}", removed.errors);
     assert_eq!(
         removed.output,
-        "The rule for country FI hides no peer from now on.\n"
+        "The rule for country Finland hides no peer from now on.\n"
     );
     let after = run(&["types", "--for", "1"]);
     assert!(after.output.contains("\n1 hidden\n"), "{}", after.output);
-    assert!(!after.output.contains("country FI"), "{}", after.output);
+    assert!(
+        !after.output.contains("country Finland"),
+        "{}",
+        after.output
+    );
     let removed_json = run(&["unhide", "port", "3074/udp", "--json"]);
     assert_eq!(
         (removed_json.code, removed_json.output.as_str()),

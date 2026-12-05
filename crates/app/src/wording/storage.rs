@@ -16,6 +16,7 @@ use sniffer_engine::storage::{
     LONGEST_LIST_NAME, LONGEST_NOTE, ListColor, Problem, ProblemFailure, SaveFailure,
     SavedListProblem, Section, TextKind, VERSION,
 };
+use sniffer_engine::text;
 
 use crate::command::{
     ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, CommandText, DEVICE_FLAG, FOLLOW_FLAG,
@@ -241,7 +242,7 @@ pub(crate) fn not_a_peer(given: &str) -> String {
 }
 
 pub(crate) fn shared_label(label: &str, peers: &[IpAddr]) -> String {
-    let addresses: Vec<String> = peers.iter().map(IpAddr::to_string).collect();
+    let addresses: Vec<String> = peers.iter().map(|peer| text::address(*peer)).collect();
     format!(
         "More than one peer has the label {}, so nothing changed: {}. Give one of their addresses.",
         shown(label),
@@ -311,25 +312,29 @@ pub(crate) fn export_unsaved(path: &str, failure: &SaveFailure) -> String {
 
 pub(crate) fn label_saved(peer: IpAddr, text: Option<&str>) -> String {
     match text {
-        Some(present_text) => format!("Saved {peer}'s label, {}.", shown(present_text)),
-        None => format!("Cleared {peer}'s label."),
+        Some(present_text) => format!(
+            "Saved {}'s label, {}.",
+            text::address(peer),
+            shown(present_text)
+        ),
+        None => format!("Cleared {}'s label.", text::address(peer)),
     }
 }
 
 pub(crate) fn note_saved(peer: IpAddr, text: Option<&str>) -> String {
     if text.is_some() {
-        format!("Saved {peer}'s note.")
+        format!("Saved {}'s note.", text::address(peer))
     } else {
-        format!("Cleared {peer}'s note.")
+        format!("Cleared {}'s note.", text::address(peer))
     }
 }
 
 pub(crate) fn added(peer: IpAddr, list: &str) -> String {
-    format!("Added {peer} to {}.", shown(list))
+    format!("Added {} to {}.", text::address(peer), shown(list))
 }
 
 pub(crate) fn removed(peer: IpAddr, list: &str) -> String {
-    format!("Took {peer} off {}.", shown(list))
+    format!("Took {} off {}.", text::address(peer), shown(list))
 }
 
 pub(crate) fn adapter_chosen(choice: &Choice) -> String {

@@ -161,6 +161,26 @@ The engine reads the names from that file on the first call, and a code the file
 `source::built_at()` is the build date written by `crates/engine/build.rs`, and it dates every built-in list.
 `Lists::zone(address)` gives the IANA zone of the GeoNames place nearest to the point DB-IP City Lite gives, and `Sniffer::local_time` reads that zone's clock through `Parts.zones`, which loads `icu.dll` on first use.
 
+## Dates, times and numbers
+
+`Sniffer::formats()` gives a `formats::Formats`, which writes every date, time, count and size the app and the window show.
+It joins the saved `formats.clock`, `formats.dates`, `formats.numbers` and `formats.zone` settings with the region that `Parts.locale` reads once when the engine starts.
+It also holds `privacy.addresses` and `privacy.own-addresses`, and `formats::Addresses` covers an address, a block or a hostname while one is hidden.
+On Windows, `formats::WindowsLocale` reads the user's Region settings through `GetLocaleInfoEx`: the short and long date patterns, the short time pattern, the month and weekday names, the AM and PM designators, and the decimal separator, the thousands separator and the grouping.
+It converts an instant to the PC's own time zone through `FileTimeToSystemTime` and `SystemTimeToTzSpecificLocalTime`.
+Every style, the Windows ones included, is a Windows date or time pattern, and `formats::Pattern` writes it in Rust, so the tests run on any system.
+A month name uses its genitive form when the pattern also holds a numeric day, as Windows does.
+A custom date pattern holds at least a day, a month or a year, and no time.
+It holds at most 79 characters, because `LOCALE_SSHORTDATE` and `LOCALE_SLONGDATE` allow 80 with the terminating null.
+`StorageOnly::formats(locale)` gives the same to a command that opens only the storage.
+A source's `as_of` is a calendar day, so `Formats::calendar_date` writes it in the chosen style without moving it to the PC's time zone.
+Without Windows, `formats::FallbackLocale` writes year-month-day dates, a 24-hour clock and commas between thousands, in UTC.
+`text::age` writes how long ago a packet came in its largest whole unit, such as 2 min, and `text::stay` writes how long a peer stayed in its two largest units, such as 3 min 56 s, so the terminal and the window write them the same way.
+
+Each thread keeps its own current `Formats`, and `text::grouped`, `text::size`, `text::date`, `text::local_date` and `text::date_time` write with it.
+A command sets them with `formats::speaking` for as long as it holds the engine or the storage, because the app writes every line on the command's own thread.
+The window sets them with `formats::adopt` on its own thread whenever a format setting changes.
+
 ## Local devices
 
 - `sniffer.neighbours(&adapter)` merges the neighbour table rows, the Mobile hotspot clients and the captured devices by hardware address, and works while no capture runs.

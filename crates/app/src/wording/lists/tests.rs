@@ -605,10 +605,16 @@ fn words_each_hide_rule_and_what_each_kind_takes() {
             "network AS32590",
             "organization Example Hosting",
             "type Game server",
-            "country FI",
+            "country Finland",
             "port 3074",
             "port 3074/udp",
         ]
+    );
+    assert_eq!(
+        rule_target(&Target::Organization(
+            "Example\u{1b}[2J Hosting\n".to_owned()
+        )),
+        "organization Example\\u{1b}[2J Hosting\\n"
     );
     assert_eq!(
         RuleKind::VARIANTS

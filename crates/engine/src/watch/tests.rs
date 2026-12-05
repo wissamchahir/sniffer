@@ -25,6 +25,7 @@ use crate::rates::Rates;
 use crate::recorder::{Progress, RecordingFailure};
 use crate::service::Waited;
 use crate::session::Owner;
+use crate::setting::PlaceColumns;
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::sniffer::{Need, Readiness};
 use crate::storage::Problem;
@@ -57,6 +58,7 @@ fn view(capture: Snapshot) -> View {
         now: clock(),
         capture,
         sightings: Sightings::default(),
+        places: PlaceColumns::default(),
         line: None,
         maker: None,
         recording: None,
@@ -119,6 +121,7 @@ fn peer(packets: u64) -> Sighting {
 
 fn with_peers(peers: Vec<Sighting>, now: SystemTime) -> View {
     View {
+        places: PlaceColumns::default(),
         sightings: Sightings {
             rows: peers,
             ..Sightings::default()

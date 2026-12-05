@@ -1,6 +1,7 @@
 use crate::sidebar::Place;
 use crate::wording;
 use sniffer_engine::lists::ip_types::IpType;
+use sniffer_engine::location::Country;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -181,24 +182,24 @@ impl Column {
         self != Self::Traffic
     }
 
-    pub(crate) fn value(self, sighting: &Sighting, status: Status, now: SystemTime) -> Value {
+    pub(crate) fn value(
+        self,
+        sighting: &Sighting,
+        status: Status,
+        (now, places): (SystemTime, PlaceColumns),
+    ) -> Value {
         let traffic = sighting.traffic;
         let session = sighting.session;
         match self {
             Self::Address => Value::Address(sighting.address),
             Self::Traffic => Value::Blank,
-            Self::Label => Value::text(sighting.label.as_deref()),
-            Self::Country => Value::text(
-                sighting
-                    .country
-                    .as_ref()
-                    .map(|country| country.name().unwrap_or(&country.code)),
-            ),
-            Self::City => Value::text(
+            Self::Label => Value::written(sighting.label.as_deref()),
+            Self::Country => Value::text(sighting.country.as_ref().map(Country::shown_name)),
+            Self::City => Value::Text(
                 sighting
                     .place
                     .as_ref()
-                    .and_then(|place| place.city.as_deref().or(place.region.as_deref())),
+                    .and_then(|place| wording::city_and_region(&place.within(places))),
             ),
             Self::Network => Value::Text(sighting.network.as_ref().map(|network| {
                 if network.name.is_empty() {
@@ -227,7 +228,7 @@ impl Column {
                 traffic.map(|known| now.duration_since(known.last_packet).unwrap_or_default()),
             ),
             Self::SeenBefore => Value::SeenBefore(sighting.seen_before),
-            Self::Note => Value::text(sighting.note.as_deref()),
+            Self::Note => Value::written(sighting.note.as_deref()),
         }
     }
 }
@@ -237,6 +238,7 @@ pub(crate) enum Value {
     Blank,
     Address(IpAddr),
     Text(Option<String>),
+    Written(Option<String>),
     Type(IpType),
     Rate(Option<u64>),
     Bytes(Option<u64>),
@@ -250,6 +252,22 @@ impl Value {
         Self::Text(text.map(text::shown))
     }
 
+    fn written(text: Option<&str>) -> Self {
+        Self::Written(text.map(text::shown))
+    }
+
+    pub(crate) const fn is_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Text(None)
+                | Self::Rate(None)
+                | Self::Bytes(None)
+                | Self::Stayed(None)
+                | Self::Since(None)
+                | Self::SeenBefore(None)
+        )
+    }
+
     fn key(&self) -> Key {
         let number = |amount: Option<u64>| {
             amount.map_or(Key::Missing, |known| Key::Number(u128::from(known)))
@@ -260,7 +278,7 @@ impl Value {
         match self {
             Self::Blank => Key::Missing,
             Self::Address(address) => Key::Address(*address),
-            Self::Text(text) => text
+            Self::Text(text) | Self::Written(text) => text
                 .as_ref()
                 .filter(|known| !known.is_empty())
                 .map_or(Key::Missing, |known| Key::Text(known.to_lowercase())),
@@ -322,7 +340,7 @@ pub(crate) fn rows(
     sightings: &Sightings,
     place: &Place,
     sort: Option<Sort>,
-    now: SystemTime,
+    (now, places): (SystemTime, PlaceColumns),
 ) -> Vec<usize> {
     let mut rows: Vec<(usize, Status)> = sightings
         .rows
@@ -352,7 +370,7 @@ pub(crate) fn rows(
             sightings
                 .rows
                 .get(*index)
-                .map(|sighting| chosen.column.value(sighting, *status, now).key())
+                .map(|sighting| chosen.column.value(sighting, *status, (now, places)).key())
         };
         rows.sort_by(|first, second| {
             let (first_key, second_key) = (key(first), key(second));

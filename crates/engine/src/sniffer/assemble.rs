@@ -11,6 +11,9 @@ use crate::devices::WindowsNeighbours;
 use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 #[cfg(windows)]
+use crate::formats::WindowsLocale;
+use crate::formats::{FallbackLocale, Locale};
+#[cfg(windows)]
 use crate::line::WindowsPinger;
 use crate::line::{self, Monitor, Pinger, Quality, Reply};
 #[cfg(windows)]
@@ -76,6 +79,7 @@ pub struct Parts {
     pub neighbours: Box<dyn Neighbours>,
     pub survey: Box<dyn Survey>,
     pub zones: Box<dyn ZoneClock>,
+    pub locale: Arc<dyn Locale>,
     pub owners: Arc<dyn Owners>,
     pub clock: Clock,
 }
@@ -93,6 +97,7 @@ impl Parts {
             neighbours: Box::new(NoNeighbours),
             survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
+            locale: Arc::new(FallbackLocale),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }
@@ -111,6 +116,7 @@ impl Parts {
             neighbours: Box::new(WindowsNeighbours),
             survey: Box::new(WindowsSurvey),
             zones: Box::new(WindowsZoneClock::default()),
+            locale: Arc::new(WindowsLocale),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }
