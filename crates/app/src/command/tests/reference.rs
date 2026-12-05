@@ -4,7 +4,7 @@ use std::path::Path;
 
 use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::AlertKind;
-use sniffer_engine::hiding::RuleKind;
+use sniffer_engine::hiding::{RuleKind, Target};
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT};
 use sniffer_engine::testing::{json_paths, source_files};
 
@@ -120,6 +120,17 @@ fn every_option_is_in_its_usage_and_every_example_uses_registered_options() {
                     "{example} uses {word}, which {} lacks",
                     command.name
                 );
+            }
+            let words: Vec<&str> = example.split_whitespace().collect();
+            for pair in words.windows(2) {
+                if let [option, value] = pair
+                    && let Some(kind) = RuleKind::of_option(option)
+                {
+                    assert!(
+                        Target::parse(kind, value).is_some(),
+                        "{example} gives {option} {value}, which it refuses"
+                    );
+                }
             }
         }
         assert!(

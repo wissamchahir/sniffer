@@ -132,7 +132,7 @@ pub(crate) const TYPES_COMMAND: CommandText = CommandText {
     ],
     examples: &[
         "sniffer types --for 60",
-        "sniffer types --for 60 --hide-country Finland --hide-port 3074/udp",
+        "sniffer types --for 60 --hide-country FI --hide-port 3074/udp",
         "sniffer types --for 60 --hide-network AS32590 --confirm network:AS32590",
         "sniffer types --for 60 --json",
     ],
