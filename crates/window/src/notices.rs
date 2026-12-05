@@ -360,7 +360,7 @@ pub(crate) fn raise<System, Sound>(
             && reach.settings.delivers(kind, Delivery::System)
             && let Err(refusal) = (reach.system)(&notice, &opens, app)
         {
-            let sentence = wording::notice_refused(&refusal);
+            let sentence = sniffer_wording::notice_refused(&refusal);
             if !refusals.iter().any(|(said, _)| *said == sentence) {
                 refusals.push((sentence, Answer::of_refusal(&refusal)));
             }
@@ -384,7 +384,7 @@ pub(crate) fn raise<System, Sound>(
     }
     if let Some(fault) = &news.failure {
         let notice = Notice {
-            title: wording::capture_failed(fault),
+            title: sniffer_wording::capture_stopped(fault),
             body: String::new(),
         };
         let answer = Answer::of_fault(fault);

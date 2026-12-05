@@ -6019,6 +6019,7 @@ dependencies = [
  "proptest",
  "sniffer-bindings",
  "sniffer-engine",
+ "sniffer-wording",
  "unicode-width",
 ]
 
@@ -6064,7 +6065,15 @@ dependencies = [
  "gpui-pre-platform",
  "raw-window-handle",
  "sniffer-engine",
+ "sniffer-wording",
  "strum",
+]
+
+[[package]]
+name = "sniffer-wording"
+version = "0.1.0"
+dependencies = [
+ "sniffer-engine",
 ]
 
 [[package]]

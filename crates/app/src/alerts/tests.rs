@@ -355,8 +355,8 @@ fn watch_raises_one_notification_for_each_kind_of_alert_in_a_frame() {
             },
         ]
     );
-    assert!(!output.contains("Windows isn't showing"), "{output}");
-    assert!(!output.contains("Windows wouldn't show"), "{output}");
+    assert!(!output.contains("Windows isn\u{2019}t showing"), "{output}");
+    assert!(!output.contains("Windows wouldn\u{2019}t show"), "{output}");
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn watch_says_once_why_windows_would_not_show_the_notifications() {
         Err(Refusal::Off(Blocker::YourAccount)),
     );
     assert_eq!(notices.len(), 2);
-    let sentence = "Windows isn't showing notifications for your account. Turn them on in Settings > System > Notifications.";
+    let sentence = "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.";
     assert_eq!(output.lines().filter(|line| *line == sentence).count(), 1);
     assert_eq!(
         output
@@ -437,7 +437,7 @@ fn watch_says_what_windows_answered_when_a_notification_failed() {
         output
             .lines()
             .filter(|line| *line
-                == "Windows wouldn't show the notification, sending it: Element not found.")
+                == "Windows wouldn\u{2019}t show the notification, sending it: Element not found.")
             .count(),
         1,
         "{output}"

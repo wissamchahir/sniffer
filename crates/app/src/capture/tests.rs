@@ -768,8 +768,7 @@ fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
         )
     });
     assert_eq!(outcome.code, 0);
-    let spoofing =
-        "Someone on this network may be ARP spoofing. Sniffer only listens and changed nothing.";
+    let spoofing = "Warning: Someone on this network may be ARP spoofing.";
     assert_eq!(
         outcome
             .output
@@ -778,10 +777,10 @@ fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
             .collect::<Vec<_>>(),
         [
             format!(
-                "Warning: 192.168.137.1 was at 2C:30:33:01:02:03 and now answers from B2:E8:59:76:0C:90. {spoofing}"
+                "{spoofing} 192.168.137.1 was at 2C:30:33:01:02:03 and now answers from B2:E8:59:76:0C:90. Sniffer only listens and changed nothing."
             ),
             format!(
-                "Warning: B2:E8:59:76:0C:90 claimed 192.168.137.31 and now also claims 192.168.137.1. {spoofing}"
+                "{spoofing} B2:E8:59:76:0C:90 claimed 192.168.137.31 and now also claims 192.168.137.1. Sniffer only listens and changed nothing."
             ),
         ]
     );
@@ -1186,7 +1185,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     assert!(
-        last_frame(&text).contains("Stopped, run 1: libpcap error: The adapter refused Npcap"),
+        last_frame(&text).contains("Stopped, run 1. The capture stopped because Npcap reported an error: libpcap error: The adapter refused Npcap."),
         "{text}"
     );
 }
@@ -1969,7 +1968,7 @@ fn ends_saying_why_when_the_capture_fails() {
     let last = last_frame(&outcome.output);
     assert!(
         last.contains(&format!(
-            "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: libpcap error: The adapter refused Npcap\n0 peers\n"
+            "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1. The capture stopped because Npcap reported an error: libpcap error: The adapter refused Npcap.\n0 peers\n"
         )),
         "{last}"
     );
@@ -2026,7 +2025,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     let last = last_frame(&text);
     assert!(
         last.contains(
-            "Stopped, run 2: Sniffer couldn't start the capture: the adapter refused Npcap\n"
+            "Stopped, run 2. The capture stopped because its thread didn\u{2019}t start: the adapter refused Npcap.\n"
         ),
         "{text}"
     );

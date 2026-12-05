@@ -1,0 +1,16 @@
+[package]
+name = "sniffer-wording"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sniffer-engine = { path = "../engine", version = "0.1.0" }
+
+[dev-dependencies]
+sniffer-engine = { path = "../engine", version = "0.1.0", features = ["testing"] }
+
+[lints]
+workspace = true

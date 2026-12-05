@@ -658,7 +658,7 @@ fn says_why_the_capture_stopped() {
             problem(
                 1,
                 "The capture stopped",
-                "Reason: Sniffer can't read this adapter's packets, whose link type is 0",
+                "The capture stopped because Sniffer can\u{2019}t read packets of the link type 0.",
                 "pick another adapter: run sniffer adapters, then sniffer choose --adapter ID."
             )
         )

@@ -25,9 +25,8 @@ use crate::transfer::{Entries, Format, Outcome, Unread};
 use sniffer_engine::adapter::{InterfaceAddress, ListFailure, Origin, Sharing};
 use sniffer_engine::alerts::{Alert, AlertKind, Delivery, Volume};
 use sniffer_engine::arp::Warning;
-use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot, StartRefusal};
-use sniffer_engine::devices::{DeviceChoice, NeighbourProblem};
+use sniffer_engine::devices::NeighbourProblem;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::formats::{Clock, DateStyle, Formats, Numbers};
 use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
@@ -35,7 +34,6 @@ use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::location::{NetworkName, Place as LocatedPlace};
-use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::setting::PlaceColumn;
@@ -44,10 +42,9 @@ use sniffer_engine::storage::{
     ImportReport, ListColor, Problem, SaveFailure, SavedListProblem, Section as Part, TextKind,
 };
 use sniffer_engine::text;
-use sniffer_engine::toast::{self, Blocker, Notice, Step};
+use sniffer_engine::toast::Notice;
 use sniffer_engine::watch::View;
 use std::env::consts;
-use std::io;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -883,12 +880,8 @@ fn state(capture: &Snapshot) -> Option<String> {
             PauseReason::Adapter => "Paused until the adapter comes back".to_owned(),
             PauseReason::Process => "Paused until the program starts".to_owned(),
         }),
-        CaptureState::Failed { reason, .. } => Some(format!("Failed because {}", fault(reason))),
+        CaptureState::Failed { reason, .. } => Some(sniffer_wording::capture_stopped(reason)),
     }
-}
-
-pub(crate) fn why_the_capture_failed(reason: &Fault) -> String {
-    format!("The capture failed because {}.", fault(reason))
 }
 
 pub(crate) fn no_capture_can_start(refusal: &StartRefusal) -> &'static str {
@@ -930,17 +923,6 @@ fn start_refusal(refusal: &StartRefusal) -> &'static str {
         StartRefusal::UnknownAdapter(_) => "The chosen adapter is missing",
         StartRefusal::AdapterWithoutAddress(_) => "The chosen adapter has no address",
         StartRefusal::Unlisted(_) => "Sniffer can't list the adapters",
-    }
-}
-
-fn fault(fault: &Fault) -> &'static str {
-    match fault {
-        Fault::Npcap(_) => "Npcap reported an error",
-        Fault::UnreadableLink(_) => "Npcap can't read the adapter's link type",
-        Fault::Unopened(_) => "the adapter didn't open",
-        Fault::Panicked(_) | Fault::PanickedUnsaid => "the capture thread panicked",
-        Fault::Vanished => "the adapter went away",
-        Fault::EndedOnItsOwn => "the capture ended on its own",
     }
 }
 
@@ -1744,158 +1726,11 @@ pub(crate) fn alert_does(kind: AlertKind) -> String {
     format!("Notifies you when {when}.")
 }
 
-pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert], addresses: Addresses) -> Notice {
-    let count = alerts.len();
-    let title = match (kind, count) {
-        (AlertKind::NewPeer, 1) => "New peer".to_owned(),
-        (AlertKind::NewPeer, _) => format!("{count} new peers"),
-        (AlertKind::ListedPeer, 1) => "Listed peer joined".to_owned(),
-        (AlertKind::ListedPeer, _) => format!("{count} listed peers joined"),
-        (AlertKind::ListedRejoin, 1) => "Listed peer came back".to_owned(),
-        (AlertKind::ListedRejoin, _) => format!("{count} listed peers came back"),
-        (AlertKind::NewDevice, 1) => "New device".to_owned(),
-        (AlertKind::NewDevice, _) => format!("{count} new devices"),
-        (AlertKind::LineLoss, _) => "Your line is losing packets".to_owned(),
-    };
-    let shown: Vec<&Alert> = match kind {
-        AlertKind::LineLoss => alerts.last().copied().into_iter().collect(),
-        AlertKind::NewPeer
-        | AlertKind::ListedPeer
-        | AlertKind::ListedRejoin
-        | AlertKind::NewDevice => alerts.to_vec(),
-    };
-    let separator = if kind == AlertKind::NewPeer {
-        ", "
-    } else {
-        "; "
-    };
-    let lines: Vec<String> = shown
-        .into_iter()
-        .map(|alert| notice_line(alert, addresses))
-        .collect();
-    Notice {
-        title,
-        body: lines.join(separator),
-    }
-}
-
-fn notice_line(alert: &Alert, addresses: Addresses) -> String {
-    match alert {
-        Alert::NewPeer { address: peer } => address(*peer, addresses),
-        Alert::ListedPeer {
-            address: peer,
-            lists,
-        } => {
-            format!("{} ({})", address(*peer, addresses), list_names(lists))
-        }
-        Alert::ListedRejoin {
-            address: peer,
-            lists,
-            away,
-        } => format!(
-            "{} ({}), away {}",
-            address(*peer, addresses),
-            list_names(lists),
-            text::age(*away)
-        ),
-        Alert::NewDevice {
-            hardware,
-            addresses: held,
-            maker,
-        } => {
-            let place = if held.is_empty() {
-                String::new()
-            } else {
-                let shown: Vec<String> = held
-                    .iter()
-                    .map(|&held_address| address(held_address, addresses))
-                    .collect();
-                format!(" at {}", shown.join(", "))
-            };
-            let mut parts = vec![format!("{}{place}", DeviceChoice::Device(*hardware))];
-            parts.extend(maker.as_deref().map(text::shown));
-            parts.join(", ")
-        }
-        Alert::LineLoss {
-            target, lost, sent, ..
-        } => format!(
-            "An echo to {} got no answer, {lost} of {sent} lost.",
-            address(*target, addresses)
-        ),
-    }
-}
-
-fn list_names(lists: &[String]) -> String {
-    let names: Vec<String> = lists.iter().map(|list| text::shown(list)).collect();
-    names.join(", ")
-}
-
-pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
-    let body = match *warning {
-        Warning::AddressMoved {
-            address: moved,
-            was,
-            now,
-        } => format!(
-            "{} was at {} and now answers from {}. Sniffer only listens and changed nothing.",
-            address(IpAddr::V4(moved), addresses),
-            DeviceChoice::Device(was),
-            DeviceChoice::Device(now)
-        ),
-        Warning::HardwareHoldsTwo { hardware, was, now } => format!(
-            "{} claimed {} and now also claims {}. Sniffer only listens and changed nothing.",
-            DeviceChoice::Device(hardware),
-            address(IpAddr::V4(was), addresses),
-            address(IpAddr::V4(now), addresses)
-        ),
-    };
-    Notice {
-        title: "Someone on this network may be ARP spoofing".to_owned(),
-        body,
-    }
-}
-
-pub(crate) fn capture_failed(reason: &Fault) -> String {
-    format!("The capture stopped because {}.", fault(reason))
-}
-
 pub(crate) const fn answer(answer: Answer) -> &'static str {
     match answer {
         Answer::Retry => "Retry",
         Answer::ChooseAdapter => "Choose adapter",
         Answer::OpenNotificationSettings => "Open notification settings",
-    }
-}
-
-pub(crate) fn notice_refused(refusal: &toast::Refusal) -> String {
-    match refusal {
-        toast::Refusal::Off(Blocker::ThisApp) => "Windows isn\u{2019}t showing Sniffer\u{2019}s notifications, because you turned them off for Sniffer. Turn them on in Settings > System > Notifications.".to_owned(),
-        toast::Refusal::Off(Blocker::YourAccount) => "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.".to_owned(),
-        toast::Refusal::Off(Blocker::GroupPolicy) => "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off.".to_owned(),
-        toast::Refusal::Off(Blocker::Manifest) => "Windows says Sniffer can\u{2019}t show notifications.".to_owned(),
-        toast::Refusal::Failed { step, why } => format!(
-            "Windows wouldn\u{2019}t show the notification, {}: {}",
-            notice_step(*step),
-            text::shown(&said(why))
-        ),
-    }
-}
-
-const fn notice_step(step: Step) -> &'static str {
-    match step {
-        Step::Register => "saving Sniffer\u{2019}s name in the registry",
-        Step::Notifier => "opening the notifier",
-        Step::Setting => "reading the notification setting",
-        Step::Toast => "building the notification",
-        Step::Send => "sending it",
-    }
-}
-
-fn said(message: &Message) -> String {
-    match message {
-        Message::Code(code) => io::Error::from_raw_os_error(*code).to_string(),
-        Message::Kind(kind) => io::Error::from(*kind).to_string(),
-        Message::Text(said) => said.clone(),
     }
 }
 
@@ -2441,4 +2276,12 @@ pub(crate) fn chosen_adapter(adapter: &str) -> String {
         "You chose {}, so Sniffer doesn\u{2019}t check how its traffic reaches this PC.",
         text::shown(adapter)
     )
+}
+
+pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert], addresses: Addresses) -> Notice {
+    sniffer_wording::notice(kind, alerts, &|peer| address(peer, addresses))
+}
+
+pub(crate) fn arp_warning(warning: &Warning, addresses: Addresses) -> Notice {
+    sniffer_wording::arp_warning(warning, &|peer| address(peer, addresses))
 }

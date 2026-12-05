@@ -184,10 +184,7 @@ fn a_failed_capture_says_why_and_offers_start_capture(app: &mut TestAppContext) 
     wait_until(&shell, window, |state| {
         matches!(state, CaptureState::Failed { .. })
     });
-    assert!(is_drawn(
-        window,
-        "The capture failed because the adapter went away."
-    ));
+    assert!(is_drawn(window, "The capture stopped without saying why."));
     assert!(is_drawn(window, "Action Start capture"));
 }
 

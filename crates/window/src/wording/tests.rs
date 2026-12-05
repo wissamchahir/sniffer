@@ -1,6 +1,6 @@
 use super::{
     address, arp_warning, city_and_region, hide_anyway, hostname, import_failure, notice,
-    notice_refused, rule_target, status_hint, times, unhidden,
+    rule_target, status_hint, times, unhidden,
 };
 use crate::choices::{Addresses, Developer, FontRole};
 use crate::keymap::{Keys, Listed, Source};
@@ -14,12 +14,10 @@ use sniffer_engine::hiding::HideError;
 use sniffer_engine::hiding::{self, Target};
 use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::location::{AsNumber, Place};
-use sniffer_engine::message::Message;
 use sniffer_engine::storage::Problem;
 use sniffer_engine::storage::{ImportFailure, SavedListProblem};
 use sniffer_engine::testing::{sentences, source_files};
-use sniffer_engine::toast::{Blocker, Notice, Refusal, Step};
-use std::io::ErrorKind;
+use sniffer_engine::toast::Notice;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 use strum::VariantArray as _;
@@ -152,7 +150,7 @@ fn words_a_notice_for_each_kind_of_alert_and_hides_its_addresses_when_asked() {
             vec![&rejoined],
             worded(
                 "Listed peer came back",
-                "203.0.113.7 (Avoid, Friends), away 2 min",
+                "203.0.113.7 (Avoid, Friends), away 2 min 30 s",
             ),
         ),
         (
@@ -160,7 +158,7 @@ fn words_a_notice_for_each_kind_of_alert_and_hides_its_addresses_when_asked() {
             vec![&rejoined, &rejoined],
             worded(
                 "2 listed peers came back",
-                "203.0.113.7 (Avoid, Friends), away 2 min; 203.0.113.7 (Avoid, Friends), away 2 min",
+                "203.0.113.7 (Avoid, Friends), away 2 min 30 s; 203.0.113.7 (Avoid, Friends), away 2 min 30 s",
             ),
         ),
         (
@@ -217,69 +215,6 @@ fn words_each_arp_warning_with_what_changed() {
             "Someone on this network may be ARP spoofing",
             "B2:E8:59:76:0C:90 claimed 192.168.1.31 and now also claims 192.168.1.1. Sniffer only listens and changed nothing."
         )
-    );
-}
-
-#[test]
-fn says_why_windows_refused_a_notification_and_what_to_do() {
-    let cases = [
-        (
-            Refusal::Off(Blocker::YourAccount),
-            "Windows isn\u{2019}t showing notifications for your account. Turn them on in Settings > System > Notifications.",
-        ),
-        (
-            Refusal::Off(Blocker::GroupPolicy),
-            "Windows isn\u{2019}t showing notifications, because a group policy on this PC turns them off.",
-        ),
-        (
-            Refusal::Off(Blocker::Manifest),
-            "Windows says Sniffer can\u{2019}t show notifications.",
-        ),
-        (
-            Refusal::Failed {
-                step: Step::Register,
-                why: Message::Text("access denied".to_owned()),
-            },
-            "Windows wouldn\u{2019}t show the notification, saving Sniffer\u{2019}s name in the registry: access denied",
-        ),
-        (
-            Refusal::Failed {
-                step: Step::Notifier,
-                why: Message::Kind(ErrorKind::PermissionDenied),
-            },
-            "Windows wouldn\u{2019}t show the notification, opening the notifier: permission denied",
-        ),
-        (
-            Refusal::Failed {
-                step: Step::Setting,
-                why: Message::Text("no setting".to_owned()),
-            },
-            "Windows wouldn\u{2019}t show the notification, reading the notification setting: no setting",
-        ),
-        (
-            Refusal::Failed {
-                step: Step::Toast,
-                why: Message::Text("bad XML".to_owned()),
-            },
-            "Windows wouldn\u{2019}t show the notification, building the notification: bad XML",
-        ),
-        (
-            Refusal::Failed {
-                step: Step::Send,
-                why: Message::Text("no notifier".to_owned()),
-            },
-            "Windows wouldn\u{2019}t show the notification, sending it: no notifier",
-        ),
-    ];
-    for (refusal, sentence) in cases {
-        assert_eq!(notice_refused(&refusal), sentence);
-    }
-    assert!(
-        notice_refused(&Refusal::Failed {
-            step: Step::Send,
-            why: Message::Code(5),
-        })
-        .starts_with("Windows wouldn\u{2019}t show the notification, sending it: "),
     );
 }
 

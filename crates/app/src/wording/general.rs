@@ -123,11 +123,7 @@ impl Counted for usize {
 }
 
 pub(crate) fn said(message: &Message) -> String {
-    match message {
-        Message::Code(code) => io::Error::from_raw_os_error(*code).to_string(),
-        Message::Kind(kind) => io::Error::from(*kind).to_string(),
-        Message::Text(text) => text.clone(),
-    }
+    sniffer_wording::said(message)
 }
 
 pub(crate) fn http_stack_failure(reason: &Message) -> String {
