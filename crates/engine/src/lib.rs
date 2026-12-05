@@ -18,6 +18,7 @@ pub mod devices;
 pub mod effects;
 pub mod export;
 pub mod folders;
+pub mod formats;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
 mod games;

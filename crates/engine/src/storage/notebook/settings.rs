@@ -5,6 +5,7 @@ use crate::VariantArray as _;
 use crate::adapter::Choice;
 use crate::alerts::{AlertKind, AlertSettings, Delivery, Volume, switch_of, switch_word};
 use crate::devices::DeviceChoice;
+use crate::formats::{Clock, DateZone, Dates, FormatChoices, Numbers};
 use crate::line::DEFAULT_TARGET;
 use crate::mirroring::Mirroring;
 use crate::setting::{PlaceColumn, PlaceColumns, WindowWord};
@@ -21,6 +22,10 @@ const ALERT_PREFIX: &str = "alert-";
 const VOLUME: &str = "alert-volume";
 const COLUMN_PREFIX: &str = "column-";
 const WINDOW_PREFIX: &str = "window-";
+const CLOCK: &str = "format-clock";
+const DATES: &str = "format-dates";
+const NUMBERS: &str = "format-numbers";
+const DATE_ZONE: &str = "format-zone";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -31,6 +36,7 @@ pub(crate) struct Settings {
     is_lookups_enabled: bool,
     alerts: AlertSettings,
     columns: PlaceColumns,
+    formats: FormatChoices,
     window: BTreeMap<WindowWord, WindowWord>,
 }
 
@@ -44,6 +50,7 @@ impl Default for Settings {
             is_lookups_enabled: true,
             alerts: AlertSettings::default(),
             columns: PlaceColumns::default(),
+            formats: FormatChoices::default(),
             window: BTreeMap::new(),
         }
     }
@@ -74,6 +81,10 @@ pub enum SettingValue {
         name: WindowWord,
         value: WindowWord,
     },
+    Clock(Clock),
+    Dates(Dates),
+    Numbers(Numbers),
+    DateZone(DateZone),
 }
 
 impl SettingValue {
@@ -91,6 +102,10 @@ impl SettingValue {
             Self::Volume(_) => VOLUME.to_owned(),
             Self::Column { column, .. } => format!("{COLUMN_PREFIX}{}", column_word(*column)),
             Self::Window { name, .. } => format!("{WINDOW_PREFIX}{}", name.text()),
+            Self::Clock(_) => CLOCK.to_owned(),
+            Self::Dates(_) => DATES.to_owned(),
+            Self::Numbers(_) => NUMBERS.to_owned(),
+            Self::DateZone(_) => DATE_ZONE.to_owned(),
         }
     }
 
@@ -111,6 +126,10 @@ impl SettingValue {
             } => switch_word(*is_enabled).to_owned(),
             Self::Window { value, .. } => value.text().to_owned(),
             Self::Volume(volume) => volume.percent().to_string(),
+            Self::Clock(clock) => clock.word().to_owned(),
+            Self::Dates(dates) => dates.word().to_owned(),
+            Self::Numbers(numbers) => numbers.word().to_owned(),
+            Self::DateZone(zone) => zone.word().to_owned(),
         }
     }
 
@@ -122,6 +141,10 @@ impl SettingValue {
             LINE_TARGET => text.parse().ok().map(Self::LineTarget),
             LOOKUPS => switch_of(text).map(Self::Lookups),
             VOLUME => Volume::parse(text).map(Self::Volume),
+            CLOCK => Clock::parse(text).map(Self::Clock),
+            DATES => Dates::parse(text).map(Self::Dates),
+            NUMBERS => Numbers::parse(text).map(Self::Numbers),
+            DATE_ZONE => DateZone::parse(text).map(Self::DateZone),
             _ if name.starts_with(COLUMN_PREFIX) => {
                 let word = name.strip_prefix(COLUMN_PREFIX)?;
                 let column = PlaceColumn::VARIANTS
@@ -161,13 +184,17 @@ impl Settings {
         let window = format!("{WINDOW_PREFIX}%");
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ? OR name LIKE ?",
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ? OR name LIKE ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(DEVICE),
                 Value::Text(MIRRORING),
                 Value::Text(LINE_TARGET),
                 Value::Text(LOOKUPS),
+                Value::Text(CLOCK),
+                Value::Text(DATES),
+                Value::Text(NUMBERS),
+                Value::Text(DATE_ZONE),
                 Value::Text(&alerts),
                 Value::Text(&columns),
                 Value::Text(&window),
@@ -207,6 +234,10 @@ impl Settings {
             SettingValue::Window { name, value: word } => {
                 self.window.insert(name, word);
             }
+            SettingValue::Clock(clock) => self.formats.clock = clock,
+            SettingValue::Dates(dates) => self.formats.dates = dates,
+            SettingValue::Numbers(numbers) => self.formats.numbers = numbers,
+            SettingValue::DateZone(zone) => self.formats.zone = zone,
         }
     }
 
@@ -236,6 +267,10 @@ impl Settings {
 
     pub(crate) fn columns(&self) -> PlaceColumns {
         self.columns
+    }
+
+    pub(crate) fn formats(&self) -> &FormatChoices {
+        &self.formats
     }
 
     pub(crate) fn window(&self) -> &BTreeMap<WindowWord, WindowWord> {

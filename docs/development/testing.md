@@ -66,6 +66,7 @@ Each seam a test replaces has one scripted adapter beside it that keeps the real
 | `crate::testing::ClosesAt`                        | The program's output, whose pipe closes at a given text                            |
 | `lists::KnownDigests`                             | The hashing seam, with real SHA-256 digests of fixed inputs                        |
 | `local_time::ScriptedZoneClock`                   | The zone clock, so a test needs no ICU                                             |
+| `formats::ScriptedLocale`                         | The Windows region and the PC's time zone, English and UTC unless the test says    |
 | `testing::ScriptedNeighbours`                     | The neighbour table                                                                |
 | `network::ScriptedNetwork`                        | The network, with the pages of a `ServedPages`                                     |
 | `lookups::ScriptedSystem`                         | The lookup system, with each question scripted                                     |

@@ -23,6 +23,7 @@ use crate::charts::{Charts, Packets, Shown, Timeline};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
+use crate::formats::{FormatChoices, Formats};
 use crate::hiding::{
     self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target, Warning,
 };
@@ -90,6 +91,7 @@ pub struct Sniffer {
     survey: Box<dyn Survey>,
     owners: Arc<dyn Owners>,
     zones: Box<dyn ZoneClock>,
+    formats: Formats,
     alerts: Mutex<Tracker>,
     remembered: Mutex<Remembered>,
 }
@@ -313,6 +315,11 @@ impl Sniffer {
     #[must_use]
     pub fn line(&self) -> Quality {
         self.line.read(Quality::clone)
+    }
+
+    #[must_use]
+    pub fn formats(&self) -> Formats {
+        self.formats.with(self.storage.read(Stored::format_choices))
     }
 
     #[must_use]
@@ -777,6 +784,7 @@ impl Sniffer {
             neighbours,
             survey,
             zones,
+            locale,
             owners,
             clock,
         } = parts;
@@ -822,6 +830,7 @@ impl Sniffer {
             survey,
             owners,
             zones,
+            formats: Formats::new(FormatChoices::default(), locale),
             alerts: Mutex::default(),
             remembered: Mutex::default(),
         })
@@ -1114,6 +1123,11 @@ impl StorageOnly {
     #[must_use]
     pub fn setting(&self, setting: Setting) -> String {
         self.storage.read(|stored| stored.setting(setting))
+    }
+
+    #[must_use]
+    pub fn format_choices(&self) -> FormatChoices {
+        self.storage.read(Stored::format_choices)
     }
 
     pub fn export(&self) -> Result<Export, ExportFailure> {

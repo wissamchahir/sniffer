@@ -2,6 +2,7 @@ use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::switch_of;
 use crate::devices::DeviceChoice;
+use crate::formats::{Clock, DateZone, Dates, Numbers};
 use crate::storage::{Edit, SettingValue, Stored, has_words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -13,6 +14,10 @@ pub enum Setting {
     CityColumn,
     RegionColumn,
     ZoneColumn,
+    Clock,
+    Dates,
+    Numbers,
+    DateZone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -88,6 +93,10 @@ pub enum Kind {
     Device,
     Address,
     Switch,
+    Clock,
+    Dates,
+    Numbers,
+    DateZone,
 }
 
 impl Setting {
@@ -101,6 +110,10 @@ impl Setting {
             Self::CityColumn => "columns.city",
             Self::RegionColumn => "columns.region",
             Self::ZoneColumn => "columns.zone",
+            Self::Clock => "formats.clock",
+            Self::Dates => "formats.dates",
+            Self::Numbers => "formats.numbers",
+            Self::DateZone => "formats.zone",
         }
     }
 
@@ -113,6 +126,10 @@ impl Setting {
             Self::LookupsEnabled | Self::CityColumn | Self::RegionColumn | Self::ZoneColumn => {
                 Kind::Switch
             }
+            Self::Clock => Kind::Clock,
+            Self::Dates => Kind::Dates,
+            Self::Numbers => Kind::Numbers,
+            Self::DateZone => Kind::DateZone,
         }
     }
 
@@ -125,7 +142,11 @@ impl Setting {
             Self::CaptureAdapter
             | Self::CaptureDevice
             | Self::LineTarget
-            | Self::LookupsEnabled => None,
+            | Self::LookupsEnabled
+            | Self::Clock
+            | Self::Dates
+            | Self::Numbers
+            | Self::DateZone => None,
         }
     }
 
@@ -156,6 +177,10 @@ impl Setting {
                 let column = self.column()?;
                 switch_of(text).map(|is_shown| SettingValue::Column { column, is_shown })
             }
+            Self::Clock => Clock::parse(text).map(SettingValue::Clock),
+            Self::Dates => Dates::parse(text).map(SettingValue::Dates),
+            Self::Numbers => Numbers::parse(text).map(SettingValue::Numbers),
+            Self::DateZone => DateZone::parse(text).map(SettingValue::DateZone),
         }
         .map(Edit::from)
     }
@@ -186,7 +211,11 @@ mod tests {
                 "lookups.enabled",
                 "columns.city",
                 "columns.region",
-                "columns.zone"
+                "columns.zone",
+                "formats.clock",
+                "formats.dates",
+                "formats.numbers",
+                "formats.zone"
             ]
         );
         for &setting in Setting::VARIANTS {
@@ -212,6 +241,10 @@ mod tests {
                 (Kind::Switch, "off".to_owned()),
                 (Kind::Switch, "off".to_owned()),
                 (Kind::Switch, "off".to_owned()),
+                (Kind::Clock, "windows".to_owned()),
+                (Kind::Dates, "windows-short".to_owned()),
+                (Kind::Numbers, "windows".to_owned()),
+                (Kind::DateZone, "local".to_owned()),
             ]
         );
     }

@@ -39,6 +39,7 @@ use crate::devices::{
     Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
 };
 use crate::folders::{FolderError, Folders};
+use crate::formats::{Locale, ScriptedLocale};
 use crate::hiding::{self, Approved, Target};
 #[cfg(test)]
 use crate::http::TOO_MANY_REQUESTS;
@@ -550,6 +551,7 @@ pub struct TestEngine {
     neighbours: Box<dyn Neighbours>,
     survey: Box<dyn Survey>,
     zones: Box<dyn ZoneClock>,
+    locale: Arc<dyn Locale>,
     owners: Arc<dyn Owners>,
     session: Option<Numbers>,
     clock: Clock,
@@ -569,6 +571,7 @@ impl Default for TestEngine {
             neighbours: Box::new(NoNeighbours),
             survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
+            locale: Arc::new(ScriptedLocale::default()),
             owners: Arc::new(NetworkOwners::built_in()),
             session: None,
             clock: ManualClock::stepped_by_waits().clock(),
@@ -650,6 +653,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn speaking(mut self, locale: impl Locale) -> Self {
+        self.locale = Arc::new(locale);
+        self
+    }
+
+    #[must_use]
     pub fn owning(mut self, owners: impl Owners) -> Self {
         self.owners = Arc::new(owners);
         self
@@ -673,6 +682,7 @@ impl TestEngine {
             neighbours: self.neighbours,
             survey: self.survey,
             zones: self.zones,
+            locale: self.locale,
             owners: self.owners,
             clock: self.clock,
         }

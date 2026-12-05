@@ -388,6 +388,30 @@ From a test run of `sniffer settings --json` after `sniffer set line.target 9.9.
       "value": "off",
       "default": "off",
       "source": "default"
+    },
+    {
+      "name": "formats.clock",
+      "value": "windows",
+      "default": "windows",
+      "source": "default"
+    },
+    {
+      "name": "formats.dates",
+      "value": "windows-short",
+      "default": "windows-short",
+      "source": "default"
+    },
+    {
+      "name": "formats.numbers",
+      "value": "windows",
+      "default": "windows",
+      "source": "default"
+    },
+    {
+      "name": "formats.zone",
+      "value": "local",
+      "default": "local",
+      "source": "default"
     }
   ]
 }

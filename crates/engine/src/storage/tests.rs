@@ -24,6 +24,7 @@ use crate::block::Subnet;
 use crate::capturing::{CaptureState, Closing, Feed};
 use crate::datagram::{Datagram, Direction};
 use crate::folders::{FolderError, Folders};
+use crate::formats::{Clock, DateZone, Dates, FormatChoices, Numbers};
 use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -141,6 +142,10 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
         (Setting::LookupsEnabled, "off"),
         (Setting::CityColumn, "on"),
         (Setting::ZoneColumn, "on"),
+        (Setting::Clock, "24-hour"),
+        (Setting::Dates, "d MMM yyyy"),
+        (Setting::Numbers, "space-comma"),
+        (Setting::DateZone, "utc"),
     ];
     for (setting, text) in edits {
         let edit = setting.edit(text).expect("a value of the right kind");
@@ -159,7 +164,11 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
             "off",
             "on",
             "off",
-            "on"
+            "on",
+            "24-hour",
+            "d MMM yyyy",
+            "space-comma",
+            "utc"
         ]
     );
     assert_eq!(storage.stop(), Ok(()));
@@ -167,6 +176,15 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
     assert_eq!(reopened.setting(Setting::CityColumn), "on");
     assert_eq!(reopened.setting(Setting::RegionColumn), "off");
     assert_eq!(reopened.setting(Setting::ZoneColumn), "on");
+    assert_eq!(
+        reopened.format_choices(),
+        FormatChoices {
+            clock: Clock::TwentyFourHour,
+            dates: Dates::parse("d MMM yyyy").expect("a pattern"),
+            numbers: Numbers::SpaceComma,
+            zone: DateZone::Utc,
+        }
+    );
     assert_eq!(reopened.stop(), Ok(()));
 }
 

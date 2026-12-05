@@ -57,7 +57,11 @@ fn written(values: Vec<SettingValue>) -> Vec<(String, String)> {
             | SettingValue::Alert { .. }
             | SettingValue::Delivery { .. }
             | SettingValue::Volume(_)
-            | SettingValue::Column { .. } => None,
+            | SettingValue::Column { .. }
+            | SettingValue::Clock(_)
+            | SettingValue::Dates(_)
+            | SettingValue::Numbers(_)
+            | SettingValue::DateZone(_) => None,
         })
         .collect()
 }
@@ -248,7 +252,11 @@ fn reads_a_placement_only_with_its_opening_its_origin_and_a_size() {
             | SettingValue::Alert { .. }
             | SettingValue::Delivery { .. }
             | SettingValue::Volume(_)
-            | SettingValue::Column { .. } => None,
+            | SettingValue::Column { .. }
+            | SettingValue::Clock(_)
+            | SettingValue::Dates(_)
+            | SettingValue::Numbers(_)
+            | SettingValue::DateZone(_) => None,
         })
         .collect();
     assert_eq!(
