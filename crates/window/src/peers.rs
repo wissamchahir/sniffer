@@ -182,7 +182,12 @@ impl Column {
         self != Self::Traffic
     }
 
-    pub(crate) fn value(self, sighting: &Sighting, status: Status, now: SystemTime) -> Value {
+    pub(crate) fn value(
+        self,
+        sighting: &Sighting,
+        status: Status,
+        (now, places): (SystemTime, PlaceColumns),
+    ) -> Value {
         let traffic = sighting.traffic;
         let session = sighting.session;
         match self {
@@ -190,11 +195,11 @@ impl Column {
             Self::Traffic => Value::Blank,
             Self::Label => Value::text(sighting.label.as_deref()),
             Self::Country => Value::text(sighting.country.as_ref().map(Country::shown_name)),
-            Self::City => Value::text(
+            Self::City => Value::Text(
                 sighting
                     .place
                     .as_ref()
-                    .and_then(|place| place.city.as_deref().or(place.region.as_deref())),
+                    .and_then(|place| wording::city_and_region(&place.within(places))),
             ),
             Self::Network => Value::Text(sighting.network.as_ref().map(|network| {
                 if network.name.is_empty() {
@@ -318,7 +323,7 @@ pub(crate) fn rows(
     sightings: &Sightings,
     place: &Place,
     sort: Option<Sort>,
-    now: SystemTime,
+    (now, places): (SystemTime, PlaceColumns),
 ) -> Vec<usize> {
     let mut rows: Vec<(usize, Status)> = sightings
         .rows
@@ -348,7 +353,7 @@ pub(crate) fn rows(
             sightings
                 .rows
                 .get(*index)
-                .map(|sighting| chosen.column.value(sighting, *status, now).key())
+                .map(|sighting| chosen.column.value(sighting, *status, (now, places)).key())
         };
         rows.sort_by(|first, second| {
             let (first_key, second_key) = (key(first), key(second));

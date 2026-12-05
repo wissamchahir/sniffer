@@ -11,6 +11,7 @@ use gpui::{
     MouseDownEvent, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
+use sniffer_engine::setting::PlaceColumns;
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
@@ -186,7 +187,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) history: Option<&'shell PeerHistory>,
     pub(crate) is_in_capture: bool,
     pub(crate) now: SystemTime,
-    pub(crate) has_city: bool,
+    pub(crate) places: Option<PlaceColumns>,
     pub(crate) notebook: Result<&'shell NotebookFile, Problem>,
     pub(crate) lists: &'shell [SavedList],
     pub(crate) peers: BTreeSet<IpAddr>,
@@ -201,7 +202,7 @@ pub(crate) struct Shown<'shell> {
 pub(crate) fn facts(
     sighting: &Sighting,
     now: SystemTime,
-    (has_city, addresses): (bool, Addresses),
+    (places, addresses): (Option<PlaceColumns>, Addresses),
 ) -> Vec<FactRow> {
     let row = |fact: Fact, value: Option<String>, source: Option<Evidence>| {
         value.map(|known| FactRow {
@@ -215,9 +216,8 @@ pub(crate) fn facts(
     let city = sighting
         .place
         .as_ref()
-        .and_then(|place| place.city.as_deref().or(place.region.as_deref()))
-        .filter(|_| has_city)
-        .map(text::shown);
+        .zip(places)
+        .and_then(|(place, columns)| wording::city_and_region(&place.within(columns)));
     [
         row(
             Fact::Country,
@@ -335,7 +335,7 @@ pub(crate) fn details(
     let copy_text = shown.address.to_string();
     let menu_address = shown.address;
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
-        facts(sighting, shown.now, (shown.has_city, shown.addresses))
+        facts(sighting, shown.now, (shown.places, shown.addresses))
     });
     let mut plot = chart.map(|drawn| sparkline::peer_chart(drawn, (tokens, inks), context));
     let sections: Vec<Div> = [Section::Location, Section::Network, Section::Traffic]

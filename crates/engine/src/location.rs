@@ -12,6 +12,7 @@ mod tests;
 use std::fmt;
 
 use crate::lists::AS_PREFIX;
+use crate::setting::{PlaceColumn, PlaceColumns};
 
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
@@ -75,4 +76,20 @@ pub struct Location {
 pub struct Place {
     pub region: Option<String>,
     pub city: Option<String>,
+}
+
+impl Place {
+    #[must_use]
+    pub fn within(&self, columns: PlaceColumns) -> Self {
+        Self {
+            region: self
+                .region
+                .clone()
+                .filter(|_| columns.is_shown(PlaceColumn::Region)),
+            city: self
+                .city
+                .clone()
+                .filter(|_| columns.is_shown(PlaceColumn::City)),
+        }
+    }
 }

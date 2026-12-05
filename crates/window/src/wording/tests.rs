@@ -1,6 +1,6 @@
 use super::{
-    address, arp_warning, hide_anyway, hostname, import_failure, notice, notice_refused,
-    rule_target, status_hint, unhidden,
+    address, arp_warning, city_and_region, hide_anyway, hostname, import_failure, notice,
+    notice_refused, rule_target, status_hint, unhidden,
 };
 use crate::choices::{Addresses, Developer, FontRole};
 use crate::keymap::{Keys, Listed, Source};
@@ -13,7 +13,7 @@ use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::HideError;
 use sniffer_engine::hiding::{self, Target};
 use sniffer_engine::lists::ip_types::CompanyNetwork;
-use sniffer_engine::location::AsNumber;
+use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::message::Message;
 use sniffer_engine::storage::Problem;
 use sniffer_engine::storage::{ImportFailure, SavedListProblem};
@@ -453,4 +453,21 @@ fn a_shared_shortcut_says_both_facts_in_one_sentence() {
         super::shortcut_does(Source::Default, &[]),
         "Uses its default key."
     );
+}
+
+#[test]
+fn writes_the_city_then_its_region_and_either_one_alone() {
+    let place = |city: Option<&str>, region: Option<&str>| {
+        city_and_region(&Place {
+            region: region.map(str::to_owned),
+            city: city.map(str::to_owned),
+        })
+    };
+    assert_eq!(
+        place(Some("Helsinki"), Some("Uusimaa")).as_deref(),
+        Some("Helsinki, Uusimaa")
+    );
+    assert_eq!(place(Some("Helsinki"), None).as_deref(), Some("Helsinki"));
+    assert_eq!(place(None, Some("Uusimaa")).as_deref(), Some("Uusimaa"));
+    assert_eq!(place(None, None), None);
 }

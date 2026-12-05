@@ -35,7 +35,7 @@ impl Card {
         let status = Status::of(sighting, &view.sightings);
         let worded = |column: Column| {
             Some(wording::cell(
-                &column.value(sighting, status, view.now),
+                &column.value(sighting, status, (view.now, view.places)),
                 addresses,
             ))
             .filter(|text| !text.is_empty())

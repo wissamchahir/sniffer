@@ -57,7 +57,7 @@ use sniffer_engine::devices::Neighbourhood;
 use sniffer_engine::effects::{Motion, TextScale, TextScaleWatch};
 use sniffer_engine::formats::{self, DateStyle, Dates, Formats, Numbers};
 use sniffer_engine::hiding::Target;
-use sniffer_engine::setting::{PlaceColumn, Setting};
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns, Setting};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{
@@ -1538,11 +1538,16 @@ impl Shell {
 
     fn hold_order(&mut self) {
         self.held = self.engine.view().map(|view| {
-            let order: Vec<IpAddr> = peers::rows(&view.sightings, &self.place, self.sort, view.now)
-                .into_iter()
-                .filter_map(|index| view.sightings.rows.get(index))
-                .map(|sighting| sighting.address)
-                .collect();
+            let order: Vec<IpAddr> = peers::rows(
+                &view.sightings,
+                &self.place,
+                self.sort,
+                (view.now, view.places),
+            )
+            .into_iter()
+            .filter_map(|index| view.sightings.rows.get(index))
+            .map(|sighting| sighting.address)
+            .collect();
             Held::of(self.place.clone(), self.sort, &order)
         });
     }
@@ -4008,7 +4013,7 @@ impl Shell {
             sightings: self.engine.saved(),
             view: self.engine.view(),
             list,
-            has_city: is_city_shown(&self.engine),
+            places: shown_places(&self.engine),
             query,
             row_height: self.row_height(),
             text: self.choices.text,
@@ -4601,7 +4606,7 @@ impl Shell {
                 details::facts(
                     sighting,
                     now,
-                    (is_city_shown(&self.engine), choices::Addresses::Shown),
+                    (shown_places(&self.engine), choices::Addresses::Shown),
                 )
             })
             .into_iter()
@@ -4827,7 +4832,7 @@ impl Render for Shell {
                         .filter(|history| history.summary.address == address),
                     is_in_capture: in_capture.is_some(),
                     now: current.map_or_else(SystemTime::now, |known| known.now),
-                    has_city: is_city_shown(&self.engine),
+                    places: shown_places(&self.engine),
                     notebook: self.engine.notebook(),
                     lists: self.engine.lists(),
                     peers: selection.peers(),
@@ -5295,10 +5300,11 @@ fn known_in(sightings: &Sightings, address: IpAddr) -> Option<&Sighting> {
     sightings.rows.iter().find(|row| row.address == address)
 }
 
-fn is_city_shown(engine: &Engine) -> bool {
+fn shown_places(engine: &Engine) -> Option<PlaceColumns> {
     let places = engine.places();
-    (places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
-        && !engine.is_loading_cities()
+    ((places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
+        && !engine.is_loading_cities())
+    .then_some(places)
 }
 
 fn lists_of<'shell>(

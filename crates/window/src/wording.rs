@@ -34,7 +34,7 @@ use sniffer_engine::hiding::{HideError, Refusal, RuleId, Target};
 use sniffer_engine::hops::HopTrail;
 use sniffer_engine::line::tenths_of_a_millisecond;
 use sniffer_engine::lists::ip_types::IpType;
-use sniffer_engine::location::NetworkName;
+use sniffer_engine::location::{NetworkName, Place as LocatedPlace};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::ports::PortTrail;
@@ -622,6 +622,16 @@ pub(crate) fn hops(trail: HopTrail) -> String {
     match trail.changes {
         0 => trail.hops().to_string(),
         changes => format!("{}, {}", trail.hops(), changed(changes)),
+    }
+}
+
+pub(crate) fn city_and_region(place: &LocatedPlace) -> Option<String> {
+    match (&place.city, &place.region) {
+        (Some(city), Some(region)) => {
+            Some(format!("{}, {}", text::shown(city), text::shown(region)))
+        }
+        (Some(alone), None) | (None, Some(alone)) => Some(text::shown(alone)),
+        (None, None) => None,
     }
 }
 

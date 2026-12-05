@@ -9,6 +9,7 @@ use super::{
 };
 use crate::block::Subnet;
 use crate::lookups::Family;
+use crate::setting::{PlaceColumn, PlaceColumns};
 use crate::special::SpecialBlocks;
 use crate::testing::fixtures::{
     CITIES, CITIES_CITY_ONLY, CITIES_V6, CITIES_ZONES, COUNTRIES, COUNTRIES_V6, NETWORKS,
@@ -554,4 +555,39 @@ fn answers_nothing_from_a_built_in_database_that_does_not_open() {
         assert!(database.is_empty());
         assert_eq!(database.within("8.8.8.0/24".parse().expect("a block")), []);
     }
+}
+
+#[test]
+fn keeps_only_the_parts_of_a_place_whose_columns_are_shown() {
+    let helsinki = Place {
+        region: Some("Uusimaa".to_owned()),
+        city: Some("Helsinki".to_owned()),
+    };
+    let columns = |is_city_shown, is_region_shown| {
+        PlaceColumns::default()
+            .with(PlaceColumn::City, is_city_shown)
+            .with(PlaceColumn::Region, is_region_shown)
+    };
+    assert_eq!(helsinki.within(columns(true, true)), helsinki);
+    assert_eq!(
+        helsinki.within(columns(true, false)),
+        Place {
+            region: None,
+            city: Some("Helsinki".to_owned()),
+        }
+    );
+    assert_eq!(
+        helsinki.within(columns(false, true)),
+        Place {
+            region: Some("Uusimaa".to_owned()),
+            city: None,
+        }
+    );
+    assert_eq!(
+        helsinki.within(columns(false, false)),
+        Place {
+            region: None,
+            city: None,
+        }
+    );
 }

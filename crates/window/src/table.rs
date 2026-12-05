@@ -315,7 +315,7 @@ pub(crate) fn rows(
     query: &Query,
     (notebook, filters): (Option<&NotebookFile>, &Filters),
 ) -> Vec<usize> {
-    peers::rows(&view.sightings, place, sort, view.now)
+    peers::rows(&view.sightings, place, sort, (view.now, view.places))
         .into_iter()
         .filter(|index| {
             view.sightings.rows.get(*index).is_some_and(|sighting| {
@@ -337,7 +337,12 @@ pub(crate) fn text(
         .iter()
         .chain(&layout.middle)
         .filter(|&&(column, _)| column != Column::Traffic)
-        .map(|&(column, _)| wording::cell(&column.value(sighting, status, view.now), addresses))
+        .map(|&(column, _)| {
+            wording::cell(
+                &column.value(sighting, status, (view.now, view.places)),
+                addresses,
+            )
+        })
         .collect::<Vec<_>>()
         .join("\t")
 }
@@ -723,7 +728,7 @@ pub(crate) fn row(
                     return traffic(peer.sparkline.clone(), width, address, (tokens, inks));
                 }
                 let text = wording::cell(
-                    &column.value(sighting, status, peer.view.now),
+                    &column.value(sighting, status, (peer.view.now, peer.view.places)),
                     peer.addresses,
                 );
                 let selector = format!("{} of {address}: {text}", wording::heading(column));

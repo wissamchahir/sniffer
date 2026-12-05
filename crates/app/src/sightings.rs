@@ -99,16 +99,7 @@ impl Places {
         if self.is_loading {
             return Some(wording::LOADING.to_owned());
         }
-        let kept = place.map(|present_place| Place {
-            city: present_place
-                .city
-                .clone()
-                .filter(|_| self.columns.is_shown(PlaceColumn::City)),
-            region: present_place
-                .region
-                .clone()
-                .filter(|_| self.columns.is_shown(PlaceColumn::Region)),
-        });
+        let kept = place.map(|present_place| present_place.within(self.columns));
         Some(wording::place_text(kept.as_ref()))
     }
 
