@@ -211,10 +211,10 @@ fn columns(rows: &[Row<'_>]) -> Vec<Column> {
             heading: country,
             drop_turn: None,
             cell: |row, _| {
-                row.sighting
-                    .country
-                    .as_ref()
-                    .map_or_else(|| UNKNOWN.to_owned(), |known| wording::shown(&known.code))
+                row.sighting.country.as_ref().map_or_else(
+                    || UNKNOWN.to_owned(),
+                    |known| wording::shown(known.shown_name()),
+                )
             },
         },
         Column {

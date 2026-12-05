@@ -185,9 +185,7 @@ impl Saved<'_> {
             Column::Address => wording::address(address, self.addresses),
             Column::Country => sighting
                 .and_then(|found| found.country.as_ref())
-                .map_or_else(String::new, |country| {
-                    country.name().unwrap_or(&country.code).to_owned()
-                }),
+                .map_or_else(String::new, |country| country.shown_name().to_owned()),
             Column::Network => sighting
                 .and_then(|found| found.network.as_ref())
                 .map_or_else(String::new, wording::network),

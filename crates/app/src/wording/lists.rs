@@ -131,7 +131,7 @@ pub(crate) const TYPES_COMMAND: CommandText = CommandText {
     ],
     examples: &[
         "sniffer types --for 60",
-        "sniffer types --for 60 --hide-country FI --hide-port 3074/udp",
+        "sniffer types --for 60 --hide-country Finland --hide-port 3074/udp",
         "sniffer types --for 60 --hide-network AS32590 --confirm network:AS32590",
         "sniffer types --for 60 --json",
     ],
@@ -279,7 +279,7 @@ pub(crate) fn rule_target(target: &Target) -> String {
         Target::Network(network) => format!("network {}", as_number(*network)),
         Target::Organization(organization) => format!("organization {organization}"),
         Target::Type(named) => format!("type {}", ip_type(*named)),
-        Target::Country(country) => format!("country {}", country.code),
+        Target::Country(country) => format!("country {}", country.shown_name()),
         Target::Port {
             port,
             protocol: None,

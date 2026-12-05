@@ -4,6 +4,7 @@ use sniffer_engine::VariantArray as _;
 use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
 use sniffer_engine::analysis::{Counted, Counts, Ending, Facts, LobbyStretch, Series, Spread};
 use sniffer_engine::datagram::Direction;
+use sniffer_engine::location::Country;
 use sniffer_engine::microseconds::Microseconds;
 use sniffer_engine::session::{Measurement, Owner, Refusal};
 
@@ -135,7 +136,7 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
         .location
         .country
         .as_ref()
-        .map_or("unknown country", |country| country.code.as_str());
+        .map_or("unknown country", Country::shown_name);
     let mut text = format!(
         "\n### Peer {number}: {}, {country}, {network}, {}\n",
         series.address,

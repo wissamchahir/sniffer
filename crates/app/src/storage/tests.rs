@@ -2098,7 +2098,7 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
     let printed = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
     assert_eq!(printed.code, 0, "{}", printed.errors);
     for line in [
-        "Country: US, from DB-IP dbip-country-lite, ",
+        "Country: United States, from DB-IP dbip-country-lite, ",
         "Network: Google LLC (AS15169), from ip-location-db origin-asn, ",
     ] {
         assert!(
@@ -2113,8 +2113,14 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
 fn peer_names_the_built_in_country_of_two_home_lines_with_no_city_file() {
     let scratch = Scratch::new();
     for (peer, line) in [
-        ("165.120.0.1", "Country: GB, from DB-IP dbip-country-lite, "),
-        ("90.94.0.1", "Country: ES, from DB-IP dbip-country-lite, "),
+        (
+            "165.120.0.1",
+            "Country: United Kingdom, from DB-IP dbip-country-lite, ",
+        ),
+        (
+            "90.94.0.1",
+            "Country: Spain, from DB-IP dbip-country-lite, ",
+        ),
     ] {
         let printed = run(&scratch, &["peer", "--peer", peer]);
         assert_eq!(printed.code, 0, "{}", printed.errors);

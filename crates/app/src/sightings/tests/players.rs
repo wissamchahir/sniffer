@@ -144,8 +144,8 @@ fn shows_eight_columns_with_both_rates_in_one_cell_a_short_age_and_cut_names() {
     assert_eq!(
         table_lines(&frame),
         [
-            "State  Address      Country  Network                   Packets/s    Last packet  Seen before  Label",
-            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            Friend from the\u{2026}",
+            "State  Address      Country         Network                   Packets/s    Last packet  Seen before  Label",
+            "new    81.2.69.160  United Kingdom  British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            Friend from the\u{2026}",
         ]
     );
     assert!(!frame.contains("Lookups"), "{frame}");
@@ -191,20 +191,20 @@ fn drops_the_label_when_its_wide_characters_pass_the_terminal_width() {
         ..Sightings::default()
     };
     let shown = Shown::default();
-    let fitting = watch_frame(&sightings, players_table(&shown, Some(104)));
+    let fitting = watch_frame(&sightings, players_table(&shown, Some(111)));
     assert_eq!(
         table_lines(&fitting),
         [
-            "State  Address      Country  Network                   Packets/s    Last packet  Seen before  Label",
-            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            \u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}",
+            "State  Address      Country         Network                   Packets/s    Last packet  Seen before  Label",
+            "new    81.2.69.160  United Kingdom  British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            \u{6771}\u{4eac}\u{306e}\u{53cb}\u{9054}",
         ]
     );
-    let one_column_short = watch_frame(&sightings, players_table(&shown, Some(103)));
+    let one_column_short = watch_frame(&sightings, players_table(&shown, Some(110)));
     assert_eq!(
         table_lines(&one_column_short),
         [
-            "State  Address      Country  Network                   Packets/s    Last packet  Seen before",
-            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4",
+            "State  Address      Country         Network                   Packets/s    Last packet  Seen before",
+            "new    81.2.69.160  United Kingdom  British Telecommunicati\u{2026}  3 in, 2 out  3 s          4",
         ]
     );
 }
@@ -333,7 +333,7 @@ fn fits_a_thirty_player_lobby_with_an_ipv6_peer_in_a_120_column_terminal() {
         ),
         "{frame}"
     );
-    let wide = watch_frame(&sightings, players_table(&shown, Some(140)));
+    let wide = watch_frame(&sightings, players_table(&shown, Some(152)));
     assert_eq!(headings(&wide).len(), 8, "{wide}");
 }
 

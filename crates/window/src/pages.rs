@@ -133,9 +133,8 @@ pub(crate) fn history(
         let address = summary.address;
         let sighting = history.sighting(address);
         let found_country = sighting.and_then(|found| found.country.as_ref());
-        let country = found_country.map_or_else(String::new, |country| {
-            country.name().unwrap_or(&country.code).to_owned()
-        });
+        let country =
+            found_country.map_or_else(String::new, |country| country.shown_name().to_owned());
         let flag = found_country.map(|known| flags::mark(Flag::of(&known.code), scale, tokens));
         let title = notebook
             .and_then(|known| known.labels.get(&address))

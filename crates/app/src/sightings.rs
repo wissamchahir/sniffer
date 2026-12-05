@@ -254,7 +254,7 @@ pub(crate) fn peer_details(
             sighting
                 .country
                 .as_ref()
-                .map(|located_country| wording::shown(&located_country.code)),
+                .map(|located_country| wording::shown(located_country.shown_name())),
             sighting.country_source,
         ),
         if places.is_loading {
@@ -394,10 +394,10 @@ fn all_columns() -> Vec<Column> {
             heading: wording::COUNTRY_HEADING,
             is_watch_only: false,
             cell: |sighting, _| {
-                sighting
-                    .country
-                    .as_ref()
-                    .map_or_else(|| UNKNOWN.to_owned(), |known| wording::shown(&known.code))
+                sighting.country.as_ref().map_or_else(
+                    || UNKNOWN.to_owned(),
+                    |known| wording::shown(known.shown_name()),
+                )
             },
         },
         Column {

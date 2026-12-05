@@ -1964,7 +1964,7 @@ pub(crate) fn rule_target(target: &Target, addresses: Addresses) -> String {
         Target::Network(network) => format!("Network AS{}", network.number()),
         Target::Organization(organization) => format!("Organization {}", text::shown(organization)),
         Target::Type(named) => format!("IP type {}", ip_type(*named)),
-        Target::Country(country) => format!("Country {}", country.name().unwrap_or(&country.code)),
+        Target::Country(country) => format!("Country {}", country.shown_name()),
         Target::Port {
             port,
             protocol: None,

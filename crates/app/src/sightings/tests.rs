@@ -923,7 +923,7 @@ fn shows_the_country_and_network_its_sighting_carries() {
             .to_owned()
     };
     let located_row = row("74.125.250.129");
-    assert!(located_row.starts_with("US"), "{located_row}");
+    assert!(located_row.starts_with("United States"), "{located_row}");
     assert!(
         located_row.contains("Google LLC (AS15169)"),
         "{located_row}"

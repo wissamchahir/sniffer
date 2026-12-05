@@ -61,7 +61,7 @@ impl Field {
         match self {
             Self::Country => vec![sighting.country.as_ref().map_or_else(
                 || wording::UNKNOWN.to_owned(),
-                |country| country.name().unwrap_or(&country.code).to_owned(),
+                |country| country.shown_name().to_owned(),
             )],
             Self::Network => vec![
                 sighting

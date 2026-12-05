@@ -1,6 +1,7 @@
 use crate::sidebar::Place;
 use crate::wording;
 use sniffer_engine::lists::ip_types::IpType;
+use sniffer_engine::location::Country;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -188,12 +189,7 @@ impl Column {
             Self::Address => Value::Address(sighting.address),
             Self::Traffic => Value::Blank,
             Self::Label => Value::text(sighting.label.as_deref()),
-            Self::Country => Value::text(
-                sighting
-                    .country
-                    .as_ref()
-                    .map(|country| country.name().unwrap_or(&country.code)),
-            ),
+            Self::Country => Value::text(sighting.country.as_ref().map(Country::shown_name)),
             Self::City => Value::text(
                 sighting
                     .place

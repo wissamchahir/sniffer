@@ -36,6 +36,11 @@ impl Country {
     pub fn name(&self) -> Option<&'static str> {
         reader::country_name(&self.code)
     }
+
+    #[must_use]
+    pub fn shown_name(&self) -> &str {
+        self.name().unwrap_or(&self.code)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

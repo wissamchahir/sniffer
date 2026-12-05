@@ -224,7 +224,7 @@ pub(crate) fn facts(
             sighting
                 .country
                 .as_ref()
-                .map(|country| country.name().unwrap_or(&country.code).to_owned()),
+                .map(|country| country.shown_name().to_owned()),
             looked(sighting.country_source),
         ),
         row(Fact::City, city, looked(sighting.place_source)),

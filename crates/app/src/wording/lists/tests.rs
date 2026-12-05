@@ -605,7 +605,7 @@ fn words_each_hide_rule_and_what_each_kind_takes() {
             "network AS32590",
             "organization Example Hosting",
             "type Game server",
-            "country FI",
+            "country Finland",
             "port 3074",
             "port 3074/udp",
         ]
