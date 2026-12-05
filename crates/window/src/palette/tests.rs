@@ -2,6 +2,7 @@ use super::{Command, Keys, Offered, PageNumber, Scope, Step, System, commands, r
 use crate::choices::{
     Addresses, Bar, Charts, Details, OwnAddresses, Sidebar, SidebarSide, SidebarSize, SidebarText,
 };
+use crate::clearing::Clear;
 use crate::engine::Control;
 use crate::settings::{self, Category, Facts};
 use crate::sidebar::Place;
@@ -134,6 +135,7 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
         controls: &[Control::Pause, Control::Stop],
         has_selection,
         has_filters: false,
+        clears: &[],
         sidebar: Sidebar::Shown,
         bar: Bar::Always,
         details: Details::Right,
@@ -164,6 +166,21 @@ fn the_palette_offers_only_what_applies_and_every_word_must_match() {
     assert_eq!(
         commands(&offered(true), Scope::Everything, "COPY"),
         [Command::Copy, Command::CopyVersion, Command::CopyDebug]
+    );
+    assert_eq!(
+        commands(&offered(false), Scope::Everything, "clear left"),
+        []
+    );
+    assert_eq!(
+        commands(
+            &Offered {
+                clears: &[Clear::Left, Clear::Table],
+                ..offered(false)
+            },
+            Scope::Everything,
+            "clear"
+        ),
+        [Command::Clear(Clear::Left), Command::Clear(Clear::Table)]
     );
     assert_eq!(
         commands(&offered(false), Scope::Everything, "show friends"),
@@ -251,6 +268,7 @@ fn the_best_match_comes_first_and_groups_follow_their_best_result() {
         controls: &[Control::Pause, Control::Stop],
         has_selection: false,
         has_filters: false,
+        clears: &[],
         sidebar: Sidebar::Shown,
         bar: Bar::Always,
         details: Details::Right,
