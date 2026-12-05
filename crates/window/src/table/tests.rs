@@ -4,8 +4,8 @@ use crate::peers::Column;
 use crate::shell::Shell;
 use crate::tests::past_first_run;
 use crate::tests::{
-    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, is_painted, label, refresh, save,
-    search,
+    SESSION_NUMBERS, capturing, engine, engine_keeping, hearing, is_painted, label, refresh,
+    right_click, save, search,
 };
 use crate::tokens::{Accent, Appearance, Tokens};
 use gpui::{
@@ -822,4 +822,17 @@ fn a_shown_card_follows_a_change_to_dark(app: &mut TestAppContext) {
     window.run_until_parked();
     assert!(is_drawn(window, NO_DIRECT_LINK_CARD), "the card stays");
     assert!(is_painted(window, "Card 203.0.113.30", dark));
+}
+
+#[gpui::test]
+fn right_clicking_a_row_puts_the_menu_in_place_of_its_card(app: &mut TestAppContext) {
+    let (_, window) = open(app);
+    hover(window, UNANSWERED_ROW, Duration::from_secs(1));
+    assert!(is_drawn(window, NO_DIRECT_LINK_CARD));
+    right_click(window, UNANSWERED_ROW);
+    assert!(is_drawn(window, "Menu Copy address"));
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(!is_drawn(window, NO_DIRECT_LINK_CARD));
 }

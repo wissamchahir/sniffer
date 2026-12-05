@@ -4176,6 +4176,7 @@ impl Shell {
                     index,
                     place: &self.place,
                     is_selected,
+                    has_card: self.overlay.is_none(),
                     addresses: self.choices.addresses,
                     sparkline,
                     lists: lists_of(sighting.address, notebook, self.engine.lists()),
