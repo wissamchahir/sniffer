@@ -264,7 +264,7 @@ fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
         "Received of 203.0.113.10: 480 B",
         "Sent of 203.0.113.10: 480 B",
         "Address of 203.0.113.10: 203.0.113.10",
-        "Seen before of 203.0.113.10: ",
+        "Seen before of 203.0.113.10: Unknown",
         "Received/s of 203.0.113.21: ",
         "Stayed of 203.0.113.30: ",
     ] {
@@ -276,7 +276,7 @@ fn a_row_shows_the_peers_traffic_and_stay(app: &mut TestAppContext) {
 fn clicking_a_row_selects_its_peer(app: &mut TestAppContext) {
     let (shell, window) = open(app);
     assert_eq!(shell.read_with(window, |view, _| view.selected()), None);
-    click(window, "Network of 203.0.113.21: ");
+    click(window, "Network of 203.0.113.21: Unknown");
     assert_eq!(
         shell.read_with(window, |view, _| view.selected()),
         Some(IpAddr::V4(LATE_LEAVER))
@@ -405,7 +405,7 @@ fn the_details_beside_the_table_hide_seen_before_and_last_packet_when_they_crowd
     let (_, window) = open(app);
     assert!(is_drawn(window, "heading Seen before"));
     assert!(is_drawn(window, "heading Last packet"));
-    click(window, "Network of 203.0.113.21: ");
+    click(window, "Network of 203.0.113.21: Unknown");
     assert!(!is_drawn(window, "heading Seen before"));
     assert!(!is_drawn(window, "heading Last packet"));
     assert!(is_drawn(window, "heading Address"));
@@ -845,7 +845,7 @@ fn a_selected_row_holds_the_order_until_the_selection_ends(app: &mut TestAppCont
     let unanswered = "Address of 203.0.113.30: 203.0.113.30";
     save(&shell, window, vec![label(IpAddr::V4(UNANSWERED), "Zed")]);
     click(window, "heading Label");
-    click(window, "Network of 203.0.113.30: ");
+    click(window, "Network of 203.0.113.30: Unknown");
     assert!(top(window, unanswered) < top(window, player));
     save(&shell, window, vec![label(IpAddr::V4(PLAYER), "Ana")]);
     assert!(

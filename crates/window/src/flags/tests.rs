@@ -98,7 +98,7 @@ fn a_peer_shows_its_country_flag_and_a_country_filter_value_without_one_the_glob
     );
     assert!(is_drawn(window, "Country of 8.8.8.8: United States"));
     assert!(is_drawn(window, "flag US"));
-    assert!(is_drawn(window, "Country of 203.0.113.9: "));
+    assert!(is_drawn(window, "Country of 203.0.113.9: Unknown"));
     assert!(
         !is_drawn(window, "globe"),
         "a peer with no country has no mark"

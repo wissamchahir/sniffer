@@ -34,11 +34,9 @@ impl Card {
     ) -> Self {
         let status = Status::of(sighting, &view.sightings);
         let worded = |column: Column| {
-            Some(wording::cell(
-                &column.value(sighting, status, (view.now, view.places)),
-                addresses,
-            ))
-            .filter(|text| !text.is_empty())
+            let value = column.value(sighting, status, (view.now, view.places));
+            Some(wording::cell(&value, addresses))
+                .filter(|text| !value.is_unknown() && !text.is_empty())
         };
         let last_packet = sighting.traffic.map(|known| {
             view.now

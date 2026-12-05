@@ -193,7 +193,7 @@ impl Column {
         match self {
             Self::Address => Value::Address(sighting.address),
             Self::Traffic => Value::Blank,
-            Self::Label => Value::text(sighting.label.as_deref()),
+            Self::Label => Value::written(sighting.label.as_deref()),
             Self::Country => Value::text(sighting.country.as_ref().map(Country::shown_name)),
             Self::City => Value::Text(
                 sighting
@@ -228,7 +228,7 @@ impl Column {
                 traffic.map(|known| now.duration_since(known.last_packet).unwrap_or_default()),
             ),
             Self::SeenBefore => Value::SeenBefore(sighting.seen_before),
-            Self::Note => Value::text(sighting.note.as_deref()),
+            Self::Note => Value::written(sighting.note.as_deref()),
         }
     }
 }
@@ -238,6 +238,7 @@ pub(crate) enum Value {
     Blank,
     Address(IpAddr),
     Text(Option<String>),
+    Written(Option<String>),
     Type(IpType),
     Rate(Option<u64>),
     Bytes(Option<u64>),
@@ -251,6 +252,22 @@ impl Value {
         Self::Text(text.map(text::shown))
     }
 
+    fn written(text: Option<&str>) -> Self {
+        Self::Written(text.map(text::shown))
+    }
+
+    pub(crate) const fn is_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Text(None)
+                | Self::Rate(None)
+                | Self::Bytes(None)
+                | Self::Stayed(None)
+                | Self::Since(None)
+                | Self::SeenBefore(None)
+        )
+    }
+
     fn key(&self) -> Key {
         let number = |amount: Option<u64>| {
             amount.map_or(Key::Missing, |known| Key::Number(u128::from(known)))
@@ -261,7 +278,7 @@ impl Value {
         match self {
             Self::Blank => Key::Missing,
             Self::Address(address) => Key::Address(*address),
-            Self::Text(text) => text
+            Self::Text(text) | Self::Written(text) => text
                 .as_ref()
                 .filter(|known| !known.is_empty())
                 .map_or(Key::Missing, |known| Key::Text(known.to_lowercase())),

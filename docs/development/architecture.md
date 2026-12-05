@@ -114,6 +114,7 @@ The card and these tooltips show the address as the table does, so Hide addresse
 While a menu or other layer is open the rows offer no card, so a right-click's menu never sits under a card that was already showing.
 Its columns but Traffic are fields that `export` writes, and City shows only while `Sniffer::columns` turns on the city or region.
 City writes the city, then a comma and the region, and `Place::within` drops whichever of the two `Sniffer::columns` turns off, as the terminal does.
+A cell whose fact isn't known yet reads Unknown in faint text, as the terminal writes it, while an empty label or note stays blank, and the hover card leaves unknown facts out.
 Countries show their English name from `Country::name`, and their code only when the built-in countries don't name it.
 A country's flag shows beside its name in the peer table, the details, the Saved views, History and the country filter, from `crates/window/src/flags.rs`.
 The window embeds one flag for each of the 250 codes DB-IP Country Lite answers, from the Sniffer Pixel set made from flag-icons, and its MIT License sits beside them in `crates/window/assets/flags`.

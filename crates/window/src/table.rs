@@ -727,12 +727,11 @@ pub(crate) fn row(
                 if column == Column::Traffic {
                     return traffic(peer.sparkline.clone(), width, address, (tokens, inks));
                 }
-                let text = wording::cell(
-                    &column.value(sighting, status, (peer.view.now, peer.view.places)),
-                    peer.addresses,
-                );
+                let value = column.value(sighting, status, (peer.view.now, peer.view.places));
+                let text = wording::cell(&value, peer.addresses);
                 let selector = format!("{} of {address}: {text}", wording::heading(column));
                 let color = ink(peer.place, status, column, tokens)
+                    .or_else(|| value.is_unknown().then_some(tokens.faint))
                     .or_else(|| column.is_muted().then_some(tokens.muted));
                 let flag = sighting
                     .country

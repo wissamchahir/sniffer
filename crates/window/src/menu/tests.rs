@@ -382,7 +382,10 @@ fn copy_row_copies_the_cells_of_each_selected_row_in_table_order(app: &mut TestA
         .read_from_clipboard()
         .and_then(|item| item.text())
         .expect("a row is copied");
-    assert_eq!(copied, "8.8.8.8\t\tUnited States\tGoogle LLC\t0\t0\t");
+    assert_eq!(
+        copied,
+        "8.8.8.8\t\tUnited States\tGoogle LLC\t0\t0\tUnknown"
+    );
     let middle = window
         .debug_bounds(QUAD)
         .expect("the row is drawn")

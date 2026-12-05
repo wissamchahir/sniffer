@@ -1015,10 +1015,13 @@ pub(crate) fn sort_by(column: Column) -> String {
 }
 
 pub(crate) fn cell(value: &Value, addresses: Addresses) -> String {
+    if value.is_unknown() {
+        return UNKNOWN.to_owned();
+    }
     match value {
         Value::Blank => String::new(),
         Value::Address(shown) => address(*shown, addresses),
-        Value::Text(text) => text.clone().unwrap_or_default(),
+        Value::Text(text) | Value::Written(text) => text.clone().unwrap_or_default(),
         Value::Type(ip_type) => self::ip_type(*ip_type).to_owned(),
         Value::Rate(packets) => packets.map_or_else(String::new, text::grouped),
         Value::Bytes(bytes) => bytes.map_or_else(String::new, text::size),
