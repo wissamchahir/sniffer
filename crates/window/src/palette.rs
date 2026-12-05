@@ -3,6 +3,7 @@ mod question;
 
 use crate::assets::Icon;
 use crate::choices::{Addresses, Bar, Charts, Details, Resize, Sidebar};
+use crate::clearing::Clear;
 use crate::columns::Pin;
 use crate::details::Fact;
 use crate::engine::Control;
@@ -179,6 +180,7 @@ pub(crate) enum Command {
     Find,
     Filter,
     ClearFilters,
+    Clear(Clear),
     Columns,
     Copy,
     DismissNotice,
@@ -364,6 +366,7 @@ pub(crate) struct Offered<'shell> {
     pub(crate) controls: &'shell [Control],
     pub(crate) has_selection: bool,
     pub(crate) has_filters: bool,
+    pub(crate) clears: &'shell [Clear],
     pub(crate) sidebar: Sidebar,
     pub(crate) bar: Bar,
     pub(crate) details: Details,
@@ -391,6 +394,7 @@ impl Command {
             | Self::Find
             | Self::Filter
             | Self::ClearFilters
+            | Self::Clear(_)
             | Self::Columns
             | Self::Copy
             | Self::DismissNotice
@@ -451,6 +455,8 @@ impl Command {
             Self::Find => Some(Keys::Find),
             Self::Filter => Some(Keys::Filter),
             Self::ClearFilters => Some(Keys::ClearFilters),
+            Self::Clear(Clear::Left) => Some(Keys::ClearLeft),
+            Self::Clear(Clear::Table) => Some(Keys::ClearTable),
             Self::Columns => Some(Keys::Columns),
             Self::Copy | Self::Row(menu::Choice::Copy) => Some(Keys::Copy),
             Self::DismissNotice => Some(Keys::Dismiss),
@@ -567,6 +573,7 @@ pub(crate) fn commands(offered: &Offered<'_>, scope: Scope, query: &str) -> Vec<
         .map(Command::Capture)
         .chain([Command::GoTo, Command::Find, Command::Filter])
         .chain(offered.has_filters.then_some(Command::ClearFilters))
+        .chain(offered.clears.iter().copied().map(Command::Clear))
         .chain([
             Command::Columns,
             Command::Sidebar(offered.sidebar.other()),

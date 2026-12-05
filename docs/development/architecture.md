@@ -90,7 +90,11 @@ Right-clicking one of the first 3 headings opens Pin up to that column unless th
 On a page with the table, the palette offers Pin up to for each of the first 3 columns that isn't where the pinned columns end, and Unpin all while columns are pinned.
 The same menu ends with Zoom table and the three text size commands, each with its shortcut, and pressing one of those shortcuts while the menu is open runs it and closes the menu.
 A column past the third says that 3 is the limit instead.
-The header's Filter and Columns are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
+The header's Filter, Columns and Clear are icon buttons, and each names itself and its shortcut, if it has one, in a tooltip.
+Clear opens a menu, in `crates/window/src/clearing.rs`, with Clear left peers while any peer has left and Clear table while a capture runs with rows, and says there's nothing to clear when neither applies.
+Clear left peers drops each left peer from the window's view until that peer joins again, so a peer that comes back shows, and one that leaves again shows until the next clear.
+The window keeps each cleared address with its number of rejoins, changes nothing in the engine, and forgets them all when a new list starts.
+Clear table starts the capture again on the same adapter, which closes the run and opens a new list as Start does, so the sniff before it stays in history.
 Columns in the header opens the chooser in `crates/window/src/columns.rs`, which shows or hides each column but Address, and Show all shows them again.
 Type, Received, Sent and Note start hidden, as in the prototype.
 Reset returns every column to that start and to its first order, pins only Address again, clears the sort and keeps the widths.
@@ -448,6 +452,8 @@ Up, Down, Tab and Shift+Tab move the highlight there too, whatever the list keys
 | Hide this address |  |  |
 | Open row menu | ⇧F10 | Shift+F10, Menu |
 | Clear filters |  |  |
+| Clear left peers |  |  |
+| Clear table |  |  |
 | Choose columns |  |  |
 | Show or hide sidebar | ⌘/ | Ctrl+/ |
 | Move details |  |  |

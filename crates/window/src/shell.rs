@@ -8,6 +8,7 @@ use crate::choices::{
     Resize, Rules, Sidebar, SidebarSide, SidebarSize, SidebarWidth, TextSize, Toward, WheelText,
     column_saved, section_saved,
 };
+use crate::clearing::{self, Clear};
 use crate::columns::{self, Pin};
 use crate::details::{self, Fact, FactRow, Field, Fields, Section};
 use crate::empty::{self, Empty, Next};
@@ -107,6 +108,7 @@ pub(crate) enum Overlay {
     Filter(FilterMenu),
     Columns,
     Heading(Column, Point<Pixels>),
+    Clear,
     Arrange(ListName, Point<Pixels>),
     Place(Place, Point<Pixels>),
     Delete(ListName, Point<Pixels>),
@@ -122,6 +124,7 @@ impl Overlay {
             | Self::Filter(_)
             | Self::Columns
             | Self::Heading(..)
+            | Self::Clear
             | Self::Arrange(..)
             | Self::Place(..)
             | Self::Fact(..) => true,
@@ -175,6 +178,7 @@ pub(crate) struct Shell {
     filters: Filters,
     filter_area: Area,
     columns_area: Area,
+    clear_area: Area,
     width: f32,
     height: f32,
     history: Option<History>,
@@ -487,6 +491,7 @@ impl Shell {
             filters: kept.filters.clone(),
             filter_area: Area::default(),
             columns_area: Area::default(),
+            clear_area: Area::default(),
             width: f32::from(window.viewport_size().width),
             height: f32::from(window.viewport_size().height),
             history: None,
@@ -599,6 +604,7 @@ impl Shell {
 
     pub(crate) fn commands(&self, scope: Scope, context: &App) -> Vec<Command> {
         let controls = self.offered();
+        let clears = self.clears();
         let lists = self.list_places();
         let pins = if self.place.is_session() {
             columns::pins(&self.layout_across(self.width), self.pins.pinned).collect()
@@ -611,6 +617,7 @@ impl Shell {
             controls: &controls,
             has_selection: self.selected.is_some(),
             has_filters: !self.filters.is_empty(),
+            clears: &clears,
             sidebar: self.choices.sidebar,
             bar: self.choices.bar,
             details: self.choices.details,
@@ -1188,7 +1195,7 @@ impl Shell {
     ) {
         match self.overlay {
             Some(Overlay::Palette(_)) if !command.asks() => self.close_palette(window, context),
-            Some(Overlay::Heading(..)) => self.overlay = None,
+            Some(Overlay::Heading(..) | Overlay::Clear) => self.overlay = None,
             Some(_) | None => {}
         }
         match command {
@@ -1233,6 +1240,7 @@ impl Shell {
                 self.open_filter(None, window, context);
             }
             Command::ClearFilters => self.clear_filter(None, context),
+            Command::Clear(clear) => self.clear(clear, context),
             Command::Columns => {
                 if !self.place.is_session() {
                     self.place = Place::Everyone;
@@ -1343,6 +1351,12 @@ impl Shell {
             Overlay::Heading(column, position) => {
                 columns::heading_menu((*column, *position), &self.layout(window), self.pins.pinned)
             }
+            Overlay::Clear => clearing::menu(
+                self.clear_area
+                    .get()
+                    .map_or_else(Point::default, |area| area.bottom_left()),
+                &self.clears(),
+            ),
             Overlay::Picker(_)
             | Overlay::Palette(_)
             | Overlay::Filter(_)
@@ -3013,6 +3027,11 @@ impl Shell {
         context.notify();
     }
 
+    pub(crate) fn open_clear(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.open_popup(Overlay::Clear, window, context);
+        context.notify();
+    }
+
     pub(crate) fn open_heading(
         &mut self,
         column: Column,
@@ -3953,6 +3972,7 @@ impl Shell {
         if self.place.is_session() {
             let tracked = Rc::clone(&self.filter_area);
             let columns_tracked = Rc::clone(&self.columns_area);
+            let clear_tracked = Rc::clone(&self.clear_area);
             return vec![
                 parts::icon_button(wording::FILTER, Icon::Filter, icon_side, tokens)
                     .tooltip(parts::tooltip(
@@ -3990,6 +4010,21 @@ impl Shell {
                     )
                     .on_click(context.listener(|shell, _, window, shell_context| {
                         shell.open_columns(window, shell_context);
+                    }))
+                    .into_any_element(),
+                parts::icon_button(wording::CLEAR, Icon::Trash, icon_side, tokens)
+                    .tooltip(parts::tooltip(wording::CLEAR, None, tokens))
+                    .relative()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| clear_tracked.set(Some(bounds)),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(context.listener(|shell, _, window, shell_context| {
+                        shell.open_clear(window, shell_context);
                     }))
                     .into_any_element(),
             ];
@@ -4160,6 +4195,15 @@ impl Shell {
     pub(crate) fn act(&mut self, control: Control, context: &mut Context<'_, Self>) {
         self.engine.act(control);
         context.notify();
+    }
+
+    pub(crate) fn clear(&mut self, clear: Clear, context: &mut Context<'_, Self>) {
+        self.engine.clear(clear);
+        context.notify();
+    }
+
+    fn clears(&self) -> Vec<Clear> {
+        self.engine.view().map_or_else(Vec::new, clearing::offered)
     }
 
     fn follow_system(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -4900,7 +4944,8 @@ impl Render for Shell {
                 | Overlay::Fact(..)
                 | Overlay::Place(..)
                 | Overlay::Arrange(..)
-                | Overlay::Heading(..) => {
+                | Overlay::Heading(..)
+                | Overlay::Clear => {
                     menu::layer(listing.as_ref()?, room, (tokens, icon_side), context)
                 }
                 Overlay::Hide(hiding, position) => menu::hide_layer(
