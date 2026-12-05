@@ -277,7 +277,7 @@ pub(crate) fn rule_target(target: &Target) -> String {
         Target::Address(address) => format!("address {address}"),
         Target::Block(block) => format!("block {block}"),
         Target::Network(network) => format!("network {}", as_number(*network)),
-        Target::Organization(organization) => format!("organization {organization}"),
+        Target::Organization(organization) => format!("organization {}", shown(organization)),
         Target::Type(named) => format!("type {}", ip_type(*named)),
         Target::Country(country) => format!("country {}", country.shown_name()),
         Target::Port {

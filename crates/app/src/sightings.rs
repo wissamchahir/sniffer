@@ -531,7 +531,7 @@ fn hidden_lines(sightings: &Sightings, width: usize) -> Vec<String> {
         wording::hidden_by(
             &classification_row(sighting, width),
             rule.id,
-            &wording::shown(&wording::rule_target(&rule.target)),
+            &wording::rule_target(&rule.target),
         )
     }));
     lines
