@@ -4,15 +4,19 @@ use crate::tests::{
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction, Header};
+use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+use sniffer_engine::location::Zone;
 use sniffer_engine::setting::WindowWord;
-use sniffer_engine::source::built_at;
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
+use sniffer_engine::source::{Origin, Source, Sourced, built_at};
 use sniffer_engine::storage::PeerNotes;
 use sniffer_engine::testing::{Opening, Scratch, TestCapture, TestEngine, wi_fi};
 use sniffer_engine::text;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::details::Fact;
+use crate::choices::Addresses;
+use crate::details::{Fact, facts};
 use crate::engine::Engine;
 use crate::keymap::Keys;
 use crate::palette::System;
@@ -463,4 +467,59 @@ fn the_undo_keys_in_a_field_undo_its_typing_and_leave_the_notebook(app: &mut Tes
     window.run_until_parked();
     refresh(&shell, window);
     assert_eq!(notes(&shell, window).label, None);
+}
+
+#[gpui::test]
+fn the_details_name_the_peers_time_zone_and_local_time_only_while_its_column_is_on(
+    app: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (shell, window) = capturing(app, engine_keeping(&scratch, hearing(&[RESOLVER])), 1);
+    let (sighting, now) = shell.read_with(window, |view, _| {
+        let current = view.engine().view().expect("the engine shows a view");
+        (
+            current
+                .sightings
+                .rows
+                .iter()
+                .find(|row| row.address == RESOLVER)
+                .cloned()
+                .expect("the resolver is in the capture"),
+            current.now,
+        )
+    });
+    let peer_time = PeerTime {
+        zone: Sourced {
+            value: Zone::named("Europe/Helsinki"),
+            source: Source {
+                origin: Origin::Rdap,
+                as_of: now,
+            },
+        },
+        time: Some(LocalTime {
+            weekday: Weekday::Saturday,
+            hour: 22,
+            minute: 5,
+            utc_offset_minutes: 120,
+        }),
+    };
+    let worded = |columns: PlaceColumns| -> Vec<(Fact, String)> {
+        facts(
+            &sighting,
+            now,
+            (Some(columns), Addresses::Shown, Some(&peer_time)),
+        )
+        .into_iter()
+        .filter(|row| matches!(row.fact, Fact::Zone | Fact::LocalTime))
+        .map(|row| (row.fact, row.value))
+        .collect()
+    };
+    assert_eq!(
+        worded(PlaceColumns::default().with(PlaceColumn::Zone, true)),
+        [
+            (Fact::Zone, "Europe/Helsinki".to_owned()),
+            (Fact::LocalTime, "Saturday 22:05, UTC+2".to_owned()),
+        ]
+    );
+    assert_eq!(worded(PlaceColumns::default()), []);
 }

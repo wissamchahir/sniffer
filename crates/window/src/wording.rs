@@ -560,6 +560,8 @@ pub(crate) fn fact(fact: Fact) -> &'static str {
     match fact {
         Fact::Country => "Country",
         Fact::City => "City",
+        Fact::Zone => "Time zone",
+        Fact::LocalTime => "Local time",
         Fact::Network => "Network",
         Fact::Organization => "Organization",
         Fact::Type => "IP type",

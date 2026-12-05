@@ -14,7 +14,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use sniffer_engine::capturing::CaptureState;
-use sniffer_engine::setting::PlaceColumns;
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::{NotebookFile, SavedList};
 use sniffer_engine::text;
@@ -137,7 +137,10 @@ impl Saved<'_> {
             Some(Column::Address),
             Some(Column::Country),
             (self.room >= NETWORK_ROOM).then_some(Column::Network),
-            (self.places.is_some() && self.room >= CITY_ROOM).then_some(Column::City),
+            (self.places.is_some_and(|columns| {
+                columns.is_shown(PlaceColumn::City) || columns.is_shown(PlaceColumn::Region)
+            }) && self.room >= CITY_ROOM)
+                .then_some(Column::City),
             lists.map(Column::Lists),
             (self.room >= NOTE_ROOM).then_some(Column::Note),
         ]

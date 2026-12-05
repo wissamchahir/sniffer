@@ -4601,12 +4601,20 @@ impl Shell {
             .remembered
             .as_ref()
             .filter(|history| history.summary.address == address);
+        let peer_time = self
+            .engine
+            .sniffer()
+            .and_then(|sniffer| sniffer.local_time(address));
         self.sighting_of(address)
             .map_or_default(|sighting| {
                 details::facts(
                     sighting,
                     now,
-                    (shown_places(&self.engine), choices::Addresses::Shown),
+                    (
+                        shown_places(&self.engine),
+                        choices::Addresses::Shown,
+                        peer_time.as_ref(),
+                    ),
                 )
             })
             .into_iter()
@@ -4833,6 +4841,10 @@ impl Render for Shell {
                     is_in_capture: in_capture.is_some(),
                     now: current.map_or_else(SystemTime::now, |known| known.now),
                     places: shown_places(&self.engine),
+                    peer_time: self
+                        .engine
+                        .sniffer()
+                        .and_then(|sniffer| sniffer.local_time(address)),
                     notebook: self.engine.notebook(),
                     lists: self.engine.lists(),
                     peers: selection.peers(),
@@ -5301,10 +5313,7 @@ fn known_in(sightings: &Sightings, address: IpAddr) -> Option<&Sighting> {
 }
 
 fn shown_places(engine: &Engine) -> Option<PlaceColumns> {
-    let places = engine.places();
-    ((places.is_shown(PlaceColumn::City) || places.is_shown(PlaceColumn::Region))
-        && !engine.is_loading_cities())
-    .then_some(places)
+    (!engine.is_loading_cities()).then(|| engine.places())
 }
 
 fn lists_of<'shell>(

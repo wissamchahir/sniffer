@@ -11,7 +11,8 @@ use gpui::{
     MouseDownEvent, Role, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Input, InputState, Textarea, TextareaState};
-use sniffer_engine::setting::PlaceColumns;
+use sniffer_engine::local_time::PeerTime;
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::source::Source;
 use sniffer_engine::storage::{
@@ -54,6 +55,8 @@ impl Section {
 pub(crate) enum Fact {
     Country,
     City,
+    Zone,
+    LocalTime,
     Network,
     Organization,
     Type,
@@ -78,7 +81,7 @@ pub(crate) enum Fact {
 impl Fact {
     fn section(self) -> Section {
         match self {
-            Self::Country | Self::City => Section::Location,
+            Self::Country | Self::City | Self::Zone | Self::LocalTime => Section::Location,
             Self::Network
             | Self::Organization
             | Self::Type
@@ -188,6 +191,7 @@ pub(crate) struct Shown<'shell> {
     pub(crate) is_in_capture: bool,
     pub(crate) now: SystemTime,
     pub(crate) places: Option<PlaceColumns>,
+    pub(crate) peer_time: Option<PeerTime>,
     pub(crate) notebook: Result<&'shell NotebookFile, Problem>,
     pub(crate) lists: &'shell [SavedList],
     pub(crate) peers: BTreeSet<IpAddr>,
@@ -202,7 +206,7 @@ pub(crate) struct Shown<'shell> {
 pub(crate) fn facts(
     sighting: &Sighting,
     now: SystemTime,
-    (places, addresses): (Option<PlaceColumns>, Addresses),
+    (places, addresses, peer_time): (Option<PlaceColumns>, Addresses, Option<&PeerTime>),
 ) -> Vec<FactRow> {
     let row = |fact: Fact, value: Option<String>, source: Option<Evidence>| {
         value.map(|known| FactRow {
@@ -213,6 +217,8 @@ pub(crate) fn facts(
     };
     let looked = |source: Option<Source>| source.map(Evidence::Looked);
     let traffic = sighting.traffic;
+    let zoned =
+        peer_time.filter(|_| places.is_some_and(|columns| columns.is_shown(PlaceColumn::Zone)));
     let city = sighting
         .place
         .as_ref()
@@ -228,6 +234,16 @@ pub(crate) fn facts(
             looked(sighting.country_source),
         ),
         row(Fact::City, city, looked(sighting.place_source)),
+        row(
+            Fact::Zone,
+            zoned.map(|known| text::shown(known.zone.value.as_str())),
+            zoned.map(|known| Evidence::Looked(known.zone.source)),
+        ),
+        row(
+            Fact::LocalTime,
+            zoned.and_then(|known| known.time).map(text::local_time),
+            None,
+        ),
         row(
             Fact::Network,
             sighting.network.as_ref().map(wording::network),
@@ -332,7 +348,11 @@ pub(crate) fn details(
     let copy_text = shown.address.to_string();
     let menu_address = shown.address;
     let rows = shown.sighting.map_or_else(Vec::new, |sighting| {
-        facts(sighting, shown.now, (shown.places, shown.addresses))
+        facts(
+            sighting,
+            shown.now,
+            (shown.places, shown.addresses, shown.peer_time.as_ref()),
+        )
     });
     let mut plot = chart.map(|drawn| sparkline::peer_chart(drawn, (tokens, inks), context));
     let sections: Vec<Div> = [Section::Location, Section::Network, Section::Traffic]

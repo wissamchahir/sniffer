@@ -3,8 +3,11 @@ use std::time::{Duration, SystemTime};
 use std::{fmt, str};
 
 use crate::formats;
+use crate::local_time::LocalTime;
 use crate::sizes::Average;
-use crate::time::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, utc_of, write_decimals};
+use crate::time::{
+    MINUTES_PER_HOUR, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, utc_of, write_decimals,
+};
 
 pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
 pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
@@ -86,6 +89,30 @@ pub fn local_date(time: SystemTime) -> String {
 #[must_use]
 pub fn date_time(time: SystemTime) -> String {
     formats::with_current(|formats| formats.date_time(time))
+}
+
+#[must_use]
+pub fn local_time(time: LocalTime) -> String {
+    formats::with_current(|formats| {
+        format!(
+            "{} {}, {}",
+            formats.weekday(time.weekday),
+            formats.time_of_day(time.hour, time.minute),
+            utc_offset(time.utc_offset_minutes)
+        )
+    })
+}
+
+fn utc_offset(minutes: i32) -> String {
+    let sign = if minutes < 0_i32 { '-' } else { '+' };
+    let total = i64::from(minutes.unsigned_abs());
+    let hours = total.checked_div(MINUTES_PER_HOUR).unwrap_or_default();
+    let rest = total.checked_rem(MINUTES_PER_HOUR).unwrap_or_default();
+    match (total, rest) {
+        (0, _) => "UTC".to_owned(),
+        (_, 0) => format!("UTC{sign}{hours}"),
+        _ => format!("UTC{sign}{hours}:{rest:02}"),
+    }
 }
 
 #[must_use]

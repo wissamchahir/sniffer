@@ -132,6 +132,7 @@ The column adds 8 pixels on each side, unless you resized it.
 Its heading doesn't sort, and it hides and pins like the other columns.
 Each sparkline paints in its own GPUI layer, so the scene orders the whole chart once instead of each dot.
 Clicking a row selects its peer, and the details to the right of the table or below it show the engine's facts about it, each with its source where the engine gives one.
+While the saved `columns.zone` switch is on, Location also shows the peer's time zone and its local time from `Sniffer::local_time`, written by `text::local_time` as the terminal writes them.
 The Network section also shows the IP version from the address, the newest UDP port and the hops, which `HopTrail` counts from the hop limit of received packets, as the CLI does.
 Each section's heading opens or closes it, and the window keeps each closed section as a window setting, so it stays closed after a restart.
 Right-clicking a fact's value opens a menu with one entry, such as Copy port, that copies that value, with a hidden hostname copied as it is, as Copy address does.

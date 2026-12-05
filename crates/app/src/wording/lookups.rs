@@ -2,13 +2,13 @@ use crate::command::CommandText;
 use std::fmt::Display;
 use std::net::IpAddr;
 
-use sniffer_engine::formats;
 use sniffer_engine::http::{AddressError, FetchError};
 use sniffer_engine::local_time::{LocalTime, PeerTime};
 use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
 use sniffer_engine::lookups::{
     HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
 };
+use sniffer_engine::text;
 
 use super::general::{
     JSON_ONLY, UNKNOWN, folder_error, http_stack_failure, said, shown, source, unreached,
@@ -35,7 +35,6 @@ pub(crate) const DETAILS_LABELS: [&str; 9] = [
 pub(crate) const ZONE_LABEL: &str = "Time zone";
 const LOCAL_TIME_LABEL: &str = "Local time";
 const LOCAL_TIME_SOURCE: &str = "from Windows' time zone rules";
-const MINUTES_PER_HOUR: u32 = 60;
 pub(crate) const NOT_REGISTERED: &str = "Not registered";
 pub(crate) const NO_HOSTNAME: &str = "None";
 
@@ -88,14 +87,7 @@ pub(crate) fn zone_text(peer_time: Option<&PeerTime>) -> String {
 }
 
 pub(crate) fn local_time(time: LocalTime) -> String {
-    formats::with_current(|formats| {
-        format!(
-            "{} {}, {}",
-            formats.weekday(time.weekday),
-            formats.time_of_day(time.hour, time.minute),
-            utc_offset(time.utc_offset_minutes)
-        )
-    })
+    text::local_time(time)
 }
 
 pub(crate) fn local_time_text(peer_time: Option<&PeerTime>) -> String {
@@ -112,17 +104,6 @@ pub(crate) fn local_time_detail(time: LocalTime) -> String {
         "{LOCAL_TIME_LABEL}: {}, {LOCAL_TIME_SOURCE}",
         local_time(time)
     )
-}
-
-fn utc_offset(minutes: i32) -> String {
-    let sign = if minutes < 0_i32 { '-' } else { '+' };
-    let total = minutes.unsigned_abs();
-    let (hours, rest) = (total / MINUTES_PER_HOUR, total % MINUTES_PER_HOUR);
-    match (total, rest) {
-        (0, _) => "UTC".to_owned(),
-        (_, 0) => format!("UTC{sign}{hours}"),
-        _ => format!("UTC{sign}{hours}:{rest:02}"),
-    }
 }
 
 pub(crate) fn network_name(network: &NetworkName) -> String {
