@@ -362,7 +362,7 @@ fn pings_a_listed_peer_with_its_label_and_says_it_is_still_there() {
         outcome.output,
         "Pinging peer 203.0.113.7 with 1 echo, waiting up to 4000 ms for each.\n\
              Label: Friend from the lobby\n\
-             Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n\
+             Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16, last 2025-11-07 14:16\n\
              Reply from 203.0.113.7: time 9 ms\n\
              \n\
              Sent 1 echo to 203.0.113.7: 1 answered, 0 lost (0%).\n\
@@ -401,7 +401,7 @@ fn says_that_no_answer_does_not_prove_a_listed_peer_left() {
     assert_eq!(
         outcome.output,
         "Pinging peer 203.0.113.7 with 2 echoes, waiting up to 300 ms for each.\n\
-             Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n\
+             Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16, last 2025-11-07 14:16\n\
              No answer from 203.0.113.7 within 300 ms.\n\
              No answer from 203.0.113.7 within 300 ms.\n\
              \n\

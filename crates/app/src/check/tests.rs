@@ -614,7 +614,7 @@ fn ends_the_check_with_the_capture_when_a_chosen_device_leaves_out_every_packet(
     assert!(
         outcome
             .output
-            .contains("20000 packets came from other devices"),
+            .contains("20,000 packets came from other devices"),
         "{}",
         outcome.output
     );

@@ -171,7 +171,13 @@ Every style, the Windows ones included, is a Windows date or time pattern, and `
 A month name uses its genitive form when the pattern also holds a numeric day, as Windows does.
 A custom date pattern holds at least a day, a month or a year, and no time.
 It holds at most 79 characters, because `LOCALE_SSHORTDATE` and `LOCALE_SLONGDATE` allow 80 with the terminating null.
-`StorageOnly::format_choices()` gives the saved choices to a command that opens only the storage.
+`StorageOnly::formats(locale)` gives the same to a command that opens only the storage.
+A source's `as_of` is a calendar day, so `Formats::calendar_date` writes it in the chosen style without moving it to the PC's time zone.
+Without Windows, `formats::FallbackLocale` writes year-month-day dates, a 24-hour clock and commas between thousands, in UTC.
+
+Each thread keeps its own current `Formats`, and `text::grouped`, `text::size`, `text::date`, `text::local_date` and `text::date_time` write with it.
+A command sets them with `formats::speaking` for as long as it holds the engine or the storage, because the app writes every line on the command's own thread.
+The window sets them with `formats::adopt` on its own thread whenever a format setting changes.
 
 ## Local devices
 

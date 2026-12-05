@@ -6,6 +6,7 @@ mod tests;
 #[cfg(windows)]
 mod windows;
 
+use std::cell::RefCell;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -284,7 +285,7 @@ pub struct Region {
 
 impl Region {
     #[must_use]
-    pub fn english() -> Self {
+    pub fn fallback() -> Self {
         let months = [
             "January",
             "February",
@@ -313,9 +314,9 @@ impl Region {
         .map(str::to_owned);
         let short_weekdays = weekdays.clone().map(|day| day.chars().take(3).collect());
         Self {
-            short_date: Pattern::read("M/d/yyyy"),
-            long_date: Pattern::read("dddd, MMMM d, yyyy"),
-            short_time: Pattern::read("h:mm tt"),
+            short_date: Pattern::read("yyyy-MM-dd"),
+            long_date: Pattern::read("dddd, d MMMM yyyy"),
+            short_time: Pattern::read("HH:mm"),
             months: MonthNames {
                 full_genitive: months.clone(),
                 full: months,
@@ -374,11 +375,11 @@ pub trait Locale: Debug + Send + Sync + 'static {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct EnglishUtc;
+pub struct FallbackLocale;
 
-impl Locale for EnglishUtc {
+impl Locale for FallbackLocale {
     fn region(&self) -> Region {
-        Region::english()
+        Region::fallback()
     }
 
     fn civil(&self, at: SystemTime) -> Option<Civil> {
@@ -395,7 +396,7 @@ pub struct Formats {
 
 impl Default for Formats {
     fn default() -> Self {
-        Self::new(FormatChoices::default(), Arc::new(EnglishUtc))
+        Self::new(FormatChoices::default(), Arc::new(FallbackLocale))
     }
 }
 
@@ -432,6 +433,11 @@ impl Formats {
     #[must_use]
     pub fn date(&self, at: SystemTime) -> String {
         self.date_pattern().render(&self.civil(at), &self.region)
+    }
+
+    #[must_use]
+    pub fn calendar_date(&self, day: SystemTime) -> String {
+        self.date_pattern().render(&Civil::utc(day), &self.region)
     }
 
     #[must_use]
@@ -542,6 +548,14 @@ impl Formats {
     }
 }
 
+struct Restore(Formats);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        CURRENT.set(self.0.clone());
+    }
+}
+
 fn word_of<Item, Word>(items: &[Item], text: &str, word: Word) -> Option<Item>
 where
     Item: Copy,
@@ -560,4 +574,21 @@ fn weekday_after_epoch(days: i64) -> Weekday {
             .rem_euclid(i64::try_from(WEEKDAYS).unwrap_or(i64::MAX)),
     )
     .unwrap_or(Weekday::Thursday)
+}
+
+thread_local! {
+    static CURRENT: RefCell<Formats> = RefCell::new(Formats::default());
+}
+
+pub fn with_current<Worded>(work: impl FnOnce(&Formats) -> Worded) -> Worded {
+    CURRENT.with_borrow(work)
+}
+
+pub fn adopt(formats: Formats) {
+    CURRENT.set(formats);
+}
+
+pub fn speaking<Result>(formats: Formats, work: impl FnOnce() -> Result) -> Result {
+    let _restore = Restore(CURRENT.replace(formats));
+    work()
 }

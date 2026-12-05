@@ -11,7 +11,7 @@ pub struct ScriptedLocale {
 impl Default for ScriptedLocale {
     fn default() -> Self {
         Self {
-            region: Region::english(),
+            region: Region::fallback(),
             utc_offset_minutes: 0,
         }
     }

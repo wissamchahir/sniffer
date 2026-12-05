@@ -1495,22 +1495,46 @@ fn watch_records_history_and_shows_labels() {
         said(&run(&scratch, &["history"])),
         (
             0,
-            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
+            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16, last 2025-11-07 14:16\n",
             ""
         )
     );
     let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
     for line in [
-        "  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n",
+        "  Sniff 1, from 2025-11-07 14:16 to 2025-11-07 14:16, sent 48 B, 1 packet, received 60 B, 1 packet\n",
         "  Peer ports: first 3074, last 3074, between none, 0 changes\n",
         "  Console ports: first 3074, last 3074, between none, 0 changes\n",
-        "  Highest sent: 1 packet/s at 2025-11-07 14:16:25 UTC, 48 B/s at 2025-11-07 14:16:25 UTC\n",
-        "  Highest received: 1 packet/s at 2025-11-07 14:16:25 UTC, 60 B/s at 2025-11-07 14:16:25 UTC\n",
+        "  Highest sent: 1 packet/s at 2025-11-07 14:16, 48 B/s at 2025-11-07 14:16\n",
+        "  Highest received: 1 packet/s at 2025-11-07 14:16, 60 B/s at 2025-11-07 14:16\n",
         "    Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest\n",
         "    Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest\n",
     ] {
         assert!(peer.output.contains(line), "{line}\n{}", peer.output);
     }
+    for (setting, value) in [
+        ("formats.dates", "weekday"),
+        ("formats.clock", "12-hour"),
+        ("formats.numbers", "point-comma"),
+        ("formats.zone", "utc"),
+    ] {
+        assert_eq!(run(&scratch, &["set", setting, value]).code, 0, "{setting}");
+    }
+    assert_eq!(
+        said(&run(&scratch, &["history"])),
+        (
+            0,
+            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first Friday, 7 November 2025 2:16 PM UTC, last Friday, 7 November 2025 2:16 PM UTC\n",
+            ""
+        )
+    );
+    let reformatted = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
+    assert!(
+        reformatted
+            .output
+            .contains("    Sent packet sizes: 48 B smallest, 48,0 B average, 48 B largest\n"),
+        "{}",
+        reformatted.output
+    );
     let history = run(&scratch, &["history", "--json"]);
     assert_eq!(
         said(&history),
@@ -1864,8 +1888,8 @@ fn peer_prints_last_session_beside_all_time() {
     );
     let first = format!(
         "{}  {}",
-        wording::utc(base + Duration::from_secs(100)),
-        wording::utc(base)
+        wording::date_time(base + Duration::from_secs(100)),
+        wording::date_time(base)
     );
     let first_seen = peer
         .output
@@ -1875,8 +1899,8 @@ fn peer_prints_last_session_beside_all_time() {
     assert!(first_seen.contains(&first), "{first_seen}");
     let last = format!(
         "{}  {}",
-        wording::utc(base + Duration::from_secs(110)),
-        wording::utc(base + Duration::from_secs(110))
+        wording::date_time(base + Duration::from_secs(110)),
+        wording::date_time(base + Duration::from_secs(110))
     );
     let last_seen = peer
         .output
@@ -1891,7 +1915,7 @@ fn peer_prints_last_session_beside_all_time() {
         .expect("a Last rejoin line");
     assert!(rejoin.contains("Never"), "{rejoin}");
     assert!(
-        rejoin.contains(&wording::utc(base + Duration::from_secs(70))),
+        rejoin.contains(&wording::date_time(base + Duration::from_secs(70))),
         "{rejoin}"
     );
     let stayed = peer
@@ -1995,7 +2019,7 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         .lines()
         .find(|line| line.starts_with("First seen"))
         .expect("a First seen line");
-    let at_base = format!("{}  {}", wording::utc(base), wording::utc(base));
+    let at_base = format!("{}  {}", wording::date_time(base), wording::date_time(base));
     assert!(first_seen.contains(&at_base), "{first_seen}");
     let last_seen = printed
         .output
@@ -2003,7 +2027,11 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         .find(|line| line.starts_with("Last seen"))
         .expect("a Last seen line");
     let last_time = base + Duration::from_secs(10);
-    let at_last = format!("{}  {}", wording::utc(last_time), wording::utc(last_time));
+    let at_last = format!(
+        "{}  {}",
+        wording::date_time(last_time),
+        wording::date_time(last_time)
+    );
     assert!(last_seen.contains(&at_last), "{last_seen}");
     let rejoins = printed
         .output

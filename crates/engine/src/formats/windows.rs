@@ -22,7 +22,7 @@ pub struct WindowsLocale;
 
 impl Locale for WindowsLocale {
     fn region(&self) -> Region {
-        let english = Region::english();
+        let english = Region::fallback();
         let month =
             |first: i32, flags: i32, fallback: &[String; MONTHS]| names(first, flags, fallback);
         let monday_first = |first: i32, fallback: &[String; WEEKDAYS]| {

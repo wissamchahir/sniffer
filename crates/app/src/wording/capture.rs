@@ -17,8 +17,7 @@ use sniffer_engine::service::Cause;
 
 use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
-    cause, counted, counted_grouped, ipv6_packets, packets_text, peers_text, said, shown,
-    teredo_packets,
+    cause, counted, ipv6_packets, packets_text, peers_text, said, shown, teredo_packets,
 };
 use super::sightings::COLUMN_SETS;
 use crate::command::{COLUMNS_FLAG, CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
@@ -305,13 +304,13 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
     let other_devices = (snapshot.other_devices > 0).then(|| {
         format!(
             "{} from other devices left out",
-            counted_grouped(snapshot.other_devices, "packet", "packets")
+            counted(snapshot.other_devices, "packet", "packets")
         )
     });
     let other_processes = (snapshot.other_processes > 0).then(|| {
         format!(
             "{} from other processes left out",
-            counted_grouped(snapshot.other_processes, "packet", "packets")
+            counted(snapshot.other_processes, "packet", "packets")
         )
     });
     let unread_ipv6 = (snapshot.unread_ipv6 > 0).then(|| {

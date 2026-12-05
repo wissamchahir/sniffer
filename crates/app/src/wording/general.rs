@@ -145,7 +145,8 @@ pub(crate) fn unreached(reason: &Unreached) -> String {
 pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
     let counted_number = count.number();
     format!(
-        "{counted_number} {}",
+        "{} {}",
+        text::grouped(counted_number),
         unit(counted_number, singular, plural)
     )
 }
@@ -172,15 +173,6 @@ pub(crate) fn ipv6_packets(count: impl Counted) -> String {
 
 pub(crate) fn teredo_packets(count: impl Counted) -> String {
     counted(count, "Teredo packet", "Teredo packets")
-}
-
-pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
-    let counted_number = count.number();
-    format!(
-        "{} {}",
-        text::grouped(counted_number),
-        unit(counted_number, singular, plural)
-    )
 }
 
 fn unit<'word>(number: u64, singular: &'word str, plural: &'word str) -> &'word str {
@@ -242,8 +234,8 @@ pub(crate) fn source(source: Source) -> String {
     format!("from {origin}, {}", text::date(source.as_of))
 }
 
-pub(crate) fn utc(time: SystemTime) -> String {
-    text::utc(time)
+pub(crate) fn date_time(time: SystemTime) -> String {
+    text::date_time(time)
 }
 
 pub(crate) fn start_failure(failure: &StartFailure) -> String {

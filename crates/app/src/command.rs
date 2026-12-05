@@ -8,6 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
 
+use sniffer_engine::formats;
 use sniffer_engine::lists::credits;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::ping::Prober;
@@ -203,7 +204,7 @@ pub(crate) fn with_session<T>(
     let mut sniffer =
         Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
     host.listener.listen(&sniffer.doorbell());
-    let outcome = work(&mut sniffer);
+    let outcome = formats::speaking(sniffer.formats(), || work(&mut sniffer));
     let is_failure_to_report = outcome
         .as_ref()
         .is_err_and(|failure| failure.message().is_some());
@@ -234,9 +235,12 @@ pub(crate) fn with_storage<T>(
     host: &Host<'_>,
     work: impl FnOnce(&StorageOnly) -> Result<T, CommandFailure>,
 ) -> Result<T, CommandFailure> {
-    let Parts { folders, .. } = (host.parts)();
+    let Parts {
+        folders, locale, ..
+    } = (host.parts)();
     let storage = StorageOnly::open(folders).map_err(|error| unable_to_start(&error))?;
-    finished(host, work(&storage), storage.stop())
+    let outcome = formats::speaking(storage.formats(locale), || work(&storage));
+    finished(host, outcome, storage.stop())
 }
 
 fn finished<T>(

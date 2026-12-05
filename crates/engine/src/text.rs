@@ -2,16 +2,12 @@ use std::fmt::Write as _;
 use std::time::SystemTime;
 use std::{fmt, str};
 
+use crate::formats;
 use crate::sizes::Average;
-use crate::time::{Date, Utc, utc_of, write_decimals};
+use crate::time::{utc_of, write_decimals};
 
 pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
 pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
-const BYTES_PER_KILOBYTE: u64 = 1_000;
-const BYTES_PER_MEGABYTE: u64 = 1_000 * BYTES_PER_KILOBYTE;
-const BYTES_PER_GIGABYTE: u64 = 1_000 * BYTES_PER_MEGABYTE;
-const TENTHS_PER_WHOLE: u64 = 10;
-const DIGITS_PER_GROUP: usize = 3;
 const HARDWARE_ADDRESS_OCTETS: usize = 6;
 const DIGITS_PER_OCTET: usize = 2;
 const HARDWARE_ADDRESS_DIGITS: usize = HARDWARE_ADDRESS_OCTETS * DIGITS_PER_OCTET;
@@ -52,50 +48,17 @@ impl fmt::Display for HardwareAddress {
 
 #[must_use]
 pub fn size(bytes: u64) -> String {
-    larger_than_bytes(bytes).unwrap_or_else(|| format!("{bytes} B"))
+    formats::with_current(|formats| formats.size(bytes))
 }
 
 #[must_use]
 pub fn average_size(average: Average) -> String {
-    larger_than_bytes(average.whole)
-        .unwrap_or_else(|| format!("{}.{} B", average.whole, average.tenths))
+    formats::with_current(|formats| formats.average_size(average))
 }
 
 #[must_use]
 pub fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text =
-        String::with_capacity(digits.len().saturating_add(digits.len() / DIGITS_PER_GROUP));
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0
-            && digits
-                .len()
-                .saturating_sub(position)
-                .is_multiple_of(DIGITS_PER_GROUP)
-        {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
-fn larger_than_bytes(bytes: u64) -> Option<String> {
-    match bytes {
-        0..BYTES_PER_KILOBYTE => None,
-        BYTES_PER_KILOBYTE..BYTES_PER_MEGABYTE => Some(tenths(bytes, BYTES_PER_KILOBYTE, "kB")),
-        BYTES_PER_MEGABYTE..BYTES_PER_GIGABYTE => Some(tenths(bytes, BYTES_PER_MEGABYTE, "MB")),
-        _ => Some(tenths(bytes, BYTES_PER_GIGABYTE, "GB")),
-    }
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes.checked_div(unit / TENTHS_PER_WHOLE).unwrap_or(0);
-    format!(
-        "{}.{} {name}",
-        tenths / TENTHS_PER_WHOLE,
-        tenths % TENTHS_PER_WHOLE
-    )
+    formats::with_current(|formats| formats.number(number))
 }
 
 #[must_use]
@@ -111,14 +74,18 @@ pub fn shown(text: &str) -> String {
 }
 
 #[must_use]
-pub fn date(time: SystemTime) -> String {
-    day(utc_of(time).date)
+pub fn date(day: SystemTime) -> String {
+    formats::with_current(|formats| formats.calendar_date(day))
 }
 
 #[must_use]
-pub fn utc(time: SystemTime) -> String {
-    let utc = utc_of(time);
-    format!("{} {} UTC", day(utc.date), clock(&utc))
+pub fn local_date(time: SystemTime) -> String {
+    formats::with_current(|formats| formats.date(time))
+}
+
+#[must_use]
+pub fn date_time(time: SystemTime) -> String {
+    formats::with_current(|formats| formats.date_time(time))
 }
 
 #[must_use]
@@ -193,19 +160,16 @@ fn plain_digits(text: &str) -> Option<Vec<u8>> {
     Some(text.as_bytes().to_vec())
 }
 
-fn clock(utc: &Utc) -> String {
-    format!("{:02}:{:02}:{:02}", utc.hour, utc.minute, utc.second)
-}
-
-fn day(date: Date) -> String {
-    format!("{}-{:02}-{:02}", date.year, date.month, date.day)
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{HardwareAddress, date, grouped, rfc3339, shown, size, utc};
+    use std::panic;
+    use std::sync::Arc;
+    use std::thread;
+
+    use super::{HardwareAddress, date, date_time, grouped, local_date, rfc3339, shown, size};
+    use crate::formats::{self, DateZone, FormatChoices, Formats, Numbers, ScriptedLocale};
 
     #[test]
     fn reads_a_hardware_address_with_hexadecimal_digits_only() {
@@ -272,20 +236,69 @@ mod tests {
     }
 
     #[test]
-    fn writes_times_in_utc_on_the_gregorian_calendar() {
-        let at = |seconds| utc(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
-        assert_eq!(at(0), "1970-01-01 00:00:00 UTC");
-        assert_eq!(at(951_782_400), "2000-02-29 00:00:00 UTC");
-        assert_eq!(at(1_709_251_199), "2024-02-29 23:59:59 UTC");
-        assert_eq!(at(1_762_527_385), "2025-11-07 14:56:25 UTC");
-        assert_eq!(at(4_107_542_399), "2100-02-28 23:59:59 UTC");
-        assert_eq!(at(4_107_542_400), "2100-03-01 00:00:00 UTC");
-        assert_eq!(at(13_574_606_400), "2400-02-29 12:00:00 UTC");
-        assert_eq!(at(13_606_185_600), "2401-03-01 00:00:00 UTC");
-        assert_eq!(
-            utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
-            "1970-01-01 00:00:00 UTC"
+    fn writes_times_on_the_gregorian_calendar_in_the_zone_the_formats_choose() {
+        let in_utc = Formats::default().with(FormatChoices {
+            zone: DateZone::Utc,
+            ..FormatChoices::default()
+        });
+        let at = |seconds| date_time(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        formats::speaking(in_utc, || {
+            assert_eq!(at(0), "1970-01-01 00:00 UTC");
+            assert_eq!(at(951_782_400), "2000-02-29 00:00 UTC");
+            assert_eq!(at(1_709_251_199), "2024-02-29 23:59 UTC");
+            assert_eq!(at(1_762_527_385), "2025-11-07 14:56 UTC");
+            assert_eq!(at(4_107_542_399), "2100-02-28 23:59 UTC");
+            assert_eq!(at(4_107_542_400), "2100-03-01 00:00 UTC");
+            assert_eq!(at(13_574_606_400), "2400-02-29 12:00 UTC");
+            assert_eq!(at(13_606_185_600), "2401-03-01 00:00 UTC");
+            assert_eq!(
+                date_time(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+                "1970-01-01 00:00 UTC"
+            );
+        });
+        let east = Formats::new(
+            FormatChoices::default(),
+            Arc::new(ScriptedLocale::default().offset(60)),
         );
+        formats::speaking(east, || {
+            assert_eq!(at(1_762_556_185), "2025-11-07 23:56");
+            assert_eq!(at(1_762_556_400), "2025-11-08 00:00");
+            assert_eq!(
+                local_date(SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_556_400)),
+                "2025-11-08"
+            );
+            assert_eq!(
+                date(SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_556_400)),
+                "2025-11-07"
+            );
+        });
+        assert_eq!(at(1_762_556_400), "2025-11-07 23:00");
+    }
+
+    #[test]
+    fn writes_with_the_formats_a_thread_adopts_until_it_adopts_others() {
+        let points = Formats::default().with(FormatChoices {
+            numbers: Numbers::PointComma,
+            ..FormatChoices::default()
+        });
+        formats::adopt(points);
+        assert_eq!(
+            (grouped(1_234_567), size(1_540)),
+            ("1.234.567".to_owned(), "1,5 kB".to_owned())
+        );
+        let other_thread = thread::spawn(|| grouped(1_234_567))
+            .join()
+            .expect("the thread ends");
+        assert_eq!(other_thread, "1,234,567");
+        let spoken = panic::catch_unwind(|| {
+            formats::speaking(Formats::default(), || -> String {
+                panic!("a work that fails")
+            })
+        });
+        assert!(spoken.is_err());
+        assert_eq!(grouped(1_234_567), "1.234.567");
+        formats::adopt(Formats::default());
+        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 
     #[test]

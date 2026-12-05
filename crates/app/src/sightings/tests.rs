@@ -293,7 +293,7 @@ fn shows_a_peers_zone_and_local_time_each_with_its_source() {
         lines(Some(at(Some(saturday)))),
         [
             "Time zone: America/Chicago, from RDAP, 2026-11-07",
-            "Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules",
+            "Local time: Saturday 06:00, UTC-6, from Windows' time zone rules",
         ]
     );
     assert_eq!(
@@ -526,7 +526,7 @@ fn words_one_frame_from_the_typed_sightings() {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
     assert!(!text.contains("Label: 74.125.250.129"), "{text}");
-    let lobby = "Lobby since 2026-11-07 11:58:25 UTC, 22 players\n";
+    let lobby = "Lobby since 2026-11-07 11:58, 22 players\n";
     assert!(text.contains(lobby), "{text}");
     assert!(
         text.find(lobby) < text.find("Device 192.168.1.17"),

@@ -2,8 +2,9 @@ use crate::command::CommandText;
 use std::fmt::Display;
 use std::net::IpAddr;
 
+use sniffer_engine::formats;
 use sniffer_engine::http::{AddressError, FetchError};
-use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+use sniffer_engine::local_time::{LocalTime, PeerTime};
 use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
 use sniffer_engine::lookups::{
     HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
@@ -34,7 +35,6 @@ pub(crate) const DETAILS_LABELS: [&str; 9] = [
 pub(crate) const ZONE_LABEL: &str = "Time zone";
 const LOCAL_TIME_LABEL: &str = "Local time";
 const LOCAL_TIME_SOURCE: &str = "from Windows' time zone rules";
-const HOURS_ON_A_CLOCK: u8 = 12;
 const MINUTES_PER_HOUR: u32 = 60;
 pub(crate) const NOT_REGISTERED: &str = "Not registered";
 pub(crate) const NO_HOSTNAME: &str = "None";
@@ -88,21 +88,14 @@ pub(crate) fn zone_text(peer_time: Option<&PeerTime>) -> String {
 }
 
 pub(crate) fn local_time(time: LocalTime) -> String {
-    let meridiem = if time.hour < HOURS_ON_A_CLOCK {
-        "AM"
-    } else {
-        "PM"
-    };
-    let hour = match time.hour % HOURS_ON_A_CLOCK {
-        0 => HOURS_ON_A_CLOCK,
-        hour => hour,
-    };
-    format!(
-        "{} {hour}:{:02} {meridiem}, {}",
-        weekday(time.weekday),
-        time.minute,
-        utc_offset(time.utc_offset_minutes)
-    )
+    formats::with_current(|formats| {
+        format!(
+            "{} {}, {}",
+            formats.weekday(time.weekday),
+            formats.time_of_day(time.hour, time.minute),
+            utc_offset(time.utc_offset_minutes)
+        )
+    })
 }
 
 pub(crate) fn local_time_text(peer_time: Option<&PeerTime>) -> String {
@@ -119,18 +112,6 @@ pub(crate) fn local_time_detail(time: LocalTime) -> String {
         "{LOCAL_TIME_LABEL}: {}, {LOCAL_TIME_SOURCE}",
         local_time(time)
     )
-}
-
-fn weekday(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Sunday => "Sunday",
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-    }
 }
 
 fn utc_offset(minutes: i32) -> String {
@@ -296,6 +277,7 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
+    use sniffer_engine::formats::{self, Clock, FormatChoices, Formats};
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
     use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
@@ -335,47 +317,62 @@ mod tests {
     }
 
     #[test]
-    fn words_a_local_time_with_its_weekday_a_twelve_hour_clock_and_the_offset() {
-        for (time, text) in [
-            (at(Weekday::Sunday, 21, 40, 60), "Sunday 9:40 PM, UTC+1"),
-            (at(Weekday::Monday, 0, 5, 330), "Monday 12:05 AM, UTC+5:30"),
-            (
-                at(Weekday::Saturday, 12, 0, -360),
-                "Saturday 12:00 PM, UTC-6",
-            ),
-            (at(Weekday::Thursday, 11, 30, 0), "Thursday 11:30 AM, UTC"),
-            (at(Weekday::Friday, 13, 59, 345), "Friday 1:59 PM, UTC+5:45"),
-            (
-                at(Weekday::Tuesday, 3, 15, -570),
-                "Tuesday 3:15 AM, UTC-9:30",
-            ),
-            (
-                at(Weekday::Wednesday, 23, 59, 630),
-                "Wednesday 11:59 PM, UTC+10:30",
-            ),
-        ] {
-            assert_eq!(local_time(time), text);
-        }
+    fn words_a_local_time_with_its_weekday_the_clock_chosen_and_the_offset() {
+        assert_eq!(
+            local_time(at(Weekday::Sunday, 21, 40, 60)),
+            "Sunday 21:40, UTC+1"
+        );
+        formats::speaking(twelve_hour(), || {
+            for (time, text) in [
+                (at(Weekday::Sunday, 21, 40, 60), "Sunday 9:40 PM, UTC+1"),
+                (at(Weekday::Monday, 0, 5, 330), "Monday 12:05 AM, UTC+5:30"),
+                (
+                    at(Weekday::Saturday, 12, 0, -360),
+                    "Saturday 12:00 PM, UTC-6",
+                ),
+                (at(Weekday::Thursday, 11, 30, 0), "Thursday 11:30 AM, UTC"),
+                (at(Weekday::Friday, 13, 59, 345), "Friday 1:59 PM, UTC+5:45"),
+                (
+                    at(Weekday::Tuesday, 3, 15, -570),
+                    "Tuesday 3:15 AM, UTC-9:30",
+                ),
+                (
+                    at(Weekday::Wednesday, 23, 59, 630),
+                    "Wednesday 11:59 PM, UTC+10:30",
+                ),
+            ] {
+                assert_eq!(local_time(time), text);
+            }
+        });
+    }
+
+    fn twelve_hour() -> Formats {
+        Formats::default().with(FormatChoices {
+            clock: Clock::TwelveHour,
+            ..FormatChoices::default()
+        })
     }
 
     #[test]
     fn words_a_zone_and_a_local_time_each_with_its_source_or_unknown() {
         let sunday = at(Weekday::Sunday, 21, 40, 60);
-        assert_eq!(
-            zone_text(Some(&madrid(None))),
-            "Europe/Madrid, from RDAP, 2026-11-07"
-        );
-        assert_eq!(
-            local_time_text(Some(&madrid(Some(sunday)))),
-            "Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
-        );
-        assert_eq!(local_time_text(Some(&madrid(None))), "Unknown");
-        assert_eq!(zone_text(None), "Unknown");
-        assert_eq!(local_time_text(None), "Unknown");
-        assert_eq!(
-            local_time_detail(sunday),
-            "Local time: Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
-        );
+        formats::speaking(twelve_hour(), || {
+            assert_eq!(
+                zone_text(Some(&madrid(None))),
+                "Europe/Madrid, from RDAP, 2026-11-07"
+            );
+            assert_eq!(
+                local_time_text(Some(&madrid(Some(sunday)))),
+                "Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+            );
+            assert_eq!(local_time_text(Some(&madrid(None))), "Unknown");
+            assert_eq!(zone_text(None), "Unknown");
+            assert_eq!(local_time_text(None), "Unknown");
+            assert_eq!(
+                local_time_detail(sunday),
+                "Local time: Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+            );
+        });
     }
 
     #[test]

@@ -16,8 +16,20 @@ fn saturday_evening() -> SystemTime {
     after_epoch(Duration::from_secs(SATURDAY_EVENING))
 }
 
+fn united_states() -> Region {
+    let mut region = Region::fallback();
+    region.short_date = Pattern::read("M/d/yyyy");
+    region.long_date = Pattern::read("dddd, MMMM d, yyyy");
+    region.short_time = Pattern::read("h:mm tt");
+    region
+}
+
+fn american() -> ScriptedLocale {
+    ScriptedLocale::default().keeping(united_states())
+}
+
 fn formats(choices: FormatChoices) -> Formats {
-    Formats::new(choices, Arc::new(ScriptedLocale::default()))
+    Formats::new(choices, Arc::new(american()))
 }
 
 fn with_dates(dates: Dates) -> Formats {
@@ -28,7 +40,7 @@ fn with_dates(dates: Dates) -> Formats {
 }
 
 fn spanish() -> Region {
-    let mut region = Region::english();
+    let mut region = Region::fallback();
     region.short_date = Pattern::read("dd/MM/yyyy");
     region.long_date = Pattern::read("dddd, d' de 'MMMM' de 'yyyy");
     region.short_time = Pattern::read("H:mm");
@@ -66,7 +78,7 @@ fn writes_a_date_in_each_style_on_the_pc_s_own_day() {
     );
     let east = Formats::new(
         FormatChoices::default(),
-        Arc::new(ScriptedLocale::default().offset(10 * 60)),
+        Arc::new(american().offset(10 * 60)),
     );
     assert_eq!(east.date(at), "12/6/2026");
     let west_in_utc = Formats::new(
@@ -74,7 +86,7 @@ fn writes_a_date_in_each_style_on_the_pc_s_own_day() {
             zone: DateZone::Utc,
             ..FormatChoices::default()
         },
-        Arc::new(ScriptedLocale::default().offset(10 * 60)),
+        Arc::new(american().offset(10 * 60)),
     );
     assert_eq!(west_in_utc.date(at), "12/5/2026");
 }

@@ -23,7 +23,7 @@ use crate::charts::{Charts, Packets, Shown, Timeline};
 use crate::check::{self, Evidence, assess, in_use};
 use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
-use crate::formats::{FormatChoices, Formats};
+use crate::formats::{FormatChoices, Formats, Locale};
 use crate::hiding::{
     self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target, Warning,
 };
@@ -1128,6 +1128,11 @@ impl StorageOnly {
     #[must_use]
     pub fn format_choices(&self) -> FormatChoices {
         self.storage.read(Stored::format_choices)
+    }
+
+    #[must_use]
+    pub fn formats(&self, locale: Arc<dyn Locale>) -> Formats {
+        Formats::new(self.format_choices(), locale)
     }
 
     pub fn export(&self) -> Result<Export, ExportFailure> {

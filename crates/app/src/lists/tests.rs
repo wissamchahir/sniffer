@@ -278,13 +278,13 @@ fn names_the_zone_and_the_local_time_of_two_cities_and_none_for_a_city_without_a
             "5.6.7.8",
             "Dallas, Texas",
             "America/Chicago",
-            "Saturday 6:00 AM, UTC-6",
+            "Saturday 06:00, UTC-6",
         ),
         (
             "9.10.11.12",
             "Denver, Colorado",
             "America/Denver",
-            "Saturday 5:00 AM, UTC-7",
+            "Saturday 05:00, UTC-7",
         ),
     ] {
         let details = run_creating(&["details", address], zoned(root.clone()), "");

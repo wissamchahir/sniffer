@@ -12,7 +12,7 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 #[cfg(windows)]
 use crate::formats::WindowsLocale;
-use crate::formats::{EnglishUtc, Locale};
+use crate::formats::{FallbackLocale, Locale};
 #[cfg(windows)]
 use crate::line::WindowsPinger;
 use crate::line::{self, Monitor, Pinger, Quality, Reply};
@@ -97,7 +97,7 @@ impl Parts {
             neighbours: Box::new(NoNeighbours),
             survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
-            locale: Arc::new(EnglishUtc),
+            locale: Arc::new(FallbackLocale),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }

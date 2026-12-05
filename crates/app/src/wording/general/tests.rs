@@ -10,9 +10,11 @@ use sniffer_engine::sniffer::{Need, StopError, Why};
 use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
 
+use sniffer_engine::formats::{self, FormatChoices, Formats, Numbers};
+
 use super::{
-    ago, cause, counted, counted_grouped, duration, late, rate, said, shown_path, source,
-    start_failure, stop_error, traffic, unreached, why,
+    ago, cause, counted, duration, late, rate, said, shown_path, source, start_failure, stop_error,
+    traffic, unreached, why,
 };
 
 #[test]
@@ -172,21 +174,25 @@ fn words_a_count_in_its_singular_or_plural() {
 
 #[test]
 fn groups_a_large_count_into_thousands() {
-    assert_eq!(counted_grouped(0_u64, "packet", "packets"), "0 packets");
-    assert_eq!(counted_grouped(1_u64, "packet", "packets"), "1 packet");
-    assert_eq!(counted_grouped(999_u64, "packet", "packets"), "999 packets");
+    assert_eq!(counted(0_u64, "packet", "packets"), "0 packets");
+    assert_eq!(counted(1_u64, "packet", "packets"), "1 packet");
+    assert_eq!(counted(999_u64, "packet", "packets"), "999 packets");
+    assert_eq!(counted(1_000_u64, "packet", "packets"), "1,000 packets");
+    assert_eq!(counted(1_204_u64, "packet", "packets"), "1,204 packets");
     assert_eq!(
-        counted_grouped(1_000_u64, "packet", "packets"),
-        "1,000 packets"
-    );
-    assert_eq!(
-        counted_grouped(1_204_u64, "packet", "packets"),
-        "1,204 packets"
-    );
-    assert_eq!(
-        counted_grouped(1_234_567_u64, "packet", "packets"),
+        counted(1_234_567_u64, "packet", "packets"),
         "1,234,567 packets"
     );
+    let points = Formats::default().with(FormatChoices {
+        numbers: Numbers::PointComma,
+        ..FormatChoices::default()
+    });
+    formats::speaking(points, || {
+        assert_eq!(
+            counted(1_234_567_u64, "packet", "packets"),
+            "1.234.567 packets"
+        );
+    });
 }
 
 #[test]
